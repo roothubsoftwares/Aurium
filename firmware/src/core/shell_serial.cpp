@@ -155,7 +155,7 @@ void executar(char* linha) {
     }
 
     if (!strcmp(linha, "help")) {
-        Serial.println("comandos: help ver free uptime df (os outros so com o modo desenvolvedor:) ls [pasta] cat <arquivo> data contas conta-criar conta-apagar fabrica arq-abrir arq-b64 arq-fechar rm remote [on|off|aceitar|recusar|fim|servidor host[:porta] [ws]|servidor padrao] reboot");
+        Serial.println("comandos: help ver free uptime df (os outros so com o modo desenvolvedor:) ls [pasta] cat <arquivo> data contas conta-criar conta-apagar fabrica arq-abrir arq-b64 arq-fechar rm remote [on|off|aceitar|recusar|fim|pedir <id>|servidor host[:porta] [ws]|servidor padrao] reboot");
     } else if (!strcmp(linha, "ver")) {
         Serial.printf("Aurium OS %s (build %s %s) em %s\n", AURIUM_VERSAO, __DATE__, __TIME__,
                       hal::nomeModelo());
@@ -264,6 +264,7 @@ void executar(char* linha) {
         else if (arg && !strcmp(arg, "aceitar")) m5remote::responder(true);
         else if (arg && !strcmp(arg, "recusar")) m5remote::responder(false);
         else if (arg && !strcmp(arg, "fim")) m5remote::encerrarSessao();
+        else if (arg && !strncmp(arg, "pedir ", 6)) m5remote::pedir(arg + 6);
         else if (arg && !strncmp(arg, "servidor", 8)) {
             char* resto = arg + 8;
             char* h = proximoArg(resto);
