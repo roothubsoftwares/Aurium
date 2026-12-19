@@ -21,7 +21,7 @@ struct FonteCarregada {
 FonteCarregada g_fontes[] = {
     FonteCarregada(fonte_roboto_12), FonteCarregada(fonte_roboto_14),
     FonteCarregada(fonte_roboto_18), FonteCarregada(fonte_roboto_40), FonteCarregada(fonte_roboto_22),
-    FonteCarregada(fonte_poppins_12), FonteCarregada(fonte_roboto_m12),
+    FonteCarregada(fonte_poppins_12), FonteCarregada(fonte_roboto_m12), FonteCarregada(fonte_roboto_m8),
 };
 
 const lgfx::IFont* obter(Fonte f) {

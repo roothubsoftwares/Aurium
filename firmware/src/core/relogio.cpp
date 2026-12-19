@@ -6,6 +6,12 @@
 
 namespace relogio {
 
+namespace {
+// Hora sem data: o relógio do sistema vai para 2000-01-01 + a hora digitada (em UTC, sem
+// fuso). Fica abaixo do limite de acertado(), então a data não aparece.
+constexpr time_t BASE_SEM_DATA = 946684800;
+}  // namespace
+
 bool acertado() {
     time_t agora = time(nullptr);
     return agora > 1767225600;  // depois de 2026-01-01: alguém acertou a hora
@@ -16,6 +22,14 @@ void horaMinuto(int& hora, int& minuto) {
         time_t agora = time(nullptr);
         struct tm t;
         localtime_r(&agora, &t);
+        hora = t.tm_hour;
+        minuto = t.tm_min;
+        return;
+    }
+    time_t agora = time(nullptr);
+    if (agora >= BASE_SEM_DATA) {  // só a hora foi acertada (acertarHora)
+        struct tm t;
+        gmtime_r(&agora, &t);
         hora = t.tm_hour;
         minuto = t.tm_min;
         return;
@@ -54,6 +68,13 @@ bool acertar(int ano, int mes, int dia, int hora, int minuto) {
     localtime_r(&seg, &volta);
     if (volta.tm_mday != dia || volta.tm_mon != mes - 1) return false;
     struct timeval tv = {seg, 0};
+    settimeofday(&tv, nullptr);
+    return true;
+}
+
+bool acertarHora(int hora, int minuto) {
+    if (hora < 0 || hora > 23 || minuto < 0 || minuto > 59) return false;
+    struct timeval tv = {BASE_SEM_DATA + hora * 3600 + minuto * 60, 0};
     settimeofday(&tv, nullptr);
     return true;
 }

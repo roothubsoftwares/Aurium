@@ -207,8 +207,12 @@ void executar(char* linha) {
     } else if (!strcmp(linha, "previa")) {
         // Teste de desenvolvimento: reinicia e mostra a tela de idioma do setup antes do
         // login, sem apagar nada.
-        const int qual = arg && !strcmp(arg, "idioma") ? 1 : arg && !strcmp(arg, "wifi") ? 2 : 0;
-        if (!qual) { Serial.println("uso: previa idioma|wifi"); return; }
+        const int qual = arg && !strcmp(arg, "idioma") ? 1 : arg && !strcmp(arg, "wifi") ? 2
+                       : arg && !strcmp(arg, "nome") ? 3 : arg && !strcmp(arg, "senha") ? 4
+                       : arg && !strcmp(arg, "aparelho") ? 5
+                       : arg && !strcmp(arg, "fuso") ? 6
+                       : arg && !strcmp(arg, "atualizacao") ? 7 : 0;
+        if (!qual) { Serial.println("uso: previa idioma|wifi|nome|senha|aparelho|fuso|atualizacao"); return; }
         tela_setup::g_previaPedida = qual;
         Serial.printf("previa: reiniciando para mostrar a tela de %s...\n", arg);
         Serial.flush();

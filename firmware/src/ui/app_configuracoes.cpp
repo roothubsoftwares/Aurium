@@ -564,7 +564,7 @@ const OpcaoCor BARRAS[] = {
 };
 
 const char* nomeCor(const OpcaoCor* ops, int n, int32_t cor) {
-    for (int i = 0; i < n; i++) if (ops[i].cor == cor) return ops[i].nome[(int)idioma::atual()];
+    for (int i = 0; i < n; i++) if (ops[i].cor == cor) return ops[i].nome[idioma::indice()];
     return "?";
 }
 
@@ -572,7 +572,7 @@ int32_t escolherCor(const char* tit, const OpcaoCor* ops, int n, int32_t atual) 
     novaLista();
     int sel = 0;
     for (int i = 0; i < n; i++) {
-        add(ops[i].nome[(int)idioma::atual()]);
+        add(ops[i].nome[idioma::indice()]);
         if (ops[i].cor == atual) sel = i;
     }
     int e = escolha(tit, sel);
@@ -725,7 +725,7 @@ void itemDataHora(const char* tit) {
         if (!a.horaAutomatica) { iAcertar = g_n; add(acertar); }
         int iFuso = g_n;
         int f = fusos::procurar(a.fuso);
-        add(fuso, f >= 0 ? fusos::fuso(f).cidade[(int)idioma::atual()] : a.fuso);
+        add(fuso, f >= 0 ? fusos::fuso(f).cidade[idioma::indice()] : a.fuso);
         int iFormato = g_n;
         add(L("Formato 24 h", "24-hour format", "Formato 24 h"), "", a.formato24h);
         int e = lista(tit, r);
@@ -757,12 +757,16 @@ void itemDataHora(const char* tit) {
 // ==========================================================================================
 
 void itemIdioma() {
-    const idioma::Lingua ordem[3] = {idioma::Lingua::En, idioma::Lingua::Pt, idioma::Lingua::Es};
+    // Os idiomas de pacote instalados (ex.: Français) vêm depois dos três do firmware.
+    idioma::Lingua ordem[idioma::LINGUAS] = {idioma::Lingua::En, idioma::Lingua::Pt, idioma::Lingua::Es};
+    int nOrdem = 3;
+    for (int i = 3; i < idioma::LINGUAS; i++)
+        if (idioma::disponivel((idioma::Lingua)i)) ordem[nOrdem++] = (idioma::Lingua)i;
     for (;;) {
         novaLista();
-        add("English"); add("Português"); add("Español");
+        for (int i = 0; i < nOrdem; i++) add(idioma::nomeNativo(ordem[i]));
         int atual = 0;
-        for (int i = 0; i < 3; i++) if (ordem[i] == config::conta().idioma) atual = i;
+        for (int i = 0; i < nOrdem; i++) if (ordem[i] == config::conta().idioma) atual = i;
         int e = escolha(L("Região e idioma", "Region and language", "Región e idioma"), atual);
         if (e < 0) return;
         config::conta().idioma = ordem[e];
@@ -828,7 +832,7 @@ int indiceTempo(const OpcaoTempo (&ops)[N], uint16_t seg) {
 template <size_t N>
 void escolherTempo(const char* tit, const OpcaoTempo (&ops)[N], uint16_t& seg) {
     novaLista();
-    for (auto& o : ops) add(o.nome[(int)idioma::atual()]);
+    for (auto& o : ops) add(o.nome[idioma::indice()]);
     int e = escolha(tit, indiceTempo(ops, seg));
     if (e >= 0) seg = ops[e].seg;
 }
@@ -837,7 +841,7 @@ void itemTela(const char* tit) {
     Rolagem r;
     config::Aparelho& a = config::aparelho();
     for (;;) {
-        const int lng = (int)idioma::atual();
+        const int lng = idioma::indice();
         const char* brilho = L("Brilho", "Brightness", "Brillo");
         const char* apagar = L("Apagar a tela", "Turn off screen", "Apagar la pantalla");
         const char* bloquear = eu().temSenha ? L("Bloquear com senha após", "Lock with password after", "Bloquear con contraseña tras")

@@ -158,7 +158,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 - **Logo:** vem de `img/Login_Aurium.svg` (CorelDRAW). A CLI (`firmware/tools/gerar_recursos.py`) lê os caminhos do SVG, rasteriza com suavização sobre a cor do fundo e grava o resultado em RGB565 no firmware (`logo_boot`, ~10,6 KB de flash). Não depende do SD.
 - **Pontos animados:** o ponto azul anda um ponto para a direita a cada ~300 ms e, do último, volta ao primeiro. Só os 4 pontos são redesenhados; o logo e o fundo ficam parados.
 - Desenhada direto na GRAM, sem framebuffer: custa quase nada de RAM (seção 6).
-- **Desligar e Dormir ainda usam o desenho antigo** (fundo `#008EB5` e o "a" branco desenhado com círculos: anel de raio 24 e miolo de raio 16 com centro em (120, 65), haste x 138, y 59, 5×30), porque as mensagens delas ficam onde agora está o "aurium". A tela de downloads do setup (passo 7, ainda não feita) também foi descrita com o desenho antigo. [ABERTO: passar essas telas para o visual novo.]
+- **Desligar e Dormir ainda usam o desenho antigo** (fundo `#008EB5` e o "a" branco desenhado com círculos: anel de raio 24 e miolo de raio 16 com centro em (120, 65), haste x 138, y 59, 5×30), porque as mensagens delas ficam onde agora está o "aurium". [ABERTO: passar essas telas para o visual novo.]
 
 ### Tela de bloqueio e tela de senha (definidas em 2026-12-17)
 Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Regras de contas em 9.13.
@@ -565,7 +565,7 @@ Protótipos de 2026-12-18. Tudo é navegado com o marcador de triângulo, como n
 | **Wi-Fi** | Wi-Fi (chave). Com ele ligado: Redes disponíveis (tela: lista → senha, como no setup), Redes salvas (tela: lista; Enter na rede → Esquecer, Subir, Descer) |
 | **Personalizar** | Fundo da área de trabalho (tela: wallpapers ou cor sólida), Wallpaper da tela de bloqueio (a mesma tela), Porcentagem da bateria (chave), Tema escuro (chave), Cor da barra superior [ABERTO: desenho da paleta] |
 | **Aplicativos** | lista dos apps instalados (em ordem alfabética); Enter no app → tela com Buscar atualização, Desinstalar e Idioma do app (escolha) |
-| **Data e hora** | Hora automática (chave). Com ela desligada: Acertar data e hora (tela, como o passo 5b do setup). Fuso horário (escolha, a lista do setup). Formato 24 h (chave; desligada = 12 h) |
+| **Data e hora** | Hora automática (chave). Com ela desligada: Acertar data e hora (tela com data e hora; o passo 5b do setup pede só a hora). Fuso horário (escolha, a lista do setup). Formato 24 h (chave; desligada = 12 h) |
 | **Região e idioma** | a própria lista de idiomas (escolha). Ao escolher, as Configurações já se redesenham no idioma novo |
 | **Acessibilidade** | Tamanho do texto (escolha: pequeno, médio, grande), Borda de seleção grossa (chave) |
 | **Som** | abre direto a barra de volume |
@@ -670,7 +670,7 @@ Menu principal, nesta ordem:
 - Hora automática pela internet (NTP) ou manual.
 - Fuso horário; formato 24 h / 12 h.
 - **Hora não acertada** (decidido em 2026-12-17): o Cardputer clássico perde a hora ao desligar pela chave (no **Dormir**, seção 5, a hora continua contando). Num boot sem Wi-Fi nem celular conectado, o sistema **não pede a hora de novo**:
-  - o relógio **começa em 00:00 e vai contando minuto a minuto** a partir do boot (como um relógio zerado). A barra superior e a tela de bloqueio pós-login mostram essa hora; a data não aparece, porque não se sabe o dia;
+  - o relógio **começa em 00:00 e vai contando minuto a minuto** a partir do boot (como um relógio zerado). Se a hora foi digitada no setup sem Wi-Fi (seção 10, passo 5b), ela fica no relógio do sistema, sem data, e continua contando no Dormir. A barra superior e a tela de bloqueio pós-login mostram essa hora; a data não aparece, porque não se sabe o dia;
   - assim que a hora chega (NTP pelo Wi-Fi, ou o celular pelo Bluetooth, 9.1), a hora aparece sozinha;
   - a pessoa pode acertar à mão aqui, em Data e hora, a qualquer momento;
   - a API avisa os apps que a hora não está acertada, para eles não confiarem nela (ex.: data de um arquivo salvo).
@@ -678,6 +678,8 @@ Menu principal, nesta ordem:
 ### 9.6 Região e idioma
 - Idiomas da v1: **português, inglês e espanhol**, já instalados em `/system/lang/` (poucos KB cada; não depende de internet).
 - Idiomas novos no futuro: baixados como pacote **assinado**.
+  - **Pacote de idioma** (2026-12-19): `/system/lang/<código>.json` com `formato`, `codigo`, `nome` (no próprio idioma), `versao` e `textos` (as chaves são os nomes do enum `idioma::T`, ex.: `"Voltar": "Retour"`). O sistema lê os pacotes no boot e os mostra no fim da lista de idiomas (setup e 9.6). **O que faltar no pacote cai para o inglês**, e também os textos que ainda não estão na tabela (ajudas, Configurações, apps sem o idioma).
+  - **Teste: o francês (Français)**, em `pacotes/lang/fr.json` do repositório, baixado no passo 7 do setup. Traduz só os textos da tabela; o resto fica em inglês.
 - Apps trazem textos em `/apps/<app_id>/lang/<idioma>.json`; o manifesto lista os idiomas. Por padrão o app **segue o idioma do sistema**; pode ser forçado por app (9.4). Sem o idioma escolhido, cai para o **inglês**.
 
 ### 9.7 Acessibilidade
@@ -788,9 +790,9 @@ Menu principal, nesta ordem:
 2. **Wi-Fi**, com opção **Pular** (o setup funciona offline; layout abaixo)
 3. **Nome do usuário** (esta primeira conta é **administrador**; ver 9.13)
 4. **Criar a senha** (**opcional**, recomendada; digitada duas vezes; layout abaixo)
-5. **Fuso horário** (hora pela internet se houver Wi-Fi; **sem Wi-Fi, a pessoa digita a data e a hora** numa tela a mais)
+5. **Fuso horário** (com Wi-Fi, a lista de fusos e a hora pela internet; **sem Wi-Fi, a pessoa digita só a hora atual**, revisto em 2026-12-19)
 6. **Nome do equipamento**: é o **último passo em que a pessoa digita algo** (decidido em 2026-12-17)
-7. **Baixando atualizações e pacotes**: tela com barra de progresso antes de abrir o sistema; baixa os demais wallpapers, atualizações e pacotes. Mostra o item atual e o total (ex.: "Wallpapers 2/4"). **Pulada sem Wi-Fi** (fica para quando houver conexão), **retoma de onde parou** se a conexão cair, e **tudo é assinado e conferido**.
+7. **Atualização**: tela com barra de progresso antes de abrir o sistema, **só na primeira instalação**; baixa os demais wallpapers, atualizações e pacotes (por enquanto, só o francês como teste). Mostra o que está acontecendo embaixo da barra. **Pulada sem Wi-Fi** (fica para quando houver conexão), **retoma de onde parou** se a conexão cair, e **tudo é assinado e conferido**.
 8. Pronto: abre **pela primeira vez a área de trabalho** (seção 5), já na conta criada, sem pedir a senha
 
 Notas:
@@ -839,82 +841,121 @@ Regras comuns:
   - **Tab** (2026-12-19) passa pelos botões, para ninguém precisar do Fn + seta: na lista, **lista → Pular → i → lista**; na senha, **caixa → Ok → Voltar → i → caixa**.
 - **Tela 2 (escolher a rede):**
   - Ao abrir, busca as redes em volta. A lista mostra os nomes da mais forte para a mais fraca, em **Roboto 12**, `#333333`, a partir de x = 101, **4 linhas** com topos em y 46, 60, 74 e 88. Nomes compridos são cortados com "…". Durante a busca, "Buscando redes…" aparece em cinza como último item.
-  - **Pular** (revisto em 2026-12-19) deixou de ser um item da lista: é o **botão** no canto. **Tab**, **→**, **`/`** ou **`?`** levam o foco ao Pular; **←** ou **↑** voltam para a lista. **Enter** no Pular segue o setup sem Wi-Fi (o passo 7 fica para quando houver conexão).
+  - **Pular** (revisto em 2026-12-19) deixou de ser um item da lista: é o **botão** no canto. A primeira letra dele (Pular, Skip, Omitir) fica **sublinhada** e é o atalho: na lista não se digita nada. O Voltar fica sem sublinhado (o Esc já volta). **Tab**, **→**, **`/`** ou **`?`** levam o foco ao Pular; **←** ou **↑** voltam para a lista. **Enter** no Pular segue o setup sem Wi-Fi (o passo 7 fica para quando houver conexão).
   - Sem nenhuma rede para escolher, o foco começa no Pular. Quando a busca acha redes, o foco vai para a primeira.
   - **Enter** numa rede: com senha, vai para a tela de senha; aberta, conecta direto. **Esc**, **Del** ou **←** (na lista) voltam para o idioma.
 - **Tela 3 (senha):**
   - O título fica igual. Embaixo, o **nome da rede** em Roboto 12, `#333333`, x = 101, topo em y = 46.
   - **Caixa de senha:** x 101, y 65, **99×22**, fundo branco, **borda de 1 px na cor padrão** e texto em Roboto 12. A caixa da imagem de referência (117×16) ficou baixa no aparelho; ela tem 22 px de altura e termina em x 199 para dar lugar ao Ok.
-  - **Botão Ok** (2026-12-19): Roboto Medium 12, cor padrão, à direita da caixa (x = 210, centrado na altura dela), com o seletor entre a caixa e o Ok quando em foco.
+  - **Botão Ok** (2026-12-19): Roboto Medium 12, cor padrão, à direita da caixa (x = 210, centrado na altura dela), com o seletor entre a caixa e o Ok quando em foco. **Sem sublinhado** (2026-12-19): com uma caixa de texto na tela as letras vão para a caixa, então o botão não tem atalho de letra. Vale para toda tela com caixa de texto.
   - O último caractere digitado fica visível por 2 s (regra das senhas, seção 5).
   - **Enter** na caixa ou no **Ok** conecta (com a caixa vazia, não faz nada), mostrando "Conectando…" embaixo da caixa. Certo: grava a rede (nome + senha na NVS, 9.2) e segue para o nome do usuário. Errado: pop-up de erro e a caixa limpa.
-  - **Voltar:** pelo **Tab** ou por **Fn + ←**; **Enter** nele volta para a lista. Com o foco num botão, → ou qualquer tecla de digitação devolve o foco à caixa. **Esc** volta direto para a lista. **Del** apaga o último caractere.
+  - **Voltar:** pelo **Tab** ou por **Fn + ←**; **Enter** nele volta para a lista. Com o foco num botão, qualquer tecla de digitação devolve o foco à caixa. **Esc** volta direto para a lista. **Del** apaga o último caractere.
+  - **Molde de formulário** (2026-12-19): esta tela é o molde das telas com uma caixa (nome do usuário, criar a senha, nome do equipamento; código: `editarFormulario` em `tela_setup.cpp`).
+    - **Setas com o Fn** andam pela tela: na caixa, → vai ao Ok, ↑ ao "i", ↓ e ← ao botão do canto; no Ok, ← volta à caixa, ↑ vai ao "i", ↓ ao botão do canto; no botão do canto, ↑ e ← voltam à caixa; no "i", ↓ e ← voltam à caixa.
+    - **Indicador "Fn":** enquanto o Fn está travado, aparece "Fn" à esquerda do "i", em **Roboto Medium 8** (6 px de altura), `#333333`, centrado na altura do "i" e terminando em x = 206 (3 px antes do lugar do seletor do "i", para o seletor não cobrir o Fn). É só um aviso; some quando o Fn destrava.
 - **Teste sem apagar nada:** `previa wifi` no shell da serial abre estas telas antes do login, sem gravar nenhuma rede; no fim, o aparelho volta a usar as redes salvas.
 
-**Tela 4: Nome do usuário** (decidida em 2026-12-17)
-- **Layout antigo da senha do Wi-Fi** (ícone 30×30 no alto, rótulo + campo 138×30 centralizados), trocando só o ícone e o rótulo:
-  - ícone: `img/user.png` (512×512, silhueta branca num círculo azul em degradê), em 30×30 no mesmo lugar (x 105, y 17);
-  - rótulo **"Nome"** ("Name", "Nombre") + campo 138×30 com borda na cor padrão, o conjunto centralizado em x = 120.
-- O nome **aparece como é digitado** (não vira `•`), com cursor de digitação. Aceita acentos e espaço.
-- Se o nome não couber no campo, o texto rola para a esquerda e mostra o fim.
-- **Enter** confirma e segue para o nome do equipamento. Com o campo vazio, o Enter não faz nada.
-- **Esc** volta para o passo do Wi-Fi. **Del** apaga o último caractere.
-- Esse nome é o que aparece na tela de bloqueio (seção 5). O identificador interno da conta (`<usuario>`, 7.1) é gerado a partir dele, sem espaço nem acento.
-
-**Criar a senha (passo 4)** (decidida em 2026-12-17)
-- **Layout antigo da senha do Wi-Fi** (ícone 30×30 no alto, rótulo + campo 138×30), trocando o ícone: `img/key.png` (512×512, chave azul) em 30×30, no mesmo lugar (x 105, y 17). Rótulo **"Senha"** + campo 138×30 com borda na cor padrão, o conjunto centralizado em x = 120. Cada tecla vira `•`.
-- **A senha é opcional, mas recomendada.** Embaixo do campo, uma linha de aviso em Roboto 12, `#222222`, centralizada: "Recomendado. Deixe vazio para continuar sem senha."
-- **A senha é digitada duas vezes** (decidido em 2026-12-17), na mesma tela:
-  1. Enter com a senha digitada: o campo limpa e o rótulo vira **"Repetir"** ("Repeat", "Repetir"); o conjunto é centralizado de novo pela largura do rótulo.
-  2. Enter de novo: se as duas conferem, grava a senha da conta (hash com salt na NVS, 9.9) e segue. Se não conferem, avisa "As senhas não conferem", limpa e volta para a primeira vez.
-  - Esc na segunda vez volta para a primeira, com o campo vazio.
-- Vale também ao criar ou alterar a senha depois, em Configurações (9.9).
-- **Enter com o campo vazio:** pergunta "Continuar sem senha? Qualquer pessoa poderá usar o aparelho. Sim / Não". Sim segue sem senha; Não volta ao campo.
-- **Esc** (na primeira vez) volta para o nome do usuário. **Del** apaga o último caractere.
-- A senha pode ser criada, trocada ou removida depois em Configurações (9.9).
-
-**Fuso horário (passo 5)** (decidida em 2026-12-17)
-- **Mesmo layout das telas de lista** (idioma, Wi-Fi): ícone `img/planet.png` (554×554, globo verde e azul) em 30×30 no alto, e a lista com o triângulo marcando o item em foco, 3 itens por tela.
-- Cada item mostra **o deslocamento e uma cidade**, no idioma escolhido: "UTC−03:00 Brasília", "UTC+01:00 Madrid". A lista vai do menor deslocamento para o maior.
-- Cada item guarda o **fuso de verdade** (ex.: `America/Sao_Paulo`), não só o número, para o horário de verão mudar sozinho onde existir.
-- **Abre com o foco num fuso sugerido pelo idioma:** Português → Brasília (UTC−03:00), Español → Madrid, English → Londres (UTC+00:00).
-- **↑ / ↓** (ou `;` / `.`, sem Fn) andam pela lista. **Digitar uma letra** pula para a primeira cidade com essa letra, porque a lista é longa.
-- **Enter** confirma e segue para o nome do equipamento. **Esc** volta para a senha.
-- Com Wi-Fi, a hora vem da internet (NTP) logo depois desta tela.
-- Pode ser trocado depois em Configurações → Data e hora (9.5).
-- **Sem Wi-Fi, a pessoa digita a data e a hora** (decidido em 2026-12-17), numa tela logo depois desta (abaixo). O Cardputer clássico não tem relógio com bateria própria, então sem internet não há outro jeito de saber a hora no setup.
-
-**Data e hora (passo 5b, só sem Wi-Fi)** (decidida em 2026-12-17)
-- Aparece depois do fuso horário **só quando o Wi-Fi foi pulado** (ou não conectou).
-- Layout das telas de digitação, com o mesmo ícone do globo no alto e **duas linhas** de rótulo + campo, centralizadas em x = 120:
-  - **"Data"** ("Date", "Fecha"), no formato do idioma: DD/MM/AAAA em português e espanhol, MM/DD/YYYY em inglês;
-  - **"Hora"** ("Time", "Hora"), HH:MM em 24 h.
-- Os campos **aceitam só números**; as barras e os dois-pontos entram sozinhos. Começam preenchidos com a data e a hora de compilação do firmware, para a pessoa só corrigir.
-- **Enter** passa da data para a hora e, na hora, confere (data existe, hora entre 00:00 e 23:59) e segue para o nome do equipamento. Valor inválido: avisa e deixa o cursor no campo errado.
-- **Esc** volta para o fuso horário.
-- Quando houver internet (Wi-Fi) ou o celular conectar pelo Bluetooth, a hora certa substitui a digitada.
-
-**Nome do equipamento (passo 6)** (decidida em 2026-12-17)
-- **Mesmo layout das outras telas de digitação** (nome do usuário), com o ícone `img/device.png` e o rótulo **"Nome"** ("Name", "Nombre"); o ícone mostra que é o nome do aparelho.
-- O ícone (desenho do Cardputer, 683×440) **não é quadrado**: reduzido mantendo a proporção, fica **30×19**, centralizado no espaço de 30×30 do ícone (x 105, y 22).
-- O nome aparece como é digitado, com cursor. **Até 20 caracteres**, para caber nas telas. No Bluetooth o aparelho continua se anunciando como "Bangle.js Aurium", porque o Gadgetbridge só o reconhece com esse começo (9.1).
-- **Enter** confirma e segue para os downloads (passo 7) ou, sem Wi-Fi, abre o sistema. Com o campo vazio, o Enter não faz nada.
-- **Esc** volta para o fuso horário (ou para a data e hora, se ela apareceu). **Del** apaga o último caractere.
-- Pode ser trocado depois em Configurações → Sistema → Sobre o dispositivo (9.12).
-
-**Downloads (passo 7)** (decidida em 2026-12-17)
-- **Mesma tela da tela de carregamento** (seção 5): fundo `#008EB5` e o **logo "a"** no mesmo lugar. **No lugar dos 3 pontos, uma barra de progresso:**
+**Tela 4: Nome do usuário** (decidida em 2026-12-17; layout revisto em 2026-12-19, aprovado no aparelho)
+- **O molde da tela de senha do Wi-Fi** (telas 2 e 3), com o mesmo "i", o Ok e o Voltar. A única diferença é que o texto da caixa **não é senha**:
 
   | Elemento | Geometria | Cor |
   |---|---|---|
-  | Trilho da barra | x 60, y 110, 120×6 (centralizado em x = 120) | `#056E8B` → `0x0371` |
-  | Carga | dentro do trilho, da esquerda, largura = 120 × progresso | branco |
-  | Item atual | texto em Roboto 12 centralizado em x = 120, topo em y = 121 (ex.: "Wallpapers 2/4") | branco, sem fundo |
+  | Ícone | `img/account_circle.svg` (Material Symbols) convertido para **50×50**, centrado em (41, 67): x 16, y 42 | `#6666CC` |
+  | Título **"Nome"** ("Name", "Nombre") | Roboto Medium 12, x = 92, topo em y = 27 | `#000000` |
+  | **"Perfil administrador"** ("Administrator profile", "Perfil de administrador") | Roboto 12, x = 101, topo em y = 46 (no lugar do nome da rede): esta primeira conta é administrador (9.13) | `#333333` |
+  | Caixa, Ok, Voltar e "i" | iguais aos da senha do Wi-Fi (caixa 99×22 em x 101, y 65) | cor padrão |
 
-- A barra mostra o **progresso total** (todos os itens), não o de cada arquivo. Só a carga é redesenhada.
-- **Ao terminar**, abre pela primeira vez a área de trabalho (passo 8).
-- Pulada sem Wi-Fi: o setup vai direto para a área de trabalho.
-- [ABERTO: **o que se baixa** nesse passo (wallpapers, mais idiomas, atualizações...), a ordem e o que acontece se um item falhar. A definir depois.]
+- O nome **aparece como é digitado** (não vira `•`), com cursor de digitação. Aceita acentos e espaço, **até 20 caracteres**. Se não couber na caixa, o texto rola para a esquerda e mostra o fim.
+- **Teclas iguais às da senha do Wi-Fi:** Tab passa **caixa → Ok → Voltar → i → caixa**; **Enter** na caixa ou no Ok confirma e segue para a criação da senha (com a caixa vazia, não faz nada); Enter no Voltar, **Esc** ou Fn + ← e Enter voltam para o Wi-Fi; Enter no "i" ou **Opt + I** abrem a ajuda **"Nome da conta"** ("Account name", "Nombre de la cuenta"). **Del** apaga o último caractere. O Ok não tem sublinhado (seção 10, telas 2 e 3).
+- A ajuda explica: digitar o nome e apertar Enter; que ele aparece na tela de bloqueio; que esta conta é de administrador (só ela instala apps e cria contas); o Tab; o Fn; o Aa e o Opt + I.
+- Esse nome é o que aparece na tela de bloqueio (seção 5). O identificador interno da conta (`<usuario>`, 7.1) é gerado a partir dele, sem espaço nem acento.
+- **Teste sem apagar nada:** `previa nome` no shell da serial abre esta tela antes do login, sem gravar o nome.
+
+**Criar a senha (passo 4)** (decidida em 2026-12-17; layout revisto em 2026-12-19, aprovado no aparelho)
+- **O molde da tela de senha do Wi-Fi** (o mesmo do nome do usuário, tela 4), com caixa de senha:
+
+  | Elemento | Geometria | Cor |
+  |---|---|---|
+  | Ícone | `img/key.svg` (Material Symbols) convertido para **48×48**, centrado em (41, 67) | `#F19E39` |
+  | Título **"Senha"** ("Password", "Contraseña"); na segunda vez, **"Repetir"** ("Repeat", "Repetir") | Roboto Medium 12, x = 92, topo em y = 27 | `#000000` |
+  | **"Perfil administrador"** | Roboto 12, x = 101, topo em y = 46 | `#333333` |
+  | Caixa de senha, Ok, Voltar e "i" | iguais aos da senha do Wi-Fi | cor padrão |
+
+- A caixa segue a regra das senhas (seção 5): o último caractere aparece por 2 s e depois vira `•`.
+- **A senha é opcional, mas recomendada.** A linha de aviso embaixo da caixa saiu (não cabe no molde); o aviso está na ajuda e no pop-up da caixa vazia.
+- **A senha é digitada duas vezes** (decidido em 2026-12-17), na mesma tela:
+  1. Enter (na caixa ou no Ok) com a senha digitada: a caixa limpa e o título vira **"Repetir"**.
+  2. Enter de novo: se as duas conferem, grava a senha da conta (hash com salt na NVS, 9.9) e segue. Se não conferem, avisa "As senhas não conferem", limpa e volta para a primeira vez.
+  - **Esc** ou o **Voltar** na segunda vez voltam para a primeira, com a caixa vazia. Na primeira vez, voltam para o nome do usuário.
+- **Enter com a caixa vazia:** pergunta "Continuar sem senha? Qualquer pessoa poderá usar o aparelho." (Decisão, Sim / Não). Sim segue sem senha; Não volta à caixa.
+- **Teclas iguais às da senha do Wi-Fi:** Tab passa caixa → Ok → Voltar → i; Fn + ← vai ao Voltar; **Del** apaga o último caractere. Enter no "i" ou **Opt + I** abrem a ajuda **"Senha da conta"** ("Account password", "Contraseña de la cuenta"): para que serve a senha, as duas vezes, que é opcional (caixa vazia + Enter), os 2 s de cada letra, o Tab, o Fn, o Aa e o Opt + I.
+- Criar ou alterar a senha depois, em Configurações (9.9), ainda usa a tela antiga. A senha pode ser criada, trocada ou removida lá.
+- **Teste sem apagar nada:** `previa senha` no shell da serial abre esta tela antes do login; a senha digitada é apagada e não é gravada.
+
+**Fuso horário (passo 5)** (decidida em 2026-12-17; layout revisto em 2026-12-19, aprovado no aparelho)
+- **O molde de formulário** (telas 2 e 3), com o ícone `img/globe.svg` (globo com pino, `#0FCBFF`) em **50×50**, centrado em (41, 67), o título **"Fuso horário"** ("Time zone", "Zona horaria") em Roboto Medium 12 (x = 92, topo em y = 27), o "i", o indicador Fn e o **Voltar** no canto.
+- **Com Wi-Fi conectado: a lista de fusos**, no layout da lista de redes (Roboto 12, `#333333`, x = 101, 4 linhas com topos em y 46, 60, 74 e 88, rolando de uma em uma).
+  - Cada item mostra **o país e o deslocamento**, no idioma escolhido: "UTC - Brasil −03:00", "UTC - Espanha +01:00". Nomes compridos são cortados com "…". A lista vai do menor deslocamento para o maior; país + deslocamento não se repetem.
+  - Cada item guarda o **fuso de verdade** (ex.: `America/Sao_Paulo`) e a cidade (para o clima, seção 5), para o horário de verão mudar sozinho onde existir.
+  - **O fuso da rede já vem marcado** (decidido em 2026-12-19): o seletor fica nele, mas ele só vale com o Enter. O aparelho pergunta ao **ip-api.com** (grátis, sem chave, HTTP simples, porque é só uma sugestão) qual é o fuso do IP da rede; o serviço vê o IP e o aparelho não manda mais nada. Se o fuso não estiver na tabela, vale o primeiro com o mesmo deslocamento. Sem resposta em ~3 s, vale o do idioma: Português → Brasil, Español → Espanha, English → Reino Unido. O plano grátis do ip-api é para uso não comercial: rever se o Aurium passar a ser vendido.
+  - **↑ / ↓** (ou `;` / `.`, sem Fn) andam pela lista. **Digitar uma letra** pula para o primeiro país com ela. **Enter** escolhe o fuso e segue para o nome do equipamento; a hora vem da internet (NTP) e a **hora automática** (9.5) fica ligada.
+  - **Tab:** lista → Voltar → i → lista. **→** (ou `/`) leva ao Voltar; **←** ou **↑** voltam. **Esc**, **Del** ou **←** na lista voltam para a senha.
+  - Ajuda (Enter no "i" ou **Opt + I**): **"Fuso horário"**.
+- **Sem Wi-Fi (pulado ou sem conexão): a hora atual** (passo 5b, abaixo). O fuso não faz diferença e fica o do idioma.
+- Pode ser trocado depois em Configurações → Data e hora (9.5).
+- **Teste sem apagar nada:** `previa fuso` no shell da serial espera o Wi-Fi conectar (até 10 s) e abre a lista; sem Wi-Fi, abre a hora atual. Nada é gravado.
+
+**Hora atual (passo 5b, só sem Wi-Fi)** (decidida em 2026-12-17; revista em 2026-12-19, aprovada no aparelho)
+- **Substitui a antiga tela de data e hora:** sem Wi-Fi, a pessoa digita **só a hora e o minuto**. O dia fica desconhecido, então a data não aparece (9.5).
+- Mesmo molde e mesmo título "Fuso horário"; embaixo dele, **"Hora atual"** ("Current time", "Hora actual") em Roboto 12, x = 101, topo em y = 46.
+- **Duas caixas** de 38×22 (borda na cor padrão, Roboto 12), em x 101 e x 153, y = 65, com **":"** entre elas. O **seletor padrão** fica antes da primeira caixa enquanto o foco está numa das duas. O **Ok** fica à direita (x = 210), como nas outras telas.
+- As caixas **aceitam só números**, 2 cada, e começam vazias. Depois de duas casas na hora, o cursor passa sozinho para o minuto; **Del** no minuto vazio volta para a hora.
+- **Enter** na hora vai para o minuto; no minuto ou no **Ok** confere (hora de 00 a 23, minuto de 00 a 59). Com uma caixa vazia, não faz nada. Valor errado: pop-up de erro "Hora inválida" e o foco vai para a caixa errada.
+- **Certo:** acerta o relógio e mostra o pop-up **Informação** "Sobre a hora": "Se o aparelho for desligado pela chave, a hora será perdida. Ela só continua contando enquanto o aparelho estiver em Dormir. Conectado ao Wi-Fi, ela é acertada sozinha." Depois segue para o nome do equipamento.
+- A **hora automática** (9.5) fica **desligada**. [ABERTO: o que fazer quando a pessoa conectar no Wi-Fi depois; ver nas Configurações.]
+- **Tab:** hora → minuto → Ok → Voltar → i. Setas com o Fn: na hora, → minuto, ↑ i, ↓ e ← Voltar; no minuto, ← hora, → Ok, ↑ i, ↓ Voltar; no Ok, ← minuto, ↑ i, ↓ Voltar; no Voltar, ↑ e ← minuto; no "i", ↓ e ← hora. **Esc** volta para a senha.
+- Ajuda: **"Hora atual"**.
+- **Como a hora fica guardada:** o relógio do sistema vai para 2000-01-01 + a hora digitada (sem fuso). Isso fica abaixo do limite de "hora acertada", então a data não aparece, e o relógio do chip continua contando no Dormir.
+
+**Nome do equipamento (passo 6)** (decidida em 2026-12-17; layout revisto em 2026-12-19, aprovado no aparelho)
+- **O molde da tela de nome do usuário** (tela 4), com caixa de texto comum (não é senha):
+
+  | Elemento | Geometria | Cor |
+  |---|---|---|
+  | Ícone | `img/M5 Cardputer.png` (desenho do aparelho, **51×33**, achatado sobre o branco), centrado em (41, 67) | colorido |
+  | Título **"Dispositivo"** ("Device", "Dispositivo") | Roboto Medium 12, x = 92, topo em y = 27 | `#000000` |
+  | **Modelo do aparelho** ("M5 Cardputer") | Roboto 12, x = 101, topo em y = 46 | `#333333` |
+  | Caixa, Ok e "i" | iguais aos da senha do Wi-Fi | cor padrão |
+  | Botões do canto: **"Concluir"** ("Finish", "Finalizar") termina em x = 230 e o **Voltar** fica 14 px à esquerda dele (como os botões do pop-up) | Roboto Medium 12, topo em y = 113, sem sublinhado | cor padrão |
+
+- **O modelo vem da HAL** (`hal::nomeModelo()`: "M5 Cardputer" ou "M5 Cardputer-Adv"), não é fixo: o mesmo firmware se adapta a cada aparelho, como os iPods que sabem a própria geração. Por enquanto só existe o desenho do clássico; o do Adv entra quando houver a imagem.
+- O nome aparece como é digitado, com cursor. **Até 20 caracteres**, para caber nas telas. No Bluetooth o aparelho continua se anunciando como "Bangle.js Aurium", porque o Gadgetbridge só o reconhece com esse começo (9.1).
+- **Enter** na caixa, no Ok ou no **Concluir** confirma e segue para os downloads (passo 7) ou, sem Wi-Fi, abre o sistema. Com a caixa vazia, não faz nada. Tab passa **caixa → Ok → Concluir → Voltar → i → caixa**. As setas e o indicador Fn são os do molde (telas 2 e 3); ↓ na caixa ou no Ok vai ao Concluir, ← no Concluir vai ao Voltar e → no Voltar volta ao Concluir.
+- **Voltar** (Enter nele) ou **Esc** voltam para o fuso horário (ou para a hora atual, sem Wi-Fi). **Del** apaga o último caractere.
+- Enter no "i" ou **Opt + I** abrem a ajuda **"Nome do dispositivo"** ("Device name", "Nombre del dispositivo").
+- Pode ser trocado depois em Configurações → Sistema → Sobre o dispositivo (9.12).
+- **Teste sem apagar nada:** `previa aparelho` no shell da serial abre esta tela antes do login, sem gravar o nome.
+
+**Atualização (passo 7)** (decidida em 2026-12-17; layout revisto em 2026-12-19, aprovado no aparelho)
+- **Só aparece na primeira instalação**, depois do nome do equipamento e com Wi-Fi conectado. Sem Wi-Fi, o setup vai direto para a área de trabalho.
+- Fundo branco, sem barra superior:
+
+  | Elemento | Geometria | Cor |
+  |---|---|---|
+  | Logo | `img/logo_a.png` (o "a" do Aurium, **36×36**, achatado sobre o branco), x 102, y 21 | cor padrão |
+  | **"Atualizando"** ("Updating", "Actualizando") | Roboto Medium 12 (a fonte dos títulos das outras telas), centralizado em x = 120, topo em y = 69 | `#000000` |
+  | Trilho da barra | x 30, y 92, **180×8**, cantos redondos (raio 4) | `#E6E6E6` |
+  | Carga | dentro do trilho, da esquerda, largura = 180 × progresso | cor padrão |
+  | Status | Roboto 12, centralizado em x = 120, topo em y = 106 | `#333333` |
+
+- A barra mostra o **progresso total** (todos os itens) e só cresce. Cada item ocupa uma parte igual: o download vale 90% da parte dele (pelos bytes), a conferência e a instalação o resto.
+- **Status:** "Conectando…", "Baixando Français", "Conferindo Français", "Instalando Français". Se um item falhar: "Não foi possível baixar Français" por 2 s, e segue para o próximo. [ABERTO: tentar de novo depois os itens que falharam.]
+- **No fim:** "Tudo pronto" ("All set", "Todo listo") por **2 s** e **fade-out de 0,8 s** até o branco (16 passos marcados pelo relógio, não por um atraso fixo: a logo, o título, a barra e o texto vão para o branco; medido 807 ms), e abre pela primeira vez a área de trabalho (passo 8).
+- **Como baixa** (provisório, 2026-12-19): HTTPS direto do repositório público do projeto (`raw.githubusercontent.com/roothubsoftwares/Aurium/main/pacotes/...`). O firmware só confia na raiz **ISRG Root X1** (Let's Encrypt; a mesma do GitHub Pages, 12.1) e confere o **SHA-256** de cada arquivo, gravado no firmware (`firmware/src/core/pacotes.cpp`). Arquivo diferente ou incompleto é apagado. O arquivo baixa em `/cache/pacote.part` e só vai para o destino depois de conferido. [ABERTO: trocar pelo índice assinado (Ed25519) do `aurium.roothub.com.br`.]
+  - Mudar um pacote exige mudar o hash no firmware. O `.gitattributes` impede o git de trocar as quebras de linha em `pacotes/`.
+  - O TLS custa ~45 KB: medido 165 KB livres durante o download.
+- **Teste:** `previa atualizacao` no shell da serial espera o Wi-Fi das redes salvas e roda esta tela de novo (baixa e reinstala os itens).
 
 ## 11. Apps nativos da versão 1
 
@@ -1036,7 +1077,7 @@ Fluxo do Instalador de Pacotes:
   - Receita entra no CNPJ do mantenedor.
 
 ### 12.7 Distribuição e instalação do sistema
-- Repositório **público** no GitHub; só o mantenedor faz push. Contribuições por fork + pull request. Branch `main` protegida.
+- Repositório **público** no GitHub (público desde 2026-12-19, para o teste do passo 7 do setup); só o mantenedor faz push. Contribuições por fork + pull request. Branch `main` protegida.
 - Primeira instalação, sem programa da M5:
   - **ESP Web Tools**: página no GitHub Pages com botão "Instalar Aurium OS" (Chrome/Edge no computador, via Web Serial).
   - **M5Burner**: publicar lá também, o que faz o Aurium aparecer no catálogo do Launcher (bmorcelli).

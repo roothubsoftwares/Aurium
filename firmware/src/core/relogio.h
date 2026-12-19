@@ -14,4 +14,9 @@ bool data(int& diaSemana, int& dia, int& mes);
 // Acerta à mão (9.5) ou pela internet/celular. Hora local, sem fuso por enquanto.
 bool acertar(int ano, int mes, int dia, int hora, int minuto);
 
+// Acerta só a hora e o minuto (setup sem Wi-Fi, 2026-12-19): a data continua desconhecida,
+// então acertado() segue false. Fica no relógio do sistema, que continua contando no Dormir
+// e se perde ao desligar pela chave.
+bool acertarHora(int hora, int minuto);
+
 }  // namespace relogio

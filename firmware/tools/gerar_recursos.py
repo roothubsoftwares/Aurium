@@ -35,6 +35,7 @@ FONTES = [
     ("roboto_22", 22, b"Regular", TEXTO),   # boas-vindas do setup (2026-12-19)
     ("poppins_12", 12, None, TEXTO),        # "auriumOS" das boas-vindas (Poppins Medium)
     ("roboto_m12", 12, b"Medium", TEXTO),   # títulos do setup e botões (Ok, Não, Pular...)
+    ("roboto_m8", 8, b"Medium", [ord(c) for c in "Fn"]),  # só o indicador "Fn" (6 px de altura)
 ]
 
 WALLPAPERS = [
@@ -48,10 +49,8 @@ LARGURA, ALTURA = 240, 135
 # branco). nome, arquivo, (largura, altura), cortar a margem branca antes de reduzir.
 ICONES = [
     ("icone_idioma", "language.png", (50, 50), False),  # tela de idioma (2026-12-19)
-    ("icone_usuario", "user.png", (30, 30), False),
-    ("icone_chave", "key.png", (30, 30), False),
-    ("icone_planeta", "planet.png", (30, 30), False),
-    ("icone_aparelho", "device.png", (30, 19), False),  # 683x440, mantém a proporção
+    ("icone_aparelho", "M5 Cardputer.png", (51, 33), False),
+    ("logo_a", "logo_a.png", (36, 36), False),  # tela de atualização do setup (2026-12-19)  # nome do equipamento (2026-12-19)
 ]
 
 
@@ -61,6 +60,9 @@ LOGOS = [
     ("logo_boot", "Login_Aurium.svg", (74, 73), (0xF6, 0xF6, 0xF7)),  # tela de carregamento
     ("icone_wifi", "WiFi.svg", (50, 39), (0xFF, 0xFF, 0xFF)),          # Wi-Fi do setup (2026-12-19)
     ("icone_info", "i.svg", (12, 12), (0xFF, 0xFF, 0xFF)),             # botão de ajuda do setup
+    ("icone_conta", "account_circle.svg", (50, 50), (0xFF, 0xFF, 0xFF)),  # nome do usuário no setup
+    ("icone_chave", "key.svg", (48, 48), (0xFF, 0xFF, 0xFF)),        # criar a senha no setup
+    ("icone_globo", "globe.svg", (50, 50), (0xFF, 0xFF, 0xFF)),       # fuso horário no setup
 ]
 
 # Ícones do pop-up (seção 5, 2026-12-19): máscaras de cobertura (1 byte por pixel), pintadas

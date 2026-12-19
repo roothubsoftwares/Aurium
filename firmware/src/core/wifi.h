@@ -39,6 +39,10 @@ void pedirHora();                          // pede a hora pela internet de novo 
 // Chamar no boot: se houver redes salvas, liga o Wi-Fi e conecta na que estiver ao alcance.
 void conectarSalvas();
 
+// Fuso da rede pelo IP (ip-api.com), para sugerir no setup. Bloqueia até ~3 s.
+// minutosUtc é o deslocamento de agora (com o horário de verão, se houver).
+bool fusoPorIp(char* zona, unsigned tam, int& minutosUtc);
+
 // Máquina de estados (conexão automática e NTP). Chamada pelo sistema::tick().
 void atualizar();
 

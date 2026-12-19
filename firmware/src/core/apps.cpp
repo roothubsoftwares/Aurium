@@ -124,7 +124,7 @@ void recarregar() {
 }
 
 void ordenar() {
-    const int l = (int)idioma::atual();
+    const int l = idioma::indice();
     for (int i = 0; i < g_n; i++) g_ordem[i] = i;
     // Inserção: a lista é pequena.
     for (int i = 1; i < g_n; i++) {
@@ -145,6 +145,6 @@ const App& app(int i) {
     return bruto(g_ordem[i]);
 }
 
-const char* nome(int i) { return app(i).nome[(int)idioma::atual()]; }
+const char* nome(int i) { return app(i).nome[idioma::indice()]; }
 
 }  // namespace apps

@@ -1,6 +1,7 @@
 #include "wifi.h"
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <Preferences.h>
 #include <WiFi.h>
 #include <time.h>
@@ -279,6 +280,32 @@ void atualizar() {
         relogio::horaMinuto(h, m);
         Serial.printf("[wifi] hora acertada pela internet: %02d:%02d\n", h, m);
     }
+}
+
+// Fuso da rede pelo IP (setup, decidido em 2026-12-19): ip-api.com, grátis e sem chave, por
+// HTTP simples (é só uma sugestão, não precisa de TLS). O serviço vê o IP da rede; o
+// aparelho não manda mais nada. No log vai só o fuso.
+bool fusoPorIp(char* zona, unsigned tam, int& minutosUtc) {
+    if (g_estado != Estado::Conectado) return false;
+    // Um GET simples com o WiFiClient (o HTTPClient traz o TLS junto e custa ~170 KB de flash).
+    WiFiClient cli;
+    cli.setTimeout(3);
+    bool ok = false;
+    if (cli.connect("ip-api.com", 80, 3000)) {
+        cli.print("GET /json/?fields=status,timezone,offset HTTP/1.0\r\nHost: ip-api.com\r\n"
+                  "Connection: close\r\n\r\n");
+        if (cli.find("\r\n\r\n")) {  // pula o cabeçalho
+            JsonDocument doc;
+            if (!deserializeJson(doc, cli) && doc["status"] == "success") {
+                strlcpy(zona, doc["timezone"] | "", tam);
+                minutosUtc = (doc["offset"] | 0) / 60;
+                ok = zona[0] != 0;
+            }
+        }
+        cli.stop();
+    }
+    Serial.printf("[wifi] fuso pelo IP: %s\n", ok ? zona : "sem resposta");
+    return ok;
 }
 
 }  // namespace wifi

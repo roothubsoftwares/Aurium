@@ -12,6 +12,7 @@ struct Fuso {
     const char* posix;     // ex.: "<-03>3"
     int16_t minutosUtc;    // deslocamento padrão, para mostrar e ordenar
     const char* cidade[3]; // pt, en, es
+    const char* pais[3];   // pt, en, es (o que aparece na lista do setup)
     float lat, lon;
 };
 
@@ -21,7 +22,10 @@ const Fuso& fuso(int i);  // em ordem do menor deslocamento para o maior
 // Índice pela zona ("America/Sao_Paulo"), ou -1.
 int procurar(const char* zona);
 
-// "UTC−03:00 Brasília" no idioma atual.
+// O primeiro com esse deslocamento padrão (em minutos), ou -1.
+int procurarDeslocamento(int minutos);
+
+// "UTC - Brasil −03:00" no idioma atual.
 void rotulo(int i, char* out, unsigned tam);
 
 // Aplica o fuso ao relógio do sistema (TZ).

@@ -83,6 +83,7 @@ void setup() {
         Serial.println("[sd] ERRO: cartao nao montado (usando os wallpapers da flash)");
     }
     tela_boot::animar();
+    idioma::carregarInstalados();  // idiomas de pacote (/system/lang/), antes do idioma salvo
     config::carregar();  // idioma e fuso do aparelho
     contas::carregar();
     if (config::aparelho().wifiLigado) wifi::conectarSalvas();  // 9.2: conecta na rede salva ao alcance
@@ -109,6 +110,11 @@ void loop() {
             tela_setup::g_previaPedida = 0;
             if (previa == 1) tela_setup::previaIdioma();
             else if (previa == 2) tela_setup::previaWifi();
+            else if (previa == 3) tela_setup::previaNome();
+            else if (previa == 4) tela_setup::previaSenha();
+            else if (previa == 5) tela_setup::previaAparelho();
+            else if (previa == 6) tela_setup::previaFuso();
+            else if (previa == 7) tela_setup::previaAtualizacao();
         }
         conta = tela_login::executar();
     }

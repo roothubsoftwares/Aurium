@@ -4,7 +4,10 @@
 
 namespace idioma {
 
-enum class Lingua : unsigned char { Pt, En, Es };
+// Pt, En e Es vêm no firmware. Os outros são pacotes instalados em /system/lang/<código>.json
+// (9.6); o que faltar num pacote cai para o inglês.
+enum class Lingua : unsigned char { Pt, En, Es, Fr };
+constexpr int LINGUAS = 4;
 
 enum class T : unsigned char {
     Selecionar,
@@ -48,12 +51,40 @@ enum class T : unsigned char {
     QualquerPessoa,
     DataInvalida,
     ConfiraDataHora,
+    Dispositivo,        // título da tela do nome do equipamento
+    Concluir,
+    FusoHorario,
+    HoraAtual,
+    HoraInvalida,
+    ConfiraHora,
+    SobreAHora,         // pop-up depois de acertar a hora à mão no setup
+    HoraSeraPerdida,
+    // Atualização do setup (passo 7)
+    Atualizando,
+    BaixandoItem,       // "Baixando %s"
+    ConferindoItem,
+    InstalandoItem,
+    TudoPronto,
+    FalhaItem,          // "Não foi possível baixar %s"
     _Total
 };
 
 void definir(Lingua l);
 Lingua atual();
 const char* tr(T t);
+
+// Índice 0 a 2 (pt, en, es) para as tabelas de 3 idiomas do firmware: um idioma de pacote
+// usa o inglês (9.6).
+int indice();
+
+// Pt, En e Es sempre; os outros, se o pacote estiver instalado e carregado.
+bool disponivel(Lingua l);
+const char* nomeNativo(Lingua l);   // "Português", "Français"...
+const char* codigo(Lingua l);       // "pt", "fr"...
+
+// Lê os pacotes instalados em /system/lang/ (no boot, depois de montar o SD, e depois de
+// instalar um). Devolve quantos carregou.
+int carregarInstalados();
 
 // Data curta no idioma atual: "sex, 18 de dez" (pt), "Fri, Dec 18" (en), "vie, 18 dic" (es).
 // diaSemana: 0 = domingo; mes: 1 a 12.

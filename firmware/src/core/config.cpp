@@ -23,6 +23,10 @@ idioma::Lingua deCodigo(const char* c, idioma::Lingua padrao) {
     if (!strcmp(c, "pt")) return idioma::Lingua::Pt;
     if (!strcmp(c, "en")) return idioma::Lingua::En;
     if (!strcmp(c, "es")) return idioma::Lingua::Es;
+    for (int i = 3; i < idioma::LINGUAS; i++) {  // idiomas de pacote, se instalados
+        const idioma::Lingua l = (idioma::Lingua)i;
+        if (!strcmp(c, idioma::codigo(l)) && idioma::disponivel(l)) return l;
+    }
     return padrao;
 }
 
@@ -61,13 +65,7 @@ void aplicarIdioma(idioma::Lingua l) {
 
 }  // namespace
 
-const char* codigo(idioma::Lingua l) {
-    switch (l) {
-        case idioma::Lingua::Pt: return "pt";
-        case idioma::Lingua::Es: return "es";
-        default: return "en";
-    }
-}
+const char* codigo(idioma::Lingua l) { return idioma::codigo(l); }
 
 void carregar() {
     JsonDocument doc;
@@ -90,13 +88,13 @@ void carregar() {
     aplicarIdioma(a.idioma);
     sistema::definirBrilho(a.brilho * 255 / 100);
     hal::volume(a.volume);
-    Serial.printf("[config] idioma %s, fuso %s, nome \"%s\"\n", codigo(a.idioma), a.fuso, a.nome);
+    Serial.printf("[config] idioma %s, fuso %s, nome \"%s\"\n", idioma::codigo(a.idioma), a.fuso, a.nome);
 }
 
 void salvar() {
     JsonDocument doc;
     const Aparelho& a = g_aparelho;
-    doc["idioma"] = codigo(a.idioma);
+    doc["idioma"] = idioma::codigo(a.idioma);
     doc["fuso"] = a.fuso;
     doc["nome"] = a.nome;
     doc["hora_automatica"] = a.horaAutomatica;
@@ -136,7 +134,7 @@ void gravarConta(const char* id, const Conta& c) {
     char caminho[64];
     caminhoConta(id, caminho, sizeof(caminho));
     JsonDocument doc;
-    doc["idioma"] = codigo(c.idioma);
+    doc["idioma"] = idioma::codigo(c.idioma);
     doc["tema_escuro"] = c.temaEscuro;
     doc["porcentagem_bateria"] = c.porcentagem;
     doc["fundo_area"] = c.fundoArea;

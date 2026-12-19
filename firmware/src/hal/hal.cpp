@@ -36,8 +36,8 @@ Modelo modelo() { return g_modelo; }
 
 const char* nomeModelo() {
     switch (g_modelo) {
-        case Modelo::Classico: return "Cardputer";
-        case Modelo::Adv: return "Cardputer-Adv";
+        case Modelo::Classico: return "M5 Cardputer";
+        case Modelo::Adv: return "M5 Cardputer-Adv";
         default: return "desconhecido";
     }
 }
