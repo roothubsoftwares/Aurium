@@ -66,6 +66,9 @@ ICONES_ALFA = [
     ("ic_arquivos", "folderfull.png"), ("ic_arquivos_p", "folder9.png"),
     ("ic_mais_apps", "MoreAppDashboard.png"),
     ("ic_remote", "AuriumRemote.png"), ("ic_remote_p", "AuriumRemote9.png"),
+    # janela de pastas (Meu M5 / Arquivos, 2026-12-19)
+    ("ic_pasta_vazia", "folderEmpty.png"), ("ic_disco", "disk.png"), ("ic_disco_p", "disk9.png"),
+    ("ic_arquivo", "archive.png"), ("ic_arquivo_p", "archive9.png"),
 ]
 
 
@@ -90,7 +93,12 @@ MASCARAS = [
     ("pop_info", "info.svg", (33, 33)),
     ("pop_fechar", "close_small.svg", (14, 14)),
     ("ic_download", "Icon/download.svg", (11, 11)),  # barra: atualização disponível
-    ("ic_wifi", "Icon/wifiBar.svg", (11, 11)),       # barra: Wi-Fi conectado  # o X fica com ~6 px, como na referência
+    ("ic_wifi", "Icon/wifiBar.svg", (11, 11)),
+    # janela de pastas (2026-12-19): o desenho fica com ~10 px no quadro
+    ("jan_minimizar", "minimize.svg", (20, 20)),
+    ("jan_fechar", "close_small.svg", (20, 20)),
+    ("jan_buscar", "search.svg", (14, 14)),
+    ("jan_mais", "more_vert.svg", (14, 14)),       # barra: Wi-Fi conectado  # o X fica com ~6 px, como na referência
 ]
 
 

@@ -1,0 +1,140 @@
+# Andamento do Aurium OS
+
+Resumo do que já foi feito, medido e decidido, montado a partir de todas as conversas de desenvolvimento (17 a 19/12/2026). As regras e o desenho de cada tela estão no [`CLAUDE.md`](../CLAUDE.md); este arquivo conta **o que existe hoje** e **o que falta**.
+
+Última atualização: 2026-12-19.
+
+## Em uma frase
+
+O Aurium já liga, faz o setup completo, entra em contas com senha, tem área de trabalho, Configurações, apps em Lua numa sandbox com suspensão e multitarefa, e acesso remoto pela internet. Ainda não tem Bluetooth no firmware principal, assinatura de pacotes, loja nem os apps nativos de arquivos, texto e gravação.
+
+## Linha do tempo
+
+| Data | O que aconteceu |
+|---|---|
+| 17/12 manhã | Revisão do rascunho do CLAUDE.md (v0.7 → v0.8). Decididos a CLI `aurium` (Python, Windows), o simulador (núcleo C++ com SDL2), a tela azul `:'(`, o `aurium publish` automático, a licença (GPLv3+ com exceção para apps em Lua e CLA) e a hospedagem (`aurium.roothub.com.br` → GitHub Pages + Releases). Textos de licença em `docs/licenca/`. |
+| 17/12 | **Prova de conceito de Bluetooth** (`poc/ble_medicao/`): mediu a RAM com Wi-Fi + BLE e decidiu pela conexão BLE aberta em modo econômico. Teste com o **Gadgetbridge** (`poc/bateria_notif/`): hora, notificações e comandos de música funcionando. |
+| 17/12 tarde | Atalhos com Opt, Visão de tarefas, ajuda (Opt + I), áudio em segundo plano, limite de RAM por app, contas de usuário. |
+| 17–18/12 | Especificação de todas as telas a partir dos protótipos: boot, login, bloqueio, área de trabalho, setup, desligar/dormir, pop-up, Configurações. |
+| 18/12 | **Começo do firmware** (`firmware/`), versões 0.0.1 a 0.0.6: HAL, teclado, SD, shell serial, fontes Roboto, contas com senha, pop-up, barra, bloqueio, área de trabalho, setup, Configurações e o motor Lua. |
+| 18–19/12 | Visão de tarefas, Alt + Tab, ajuda Opt + I. Achado e corrigido o reinício sozinho com a USB parada. |
+| 19/12 | Repositório no GitHub (privado), LICENSE e README. Redesenho do boot, do setup inteiro e do pop-up. Pacote de idioma francês e tela de atualização do setup. Área de trabalho nova (grade 6×3) e barra superior nova. Segurança de rede e USB. Wi-Fi e procura de atualização no boot. **Aurium Remote** (acesso pela internet, nos dois sentidos). Começo da janela de pastas / Meu M5. |
+
+## O que já funciona no aparelho
+
+Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
+
+**Sistema e núcleo**
+- Boot em ~3,5 s com a tela nova (logo do SVG, 4 pontos), mínimo de 3 s. Durante o boot, o Wi-Fi já conecta na rede salva e uma tarefa procura atualização uma vez.
+- Teclado com Fn fixado, Opt + tecla reservado ao sistema, Opt sozinho ao soltar, Enter longo (0,6 s).
+- SD com a estrutura de pastas da seção 7.1; wallpapers padrão regravados quando mudam no firmware.
+- Watchdog de 5 s e registro do motivo do último reset em `/logs/sistema.log`.
+- Shell pela serial USB. Fora do modo desenvolvedor só aceita `help`, `ver`, `free`, `uptime`, `df` e `reboot`.
+- Comandos de teste sem apagar nada: `previa idioma|wifi|nome|senha|fuso|aparelho|atualizacao`, `popup <categoria>`, `barra notif|update on|off`, `data`, `fabrica sim`.
+
+**Contas e bloqueio**
+- Até 10 contas na NVS, senha opcional em PBKDF2-SHA256 com sal (~0,4 s para conferir).
+- Escolha de conta, tela de senha, bloqueio pós-login (hora 40 px, data, `--°C`, ▲), Opt + Esc para trocar de perfil, apagar a tela e bloquear por inatividade.
+- Menu de energia: Trocar de conta, **Dormir** (G0 acorda, a hora continua) e Desligar.
+
+**Setup (primeira inicialização), todo no layout novo e aprovado**
+- Idioma → boas-vindas com fade → Wi-Fi (lista, senha, Pular, "i" com ajuda, Tab) → nome → senha (duas vezes) → fuso (sugerido pelo IP via ip-api; sem Wi-Fi, só a hora atual) → nome do dispositivo (modelo vindo da HAL) → atualização (baixa o pacote francês por HTTPS, confere o SHA-256) → área de trabalho.
+
+**Interface**
+- Seletor único (▶ 5×6, `#008EB5`), caixas de texto com borda na cor padrão, senhas mostrando o último caractere por 2 s.
+- Pop-up do sistema com 6 categorias, fundo escurecido de verdade (a tela devolve os pixels pela SPI), ícones dos SVGs, texto longo com ▼/▲ e atalhos sublinhados.
+- Barra superior nova: cor `#008EB5`, Launcher, apps abertos, caixa de status (notificação, download, Wi-Fi), bateria colorida com a porcentagem dentro, hora.
+- Área de trabalho em grade 6×3 com o "+" na última casa, gradiente embaixo, Tab entre ícones e barra. Grade de todos os apps 3×3 com o ⏻.
+- Configurações: Wi-Fi, Personalizar, Data e hora, Idioma, Acessibilidade, Som, Tela e bloqueio, Armazenamento, Sistema (com Recuperação em 4 passos) e Usuários. Tudo é gravado na hora.
+- Português, inglês e espanhol embutidos; pacotes de idioma do SD (`/system/lang/<código>.json`) aparecem no fim da lista (teste: francês).
+
+**Apps em Lua**
+- Lua 5.4.7 em sandbox (sem `io`, `os`, `require`, `load`, `debug`), 120 KB por app, até 5 s sem devolver o controle.
+- Suspensão em JSON (`on_suspend` / `on_resume`), tela azul ao estourar a memória, logs em `/logs/apps.log`.
+- Visão de tarefas (Opt + Espaço), Alt + Tab, ajuda do app (Opt + I, lida do SD aos poucos).
+- `firmware/tools/aurium_push.py` manda um app pela serial (com o modo desenvolvedor). Exemplos: `exemplos/dado` e `exemplos/teste_memoria`. API em [`api-apps.md`](api-apps.md).
+
+**Aurium Remote (acesso pela internet, estilo AnyDesk)**
+- ID de 9 dígitos por instalação, servidor em Cloudflare Workers (`aurium-remote.roothubsoftwares.workers.dev`), ligação `wss://` só com as raízes gravadas no firmware.
+- PC acessando o Cardputer: tela em faixas que mudaram, teclas do PC entram na matriz do teclado; todo pedido passa por um pop-up de Decisão no aparelho.
+- Cardputer acessando o PC: tela do PC em JPEG 240×135, mouse e teclado pelo teclado do M5, zoom de 1x a 8x.
+- O programa do PC e o servidor ficam no repositório separado **M5Remote** (privado); no Aurium fica só o lado do aparelho.
+
+## Medições que guiam as decisões
+
+| O quê | Resultado |
+|---|---|
+| RAM depois do boot (sem rádios) | 325 KB livres, maior bloco 288 KB |
+| RAM depois do login | 316 KB livres |
+| Wi-Fi conectado, sem BT | 264 KB livres, maior bloco ~248 KB |
+| **Wi-Fi + BLE aberto em modo econômico (5 min)** | **menor: 206 KB livres, maior bloco 196 KB** (critério ≥ 150 / ≥ 50: passa) |
+| Custo do Bluetooth | ~50–55 KB; o 1º liga/desliga tira ~53 KB do maior bloco para sempre |
+| Download por HTTPS (TLS) | ~45 KB; 165 KB livres durante o download |
+| Depois da procura de atualização | maior bloco caiu de ~192 KB para ~144 KB (fragmentação do TLS) |
+| Depois de rodar apps Lua | maior bloco caiu de 212 KB para 164 KB |
+| Flash usada pelo firmware | ~54% (o HTTPClient foi trocado por um GET simples: ele custava ~5% da flash) |
+| Fade das telas | 807 ms medidos para 0,8 s |
+
+## Ferramentas e ambiente
+
+- PlatformIO chamado por `python -m platformio` (não está no PATH). Porta COM5. `upload_flags = --after=watchdog_reset` (o reset padrão deixava o chip no bootloader).
+- `firmware/tools/gerar_recursos.py` converte fontes, wallpapers, ícones PNG/SVG (inclusive com alfa e máscaras) em recursos dentro do firmware.
+- `firmware/tools/serial_log.py` para ler a serial; `aurium_push.py` para mandar apps.
+- Repositórios: `roothubsoftwares/Aurium` (privado; ficou público só para o teste do passo 7 em 19/12) e `roothubsoftwares/M5Remote` (privado). Push por HTTPS com o login do `gh`.
+
+## Lições aprendidas (bugs que já custaram tempo)
+
+- `Serial.setTxTimeoutMs(0)` trava o driver USB quando o PC fecha a porta e o watchdog reinicia o chip: usar 10 ms.
+- O celular derruba a conexão se o modo econômico do BLE for pedido logo na conexão: pedir depois de 15 s conectado e 3 s sem tráfego.
+- NimBLE-Arduino 1.4 não apaga os callbacks no `deinit`: usar objetos estáticos.
+- Ícones com cor errada vinham da ordem dos bytes do RGB565.
+- Os wallpapers do SD não eram atualizados porque o boot comparava só o tamanho: agora compara o conteúdo.
+- Um `git stash` com um arquivo `.cdr` aberto apagou imagens não rastreadas de `img/` (recuperadas do stash, que continua lá como `stash@{0}`).
+- O Gadgetbridge só repassa notificações depois de liberar o "Acesso a notificações" no Android; a versão da Play Store não instala em Android recente (usar a F-Droid).
+
+## O que ainda não existe
+
+**Núcleo**
+- Bluetooth no firmware principal (só existe nas provas de `poc/`), notificações e a lista do Opt + N, áudio e o serviço de música.
+- Assinatura Ed25519, índice assinado, instalação de `.aup`, Loja, Aurium Update de verdade (hoje só procura e mostra o ícone).
+- "Deseja salvar?" ao fechar um app, segurar Enter (menu de opções), serviços em segundo plano na Visão de tarefas.
+- Bloco fixo de RAM para o TLS e para o Bluetooth.
+
+**Apps nativos (seção 11)**
+- Arquivos e Meu M5 (janela de pastas em andamento, sem commit), Lixeira, Terminal no aparelho, Editor de texto, Gravador, Gerenciador de tarefas, Instalador de Pacotes, Loja.
+
+**Configurações**
+- Bluetooth, opções por app, Buscar agora, Gerenciador de tarefas, Armazenamento USB, foto da conta, Tamanho do texto (a escolha é salva, mas não muda a tela).
+
+**Ferramentas**
+- CLI `aurium` completa (`new`, `run`, `package`, `publish`, `keygen`, `sign`) e o simulador.
+
+## Pendências e riscos abertos
+
+- **Trabalho sem commit agora:** ícones e máscaras da janela de pastas, Meu M5 e Arquivos (`ic_*`, `jan_*`), mudanças do M5 acessando o PC em `m5remote.*` e `app_remote.cpp`, e o README do M5Remote, que ainda diz que o Cardputer não acessa o PC.
+- **Repositório privado:** o download do francês e o ícone de atualização só funcionam com o repositório público ou com o `aurium.roothub.com.br` (falta o CNAME no DNS).
+- **Aurium Remote:** falta criptografia de ponta a ponta (o servidor vê a tela e as teclas) e passar a ligação por `rede::conferirDestino`; trocar o `workers.dev` pelo domínio próprio.
+- **Segurança física:** criptografia da flash + Secure Boot são irreversíveis (queimam eFuses): decisão do mantenedor antes da primeira versão pública.
+- **Licenças:** preencher titular, ano e foro em `docs/licenca/`; `img/perfil.png` tem marca-d'água do Dreamstime (comprar licença ou trocar os desenhos); ícones do Icons8 não podem ser redistribuídos sem licença; `device.png` parece arte oficial da M5Stack.
+- **Gadgetbridge:** confirmar play/pause, nome da música, resposta a mensagens e envio de arquivos.
+- **Hardware:** medir o consumo no Dormir, como o clássico detecta que está carregando, se o Cardputer-Adv tem relógio com bateria e se o carregador dele pode ser controlado.
+- **Memória:** medir o peso real do sistema para fixar o limite de 120–150 KB por app.
+- Telas de Desligar e Dormir ainda no visual antigo; lugar do ⏸ na barra nova; cor do × no tema escuro.
+- Um reinício sem explicação por volta das 18:15 de 18/12, não reproduzido.
+- `stash@{0}` ("espelho fora do commit") pode ser apagado quando não for mais preciso.
+
+## Ideias discutidas e deixadas de lado
+
+- **Duty cycling do Bluetooth** (ligar a cada 15 s): fragmenta a RAM e o celular não reconecta nesse ritmo.
+- **Teste de bateria por descarga:** parado, porque bateria não é prioridade (a RAM é); o firmware fica em `poc/bateria_notif/`.
+- **Simulador só em Lua ou na web:** divergiria do aparelho; a web fica como extra futuro.
+- **MicroPython no aparelho:** gasta RAM demais e seria um segundo motor de apps.
+- **Emuladores:** SNES e GBA não cabem (RAM e flash); NES, Game Boy e Game Boy Color caberiam. Deixado para depois, sem registro no roadmap.
+- **HTTPClient:** pesado demais na flash.
+- **Espelho só na rede local:** substituído pelo Aurium Remote pela internet.
+- **Carrossel de 3 ícones** na área de trabalho: substituído pela grade 6×3.
+
+## Perguntas respondidas sem decisão registrada
+
+- Fade, bordas arredondadas e transparência: possíveis, com cálculo de cor e sem framebuffer (detalhes na conversa de 19/12). Não viraram regra no CLAUDE.md.
+- **Relatório de erros dos usuários:** pelo Git sozinho não dá com segurança (um token no firmware seria extraído). Opções: QR code com uma issue pré-preenchida, copiar o log do SD, ou um endpoint mínimo (Cloudflare Worker) que guarda o token. Sugestão para a v1: QR code + arquivo, só com consentimento e sem dados pessoais. Falta a decisão do mantenedor.

@@ -12,6 +12,7 @@
 #include "../hal/teclado.h"
 #include "../app/lua_app.h"
 #include "app_configuracoes.h"
+#include "app_pastas.h"
 #include "app_remote.h"
 #include "barra.h"
 #include "cores.h"
@@ -496,6 +497,9 @@ void abrirConfiguracoes(Estado& e, int direto = -1) {
 }
 
 // Roda um app em Lua e segue as trocas que ele pedir: Opt + Espaço (Visão de tarefas) e
+void abrirPastas(Estado& e, app_pastas::Inicio inicio);
+bool ehPastas(const char* id) { return !strcmp(id, "meu_m5") || !strcmp(id, "arquivos"); }
+
 // Alt + Tab (troca rápida) suspendem o app e podem abrir outro. Volta para a área de
 // trabalho quando o app fecha ou é suspenso com Opt + H.
 void rodarLua(Estado& e, const char* primeiro) {
@@ -513,7 +517,14 @@ void rodarLua(Estado& e, const char* primeiro) {
                                               sizeof(escolhido));
         if (a == tela_tarefas::Acao::Bloquear) { g_bloquear = true; return; }
         if (a == tela_tarefas::Acao::AreaDeTrabalho) break;
-        if (a == tela_tarefas::Acao::Abrir) { strlcpy(atual, escolhido, sizeof(atual)); continue; }
+        if (a == tela_tarefas::Acao::Abrir) {
+            if (ehPastas(escolhido)) {
+                abrirPastas(e, !strcmp(escolhido, "meu_m5") ? app_pastas::Inicio::MeuM5 : app_pastas::Inicio::Documentos);
+                return;
+            }
+            strlcpy(atual, escolhido, sizeof(atual));
+            continue;
+        }
         // Voltar: de volta ao app de origem, se ele não foi fechado na Visão de tarefas.
         if (!lua_app::suspenso(atual, e.conta)) break;
     }
@@ -528,9 +539,24 @@ void abrirTarefas(Estado& e, bool rapida) {
     char escolhido[24] = "";
     const auto a = tela_tarefas::executar(e.conta, rapida, false, escolhido, sizeof(escolhido));
     if (a == tela_tarefas::Acao::Bloquear) { g_bloquear = true; return; }
-    if (a == tela_tarefas::Acao::Abrir) { rodarLua(e, escolhido); return; }
+    if (a == tela_tarefas::Acao::Abrir) {
+        if (ehPastas(escolhido))
+            abrirPastas(e, !strcmp(escolhido, "meu_m5") ? app_pastas::Inicio::MeuM5 : app_pastas::Inicio::Documentos);
+        else rodarLua(e, escolhido);
+        return;
+    }
     if (a == tela_tarefas::Acao::AreaDeTrabalho) e.modo = Modo::Area;
     desenharTudo(e);
+}
+
+// Meu M5 e Arquivos: a mesma janela de pastas. Minimizar guarda onde ela estava
+// (state.json) e o app fica nos abertos; abrir de novo volta para lá.
+void abrirPastas(Estado& e, app_pastas::Inicio inicio) {
+    barra::definirFoco({});
+    barra::definirAppNaTela(inicio == app_pastas::Inicio::MeuM5 ? "meu_m5" : "arquivos");
+    g_bloquear = app_pastas::executar(inicio) == app_pastas::Saida::Bloquear;
+    barra::definirAppNaTela(nullptr);
+    if (!g_bloquear) desenharTudo(e);
 }
 
 void abrirApp(Estado& e, int app) {
@@ -542,6 +568,11 @@ void abrirApp(Estado& e, int app) {
         g_bloquear = app_remote::executar() == app_remote::Saida::Bloquear;
         barra::definirAppNaTela(nullptr);
         if (!g_bloquear) desenharTudo(e);
+        return;
+    }
+    const bool meuM5 = !strcmp(apps::app(app).id, "meu_m5");
+    if (meuM5 || !strcmp(apps::app(app).id, "arquivos")) {
+        abrirPastas(e, meuM5 ? app_pastas::Inicio::MeuM5 : app_pastas::Inicio::Documentos);
         return;
     }
     if (apps::app(app).lua) {
@@ -564,7 +595,9 @@ void enterBarra(Estado& e) {
         if (!strcmp(id, "configuracoes")) { abrirConfiguracoes(e); return; }
         char copia[24];
         strlcpy(copia, id, sizeof(copia));
-        if (copia[0]) rodarLua(e, copia);
+        if (ehPastas(copia))
+            abrirPastas(e, !strcmp(copia, "meu_m5") ? app_pastas::Inicio::MeuM5 : app_pastas::Inicio::Documentos);
+        else if (copia[0]) rodarLua(e, copia);
         return;
     }
     barra::Item it[3];
@@ -669,6 +702,7 @@ Saida executar(int& conta) {
                     irPara(e, Modo::Area);
                 }
                 if (ev.c == 's') abrirConfiguracoes(e);  // Opt + S
+                if (ev.c == 'e') abrirPastas(e, app_pastas::Inicio::Documentos);  // Opt + E
                 if (ev.tecla == Tecla::Espaco) abrirTarefas(e, false);  // Opt + Espaço
                 if (g_bloquear) { conta = e.conta; return Saida::Bloquear; }
                 continue;

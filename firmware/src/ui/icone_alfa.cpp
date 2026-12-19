@@ -42,6 +42,15 @@ void desenhar(LGFX_Sprite& s, const uint8_t* d, int x, int y, uint16_t fundo) {
             if (p[2]) s.drawPixel(x + c, y + l, misturar(fundo, (uint16_t)(p[0] << 8 | p[1]), p[2]));
 }
 
+void mascara(const uint8_t* m, int w, int h, int x, int y, uint16_t cor, uint16_t fundo) {
+    auto& t = hal::tela();
+    t.startWrite();
+    for (int l = 0; l < h; l++)
+        for (int c = 0; c < w; c++)
+            if (m[l * w + c]) t.drawPixel(x + c, y + l, misturar(fundo, cor, m[l * w + c]));
+    t.endWrite();
+}
+
 void mascara(LGFX_Sprite& s, const uint8_t* m, int w, int h, int x, int y, uint16_t cor, uint16_t fundo) {
     for (int l = 0; l < h; l++)
         for (int c = 0; c < w; c++)

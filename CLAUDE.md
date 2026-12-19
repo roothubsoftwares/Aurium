@@ -26,6 +26,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 - Loop autônomo: compilar → gravar → ler o log da serial → corrigir → repetir.
 - O Claude Code **não enxerga a tela nem aperta teclas**. Quando o resultado depender disso, pedir ao usuário para olhar e descrever, com uma pergunta objetiva.
 - Todo build deve imprimir na serial: heap livre, maior bloco livre e a menor marca de heap (ver seção 6).
+- **Andamento:** o que já existe, as medições e as pendências ficam em `docs/ANDAMENTO.md`. Atualizar esse arquivo ao terminar uma etapa.
 - **Aurium Remote / M5Remote: acesso ao aparelho pela internet, estilo AnyDesk** (2026-12-19; substitui o espelho da rede local, que saiu). Cada instalação tem um **ID de 9 dígitos** (NVS `remote`, com um segredo que prende o ID ao aparelho; o `fabrica` apaga). O app nativo **Aurium Remote** mostra o ID e só fica conectado ao servidor enquanto está aberto ou com uma sessão ativa (o TLS custa ~45 KB). Todo pedido de acesso passa por um **pop-up de Decisão** no aparelho. O servidor é um Cloudflare Worker com um Durable Object (`servidor/` do repositório M5Remote, fora do Aurium); a ligação é `wss://`, com as raízes GTS R1/R4 e ISRG X1/X2 gravadas no firmware (`firmware/src/core/m5remote.cpp`). A tela vai em faixas de 8 linhas que mudaram (crua ou RLE), uma mensagem WebSocket fragmentada por volta; as teclas do PC entram na matriz (`teclado::remota`), com o mesmo mapa de antes (setas = Fn + ; . , /, Esc = Fn + `, F1 = Fn, Alt esquerdo ou F2 = Opt, F3 = Alt). No PC: `python m5remote.py` (repositório M5Remote; `firmware/tools/m5remote/` fica no `.gitignore`). Serial (modo desenvolvedor): `remote on|off|aceitar|recusar|fim` e `remote servidor <host:porta> ws` (teste com o `wrangler dev`; `padrao` volta). Servidor: `https://aurium-remote.roothubsoftwares.workers.dev` (conta Cloudflare do projeto, plano grátis). **O M5 acessando o PC** (2026-12-19): "Acessar um PC" no app pede o ID do PC; o PC aceita numa janela dele, mostra um aviso vermelho "Controlado por…" com Encerrar e manda a tela em JPEG de 240x135 (~5 KB; um quadro por vez, o próximo só depois do "desenhei" do M5; buffer de 32 KB só na sessão). No M5, tela cheia; toque no Opt troca mouse/teclado; no mouse, `; . , /` movem o ponteiro (acelera segurando), Enter clica, segurar Enter = botão direito, Espaço = duplo clique, G segura o botão, W/S rolam, = e - dão zoom (1x a 8x em volta do ponteiro); Opt + Q encerra, Opt + I mostra os controles. [ABERTO: trocar pelo `aurium.roothub.com.br`; criptografia de ponta a ponta (hoje o servidor vê a tela e as teclas).]
 
 ## 4. Arquitetura
@@ -217,6 +218,7 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
 
 - **Conversão no PC (CLI):** recorta os 9 quadrados acima, reduz cada um para **66×66** (o diâmetro do círculo da tela de bloqueio) e monta de novo uma folha 3×3 de **198×198 em RGB565** (`/system/avatares.raw`, ~78 KB). O animal nº N fica em x = 66 × (N mod 3), y = 66 × (N div 3).
 - **Embutida no firmware**, porque a primeira conta é criada no setup, antes de qualquer download.
+- **Hoje (provisório):** a folha ainda não está no firmware, por causa da licença da imagem (seção 14). Cada desenho é um círculo de uma cor com a inicial do nome (`tela_login.cpp`), e a escolha da foto em Usuários → Minha conta mostra "em construção".
 - **Desenho:** o núcleo em C++ lê da folha só as 66 linhas do animal (132 bytes por linha) e desenha recortando no círculo (raio 33); fora do círculo fica o wallpaper. Custa poucas centenas de bytes de RAM, nada perto da imagem inteira. A API de imagens dos apps (seção 6) oferece o mesmo recorte de um pedaço de imagem, para quem quiser usar folhas de sprites em Lua.
 - As orelhas da vaca e do coelho saem do círculo na imagem original e ficam cortadas.
 - **Sorteio:** ao criar a conta, o sistema sorteia um dos 9, evitando os que outras contas já usam (com 10 contas, um se repete). Guarda só o número (0 a 8) nas preferências da conta (`/usuarios/<usuario>/config/`).
@@ -1008,6 +1010,27 @@ Regras comuns:
 - Abre cada tipo no app associado: `.txt` → Editor, `.wav` → Gravador, `.aup` → Instalador.
 - Pastas do sistema (`/system`, `/apps`, `/config`) ficam **ocultas ou somente leitura** para o usuário comum; aparecem no modo desenvolvedor. A NVS nunca aparece.
 
+### Janela de pastas: Meu M5 e Arquivos (2026-12-19, aprovada no aparelho)
+- **Uma janela só** para os dois apps: o **Meu M5** começa no aparelho (o cartão SD aparece como um disco) e o **Arquivos** (também **Opt + E**) começa nos **Documentos** da conta. Código: `firmware/src/ui/app_pastas.cpp`.
+- **Layout** (protótipo de 2026-12-19), fundo branco, linhas `#999999` → `0x9CD3`, textos `#333333`:
+
+  | Elemento | Geometria |
+  |---|---|
+  | Barra de título | y 15 a 29, na cor da barra da conta; ícone pequeno do app em x 4, nome em Roboto Medium 12 (x = 19), **Minimizar** (`img/minimize.svg`) e **Fechar** (`img/close_small.svg`), máscaras de 20×20 com o desenho de ~10 px, à direita |
+  | Lateral | x 0 a 50; **Meu M5** (`MyPC.png`) e **Documentos** (pasta), centros em y 47 e 76; linha vertical em x = 51 |
+  | Caminho (migalha) | **Roboto 12** (não Medium, para não encostar na linha), x 54 a 207, topo em y 31; "Meu M5 > Cartão SD > … >" ou "Documentos > … >". Se não couber, os primeiros pedaços viram "... >" |
+  | Busca e menu ⋮ | `img/search.svg` e `img/more_vert.svg` (14×14) entre separadores verticais em x 210 e 225; linha embaixo do caminho em y = 46 |
+  | Grade | **4 colunas × 2 linhas** (centros x 82, 122, 162, 202; y 64 e 97), ícones de 26 px: pasta com algo dentro (`folderfull`), pasta vazia (`folderEmpty`), arquivo (`archive`), disco (`disk`). Rola por linha. Sem itens: "Pasta vazia" |
+  | Nome | linha em y = 115; o nome do item em foco em Roboto Medium 12, centralizado, topo em y 119 |
+
+- **Foco:** o **seletor padrão** antes do ícone (lateral e grade); a busca e o ⋮ ganham um contorno na cor padrão, o Minimizar e o Fechar um contorno na cor do texto da barra.
+- **Teclas** (sem caixa de texto, então **as setas funcionam com ou sem o Fn**): **Tab** passa grade → lateral → busca → ⋮ → Minimizar → Fechar. Na lateral, ↑ / ↓ já mostram o lugar na grade; → ou Enter vão para a grade. **Enter** abre o disco ou a pasta; **Del / Esc** voltam uma pasta (no começo, vão para a lateral; na lateral, fecham). **Opt + H** = Minimizar, **Opt + Q** = Fechar.
+- **Minimizar** grava a janela (pasta aberta, item em foco, rolagem) em `/tmp/<app_id>/state.json` da conta e põe o app nos **abertos** (barra e Visão de tarefas, com o resumo "Em <pasta>"). Abrir de novo, por qualquer caminho, volta para lá. O bloqueio também guarda. **Fechar** descarta.
+  - O caminho salvo é conferido ao voltar (só pastas que a conta vê, sem `..`); se não valer, a janela começa do início.
+- **O que o usuário comum não vê** (fora do modo desenvolvedor): na raiz do SD, `system`, `apps`, `config`, `cache` e `logs`; em `/usuarios`, as outras contas (um administrador vê todas); dentro de uma conta, só `documentos`. Arquivos que começam com "." e o "System Volume Information" nunca aparecem.
+- Até **96 itens** por pasta (o resto não aparece; aviso no log). A memória da lista (~6,5 KB) só existe com a janela aberta.
+- [ABERTO: busca, menu ⋮ (nova pasta, copiar, mover, renomear, excluir, propriedades), abrir arquivos (os apps que abrem cada tipo ainda não existem; hoje um pop-up avisa), tema escuro (proposto: as cores das Configurações), Opt + Espaço e Alt + Tab de dentro da janela.]
+
 O primeiro app publicado na loja serve de teste de ponta a ponta para download, assinatura e instalação.
 
 ## 12. Loja, pacotes e plataforma de desenvolvedores
@@ -1139,3 +1162,63 @@ Fluxo do Instalador de Pacotes:
 - Confirmar se o **Cardputer-Adv tem relógio com bateria** (9.5). Se tiver, a "hora não acertada" só acontece no clássico.
 - **Licença de `img/perfil.png`:** a imagem tem a marca-d'água do **Dreamstime** (banco de imagens pago) e veio de um arquivo com o número de catálogo dele. Antes de gravá-la no firmware ou de pôr no repositório público, **comprar uma licença que permita distribuir dentro de software** ou trocar por desenhos próprios ou de licença livre.
 - Testar pelo Gadgetbridge o play/pause e a chegada do nome da música, a resposta a mensagens e o envio de arquivos (as notificações, a hora e os comandos de música já funcionam; ver 9.1).
+
+## 15. Estado do desenvolvimento (levantado em 2026-12-19)
+
+Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvimento M5" (firmware), "Descrição do projeto" (especificação) e "M5Remote" (acesso remoto), do git e do código. **Atualizar esta seção a cada marco.**
+
+- **Versão:** 0.0.6 (`AURIUM_VERSAO` no `platformio.ini`), testada no Cardputer clássico (COM5). Cerca de 10.700 linhas de C++ em `firmware/src/` (`hal/`, `core/`, `ui/`, `app/`).
+- **Repositório:** `roothubsoftwares/Aurium` no GitHub, privado (12.7). O programa do PC e o servidor do Aurium Remote ficam no repositório à parte `roothubsoftwares/M5Remote` (privado).
+- **Quem faz o quê:** a conversa "Descrição do projeto" define as regras neste arquivo, a "Desenvolvimento M5" implementa e testa no aparelho, e a "M5Remote" cuida do acesso remoto. As três editam este arquivo: reler antes de mudar.
+
+### Histórico de commits (2026-12-19)
+
+| Commit | O que entrou |
+|---|---|
+| `b366918` | Aurium OS 0.0.6: primeiro commit (núcleo, login, setup, Configurações, motor Lua, Visão de tarefas, ajuda) |
+| `baa234f` | Licença GPLv3 e README |
+| `75e9dc3` | Tela de carregamento, setup e pop-up redesenhados |
+| `6938c42` | Setup Wi-Fi: atalho sublinhado no Pular (e não no Ok) |
+| `87b212c` | Pacote de idioma francês (teste do passo 7 do setup) |
+| `ea3af98` | Setup: nome, senha, fuso, dispositivo e atualização no molde de formulário |
+| `cc87faf` | Área de trabalho nova, barra superior nova e M5Remote do aparelho |
+| `40f1a34` | Segurança de rede e USB (6.1); Wi-Fi e procura de atualização durante o boot |
+| `6443d37` | Aurium Remote pela internet, com aprovação no aparelho |
+| `6ceabd8` | Endereço publicado do servidor do Aurium Remote |
+| `4390eb2` | Ícones do Aurium Remote na área de trabalho e na barra |
+
+### Pronto (aprovado no aparelho)
+- **Boot:** tela de carregamento com os 4 pontos animados e o mínimo de 3 s; Wi-Fi e procura de atualização começam durante ela.
+- **Setup completo (seção 10):** idioma, boas-vindas, Wi-Fi, nome, senha (duas vezes), fuso pela rede ou hora atual sem Wi-Fi, nome do dispositivo e atualização (passo 7, com o francês de teste). Comandos `previa ...` para testar cada tela.
+- **Login e bloqueio:** escolha de conta, tela de senha com a espera crescente, bloqueio pós-login com hora, data e temperatura (Open-Meteo), Opt + Esc para trocar de perfil.
+- **Área de trabalho e barra superior** no layout novo (grade 6 × 3, "+", Tab entre grupos, caixa de status, bateria, hora), com a grade de todos os apps e o menu de energia (Trocar de conta, Dormir, Desligar).
+- **Pop-up do sistema** com as 6 categorias, o **seletor** padrão, as **caixas de texto** e a regra das senhas.
+- **Configurações (seção 9):** os 13 itens existem, com tudo salvo na hora. Wi-Fi, Personalizar, Data e hora, Região e idioma, Acessibilidade, Som, Tela e bloqueio, Armazenamento (gráfico), Aurium Update, Sistema (inclusive Recuperação em passos) e Usuários (criar, trocar o tipo e excluir contas) funcionam.
+- **Contas:** várias contas, administrador e usuário, com senha opcional em hash na NVS.
+- **Motor de apps Lua:** sandbox, limite de **120 KB** por app (`LIMITE_KB` em `app/lua_app.h`, provisório), tela azul `:'(`, textos em `lang/` e a API `ui`, `sys`, `dados` e `json` (descrita em `docs/api-apps.md`). Apps de exemplo em `exemplos/` (`dado`, `teste_memoria`).
+- **Multitarefa:** suspensão em JSON, Visão de tarefas (Opt + Espaço), Alt + Tab, ajuda do app e do sistema (Opt + I).
+- **Desligar e Dormir** (sono profundo, acordando pelo G0).
+- **Idiomas:** português, inglês e espanhol embutidos e pacotes de idioma do SD (francês de teste).
+- **Segurança (6.1):** nada escuta na rede, filtro `rede::conferirDestino` contra destinos da rede local, shell da serial limitado fora do modo desenvolvedor.
+- **Aurium Remote:** ID de 9 dígitos e acesso ao M5 pelo PC pela internet (Cloudflare Worker), sempre com o pop-up de Decisão no aparelho (seção 3).
+
+### Provisório ou incompleto
+- **Fotos das contas:** círculo colorido com a inicial no lugar dos 9 animais (licença, seção 14).
+- **Configurações:** Bluetooth só mostra a chave ("em construção"); em Aplicativos, Buscar atualização, Desinstalar e Idioma do app ainda não fazem nada; em Armazenamento, o Gerenciador de tarefas e o Armazenamento USB não existem.
+- **Aurium Update e downloads do setup:** HTTPS direto do GitHub com o SHA-256 gravado no firmware. Com o repositório privado, os dois falham (404). Falta o índice assinado do `aurium.roothub.com.br`.
+- **Área de trabalho:** o menu de opções do app (segurar Enter) e a lista de notificações (Opt + N) não existem; a bolinha de notificação e o ícone de download só são testados pelo comando `barra`.
+- **Visão de tarefas:** o Opt + Q ainda não roda o `on_close()` nem pergunta "Deseja salvar?".
+- **Atalhos ainda sem destino:** Opt + ← (Del), Opt + T, Opt + E e Opt + N aparecem como "(em breve)" na ajuda do sistema.
+
+### Em andamento (2026-12-19, ainda sem commit)
+- **Janela de pastas** (conversa "Desenvolvimento M5"): uma só janela para o **Meu M5** (começa no aparelho, com o cartão SD) e o **Arquivos** (começa nos Documentos da conta), com os ícones novos de arquivo, disco e pasta vazia e os botões da janela (buscar, fechar, mais, minimizar). Ver `ui/app_pastas.h`; o layout vai entrar na seção 11.
+- **O M5 acessando o PC** (conversa "M5Remote"): tela do PC em JPEG e controle de mouse e teclado pelo Cardputer (seção 3).
+
+### Ainda só no papel
+- **Apps nativos da seção 11:** Gravador, Editor de texto, Loja, Gerenciador de tarefas, Instalador de pacotes e Terminal. Ao abrir, mostram "Este app ainda não existe".
+- **Bluetooth no firmware** (NimBLE, celular, notificações): só nas provas de conceito de `poc/`.
+- **Notificações**, **áudio em segundo plano** e **ícone de pause**.
+- **Pacote `.aup`, assinatura Ed25519, Loja, Developer ID** e a **CLI `aurium`** com o simulador (seção 12).
+- **Integridade dos apps no SD** (hashes por arquivo, 7.1), as permissões do manifesto e a permissão `net` dos apps.
+- **Criptografia da flash e Secure Boot** (6.1), que dependem de decisão do mantenedor.
+
