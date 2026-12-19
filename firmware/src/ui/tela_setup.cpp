@@ -1,6 +1,7 @@
 #include "tela_setup.h"
 
 #include <Arduino.h>
+#include <ctype.h>
 #include <functional>
 #include "../core/config.h"
 #include "../core/contas.h"
@@ -334,10 +335,19 @@ void telaWifi() {
 
 void focoInfo(bool focado) { seletor::desenharEm(INFO_X, INFO_Y + INFO_TAM / 2, focado, BRANCO); }
 
+// Sublinha a primeira letra de um botão em Roboto Medium 12 (a do atalho, seção 5).
+void sublinharInicial(const char* rotulo, int x, int yTopo, uint16_t c) {
+    char letra[3] = {rotulo[0], 0, 0};
+    if (((uint8_t)letra[0] & 0xE0) == 0xC0) letra[1] = rotulo[1];  // letra acentuada (2 bytes)
+    hal::tela().drawFastHLine(x, yTopo + 13, texto::largura(Fonte::M12, letra), c);
+}
+
 void botaoWifi(idioma::T rotulo, bool focado) {
     hal::tela().fillRect(140, 108, 100, 27, BRANCO);
     // Topo em y = 113: a linha de base (sem letras com perna) fica em y = 125.
     texto::Caixa cx = texto::desenhar(FUNDO, Fonte::M12, tr(rotulo), 230, 113, seletor::cor(), Alinha::Direita);
+    // Só o Pular tem atalho (a letra sublinhada); o Voltar não, como o Esc já volta.
+    if (rotulo == idioma::T::Pular) sublinharInicial(tr(rotulo), cx.x, 113, seletor::cor());
     if (focado) seletor::desenhar(cx.x, 113, Fonte::M12, true, BRANCO);
 }
 
@@ -406,6 +416,7 @@ Resultado passoSenhaWifi(const char* ssid) {
     auto desenharFocos = [&] {
         hal::tela().fillRect(OK_X - seletor::RECUO, OK_Y, 30, 15, BRANCO);
         texto::desenhar(FUNDO, Fonte::M12, tr(T::Ok), OK_X, OK_Y, seletor::cor());
+        sublinharInicial(tr(T::Ok), OK_X, OK_Y, seletor::cor());
         if (foco == Foco::Ok) seletor::desenhar(OK_X, OK_Y, Fonte::M12, true, BRANCO);
         botaoWifi(idioma::T::Voltar, foco == Foco::Voltar);
         focoInfo(foco == Foco::Info);
@@ -531,6 +542,12 @@ Resultado passoWifi() {
                  : (temRedes ? Foco::Lista : Foco::Pular);
             mostrarFoco();
             continue;
+        }
+        // A primeira letra do Pular (P, S de Skip, O de Omitir) pula: aqui não se digita nada.
+        if (ev.tecla == Tecla::Caractere && tolower((uint8_t)ev.c) == tolower((uint8_t)tr(T::Pular)[0])) {
+            g.wifiOk = false;
+            wifi::desligar();
+            return sair(AVANCAR);
         }
         if (foco == Foco::Info) {
             if (ev.tecla == Tecla::Enter) { ajudaWifi(); redesenhar(); }
