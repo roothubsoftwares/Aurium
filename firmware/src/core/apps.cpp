@@ -25,6 +25,7 @@ const App NATIVOS[] = {
     {"arquivos", {"Arquivos", "Files", "Archivos"}, 0xFE00, false},
     {"instalador", {"Instalador de pacotes", "Package installer", "Instalador de paquetes"}, 0x8010, false},
     {"terminal", {"Terminal", "Terminal", "Terminal"}, 0x2104, false},
+    {"remote", {"Aurium Remote", "Aurium Remote", "Aurium Remote"}, 0xE8E4, false},
 };
 constexpr int N_NATIVOS = sizeof(NATIVOS) / sizeof(NATIVOS[0]);
 constexpr int MAX_LUA = 24;

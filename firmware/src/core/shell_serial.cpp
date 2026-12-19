@@ -155,7 +155,7 @@ void executar(char* linha) {
     }
 
     if (!strcmp(linha, "help")) {
-        Serial.println("comandos: help ver free uptime df (os outros so com o modo desenvolvedor:) ls [pasta] cat <arquivo> data contas conta-criar conta-apagar fabrica arq-abrir arq-b64 arq-fechar rm m5remote [on|off] reboot");
+        Serial.println("comandos: help ver free uptime df (os outros so com o modo desenvolvedor:) ls [pasta] cat <arquivo> data contas conta-criar conta-apagar fabrica arq-abrir arq-b64 arq-fechar rm remote [on|off|aceitar|recusar|fim|servidor host[:porta] [ws]|servidor padrao] reboot");
     } else if (!strcmp(linha, "ver")) {
         Serial.printf("Aurium OS %s (build %s %s) em %s\n", AURIUM_VERSAO, __DATE__, __TIME__,
                       hal::nomeModelo());
@@ -247,7 +247,7 @@ void executar(char* linha) {
         // vem com as Configurações. Exige "fabrica sim" para não ser digitado sem querer.
         if (!arg || strcmp(arg, "sim")) { Serial.println("uso: fabrica sim  (apaga TUDO e reinicia no setup)"); return; }
         Preferences p;
-        for (const char* ns : {"contas", "wifi"}) { p.begin(ns, false); p.clear(); p.end(); }
+        for (const char* ns : {"contas", "wifi", "remote"}) { p.begin(ns, false); p.clear(); p.end(); }
         if (hal::sdMontado()) {
             arquivos::apagarRecursivo("/usuarios");
             SD.remove("/config/settings.json");
@@ -256,9 +256,20 @@ void executar(char* linha) {
         Serial.flush();
         delay(200);
         ESP.restart();
-    } else if (!strcmp(linha, "m5remote")) {
+    } else if (!strcmp(linha, "remote")) {
+        // Aurium Remote sem abrir o app (teste). "aceitar" responde ao pedido pendente
+        // pela serial: é acesso físico ao aparelho, como apertar o Sim no pop-up.
         if (arg && !strcmp(arg, "on")) m5remote::ligar(true);
         else if (arg && !strcmp(arg, "off")) m5remote::ligar(false);
+        else if (arg && !strcmp(arg, "aceitar")) m5remote::responder(true);
+        else if (arg && !strcmp(arg, "recusar")) m5remote::responder(false);
+        else if (arg && !strcmp(arg, "fim")) m5remote::encerrarSessao();
+        else if (arg && !strncmp(arg, "servidor", 8)) {
+            char* resto = arg + 8;
+            char* h = proximoArg(resto);
+            char* modo = proximoArg(resto);
+            m5remote::definirServidor(h, modo && !strcmp(modo, "ws"));
+        }
         m5remote::imprimirEstado();
     } else if (!strcmp(linha, "reboot")) {
         Serial.println("reiniciando...");

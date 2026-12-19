@@ -12,6 +12,7 @@
 #include "../hal/teclado.h"
 #include "../app/lua_app.h"
 #include "app_configuracoes.h"
+#include "app_remote.h"
 #include "barra.h"
 #include "cores.h"
 #include "fundo.h"
@@ -535,6 +536,14 @@ void abrirTarefas(Estado& e, bool rapida) {
 void abrirApp(Estado& e, int app) {
     Serial.printf("[area] abrir %s\n", apps::app(app).id);
     if (!strcmp(apps::app(app).id, "configuracoes")) { abrirConfiguracoes(e); return; }
+    if (!strcmp(apps::app(app).id, "remote")) {
+        barra::definirFoco({});
+        barra::definirAppNaTela("remote");
+        g_bloquear = app_remote::executar() == app_remote::Saida::Bloquear;
+        barra::definirAppNaTela(nullptr);
+        if (!g_bloquear) desenharTudo(e);
+        return;
+    }
     if (apps::app(app).lua) {
         char id[24];
         strlcpy(id, apps::app(app).id, sizeof(id));
