@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include "../hal/hal.h"
 #include "texto.h"
+#include "seletor.h"
 
 namespace campo {
 
@@ -12,8 +13,6 @@ using teclado::Tecla;
 using texto::Fonte;
 
 constexpr uint16_t BRANCO = 0xFFFF;
-constexpr uint16_t TEXTO = 0x2104;  // #222222
-constexpr uint16_t BORDA = 0x83EF;  // #827E7E
 constexpr uint32_t PISCAR_MS = 500;
 constexpr uint32_t REVELAR_MS = 2000;  // último caractere visível antes de virar •
 
@@ -29,7 +28,7 @@ void Campo::limpar() {
 
 void desenharConteudo(Campo& c) {
     auto& t = hal::tela();
-    t.fillRect(c.fx + 1, c.y + 1, LARGURA - 2, ALTURA - 2, BRANCO);
+    t.fillRect(c.fx + 1, c.y + 1, c.largura - 2, c.altura - 2, BRANCO);
     char vis[200];
     if (c.mascara) {
         vis[0] = 0;
@@ -47,30 +46,36 @@ void desenharConteudo(Campo& c) {
     }
     // Se não couber, rola para a esquerda e mostra o fim (sem cortar no meio de um UTF-8).
     const char* p = vis;
-    while (*p && texto::largura(Fonte::R14, p) > LARGURA - 12) {
+    while (*p && texto::largura(c.fonte, p) > c.largura - 12) {
         p++;
         while (((uint8_t)*p & 0xC0) == 0x80) p++;
     }
-    int h = texto::altura(Fonte::R14);
-    int ty = c.y + (ALTURA - h) / 2;
-    int xFim = c.fx + 5;
+    int h = texto::altura(c.fonte);
+    int ty = c.y + (c.altura - h) / 2;
+    const int margem = c.altura >= 20 ? 5 : 3;
+    int xFim = c.fx + margem;
     if (*p) {
-        texto::Caixa cx = texto::desenhar(CAIXA, Fonte::R14, p, c.fx + 5, ty, TEXTO);
+        texto::Caixa cx = texto::desenhar(CAIXA, c.fonte, p, c.fx + margem, ty, c.corTexto);
         xFim = cx.x + cx.w;
     }
-    if (c.ativo && c.cursor) t.drawFastVLine(xFim + 1, c.y + 6, ALTURA - 12, TEXTO);
+    const int folga = c.altura / 5;
+    if (c.ativo && c.cursor) t.drawFastVLine(xFim + 1, c.y + folga, c.altura - 2 * folga, c.corTexto);
 }
 
 void desenharCampo(Campo& c) {
     auto& t = hal::tela();
-    int wr = c.larguraRotulo ? c.larguraRotulo : texto::largura(Fonte::R18, c.rotulo);
-    int gx = 120 - (wr + 10 + LARGURA) / 2;
-    c.fx = gx + wr + 10;
-    fundo::restaurar(c.fundo, 0, c.y, 240, ALTURA);
-    int h = texto::altura(Fonte::R18);
-    texto::desenhar(c.fundo, Fonte::R18, c.rotulo, gx, c.y + (ALTURA - h) / 2, c.corRotulo);
-    t.fillRect(c.fx, c.y, LARGURA, ALTURA, BRANCO);
-    t.drawRect(c.fx, c.y, LARGURA, ALTURA, BORDA);
+    if (c.xFixo >= 0) {
+        c.fx = c.xFixo;
+    } else {
+        int wr = c.larguraRotulo ? c.larguraRotulo : texto::largura(Fonte::R18, c.rotulo);
+        int gx = 120 - (wr + 10 + c.largura) / 2;
+        c.fx = gx + wr + 10;
+        fundo::restaurar(c.fundo, 0, c.y, 240, c.altura);
+        int h = texto::altura(Fonte::R18);
+        texto::desenhar(c.fundo, Fonte::R18, c.rotulo, gx, c.y + (c.altura - h) / 2, c.corRotulo);
+    }
+    t.fillRect(c.fx, c.y, c.largura, c.altura, BRANCO);
+    t.drawRect(c.fx, c.y, c.largura, c.altura, seletor::cor());
     c.cursor = true;
     c.piscou = millis();
     desenharConteudo(c);

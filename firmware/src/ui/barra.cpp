@@ -55,7 +55,7 @@ bool corEscura(uint16_t c) {
 
 // Escreve o texto terminando em xFim, centrado na altura. Devolve onde ele começa.
 int textoDireita(LGFX_Sprite& s, const char* str, int xFim, uint16_t corT) {
-    s.setFont(texto::fonte(texto::Fonte::R10));
+    s.setFont(texto::fonte(texto::Fonte::R12));
     int w = s.textWidth(str);
     int y = (ALTURA - s.fontHeight()) / 2;
     s.setTextColor(corT);

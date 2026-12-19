@@ -1,11 +1,13 @@
 #pragma once
 // Campo de texto com rótulo (layout das telas de digitação do setup, seção 10):
-// rótulo em Roboto 18 + 10 px + campo de 138x30 com borda #827E7E, o conjunto centralizado
-// em x = 120. Usado pelo setup e pelas Configurações.
+// rótulo em Roboto 18 + 10 px + campo de 138x30, o conjunto centralizado em x = 120.
+// Usado pelo setup e pelas Configurações. A borda é sempre da cor padrão (seletor::cor(),
+// 2026-12-19), e toda senha mostra o último caractere por 2 s antes de virar •.
 
 #include <stdint.h>
 #include "../hal/teclado.h"
 #include "fundo.h"
+#include "texto.h"
 
 namespace campo {
 
@@ -17,12 +19,18 @@ struct Campo {
     int tam = 0;
     int max = 32;
     bool mascara = false;
-    bool revelar = false;     // mostra o último caractere por 2 s (ou até a próxima tecla)
+    bool revelar = true;      // senha: o último caractere aparece por 2 s (ou até a próxima tecla)
     bool revelando = false;
     uint32_t revelouEm = 0;
     bool soNumeros = false;
     void (*formatar)(const char* in, char* out) = nullptr;  // ex.: "18122026" -> "18/12/2026"
     int y = 69;
+    // Sem rótulo e com x fixo (xFixo >= 0): a caixa fica onde a tela mandar (ex.: a senha
+    // do Wi-Fi, 117x16 em x 101). Senão, rótulo + caixa centralizados.
+    int xFixo = -1;
+    int largura = LARGURA, altura = ALTURA;
+    texto::Fonte fonte = texto::Fonte::R14;
+    uint16_t corTexto = 0x2104;  // #222222
     int larguraRotulo = 0;  // 0 = a do próprio rótulo (para alinhar duas linhas, usar a maior)
     int fx = 0;             // x do campo (calculado)
     bool ativo = true;

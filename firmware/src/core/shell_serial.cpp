@@ -10,6 +10,8 @@
 #include "mbedtls/base64.h"
 #include "relogio.h"
 #include "memoria.h"
+#include "../ui/tela_setup.h"
+#include "../ui/popup.h"
 
 namespace shell_serial {
 
@@ -184,6 +186,34 @@ void executar(char* linha) {
     } else if (!strcmp(linha, "arq-abrir") || !strcmp(linha, "arq-b64") || !strcmp(linha, "arq-fechar") ||
                !strcmp(linha, "rm")) {
         cmdArquivo(linha, arg);
+    } else if (!strcmp(linha, "popup")) {
+        // Teste de desenvolvimento: mostra um pop-up por cima da tela atual (seção 5).
+        // Ao fechar, a tela de baixo não é redesenhada: é só um teste.
+        static const char* LONGA =
+            "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nullam sed vulputate tortor. "
+            "Donec et magna nisi. Pellentesque molestie tempus nisi, vitae pulvinar dolor faucibus "
+            "dignissim. Nullam vel lectus quis justo posuere tincidunt. Sed at mi eu libero "
+            "commodo sodales. Fim da mensagem.";
+        const char* a = arg ? arg : "";
+        popup::Categoria c = !strcmp(a, "decisao") || !strcmp(a, "nao") ? popup::Categoria::Decisao
+                           : !strcmp(a, "erro") ? popup::Categoria::Erro
+                           : !strcmp(a, "bloqueio") ? popup::Categoria::Bloqueio
+                           : !strcmp(a, "sucesso") ? popup::Categoria::Sucesso
+                           : !strcmp(a, "info") ? popup::Categoria::Info : popup::Categoria::Alerta;
+        const bool curta = !strcmp(a, "erro") || !strcmp(a, "bloqueio") || !strcmp(a, "sucesso") || !strcmp(a, "nao");
+        popup::Escolha e = popup::mostrar(c, "Atenção", curta ? "Mensagem curta, cabe numa tela só." : LONGA,
+                                          !strcmp(a, "nao"));
+        Serial.printf("popup: escolha %d (0 sim, 1 nao, 2 cancelar, 3 ok)\n", (int)e);
+    } else if (!strcmp(linha, "previa")) {
+        // Teste de desenvolvimento: reinicia e mostra a tela de idioma do setup antes do
+        // login, sem apagar nada.
+        const int qual = arg && !strcmp(arg, "idioma") ? 1 : arg && !strcmp(arg, "wifi") ? 2 : 0;
+        if (!qual) { Serial.println("uso: previa idioma|wifi"); return; }
+        tela_setup::g_previaPedida = qual;
+        Serial.printf("previa: reiniciando para mostrar a tela de %s...\n", arg);
+        Serial.flush();
+        delay(200);
+        ESP.restart();
     } else if (!strcmp(linha, "fabrica")) {
         // PROVISÓRIO (só para testar o setup): apaga contas, redes, configurações e
         // /usuarios, e reinicia na primeira inicialização. A Recuperação de verdade (9.12)

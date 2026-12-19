@@ -41,7 +41,7 @@ constexpr int NOME_CARROSSEL_Y = 100;
 constexpr int COLS = 3, LINHAS_VISIVEIS = 3, ICONE = 24;
 constexpr int COL_X[COLS] = {48, 108, 168};
 constexpr int LIN_Y[LINHAS_VISIVEIS] = {36, 65, 94};
-constexpr int NOME_GRADE_Y = 121;
+constexpr int NOME_GRADE_Y = 119;
 constexpr int ENERGIA = -1;  // foco no botão ⏻
 constexpr int ENERGIA_X = 113, ENERGIA_Y = 18, ENERGIA_TAM = 14;
 
@@ -118,7 +118,7 @@ void desenharCarrossel(Estado& e) {
     desenharSlot(e, ESQ, esq);
     desenharSlot(e, MEIO, e.sel);
     desenharSlot(e, DIR, dir);
-    e.nome = texto::trocar(e.fundo, e.nome, Fonte::R10, apps::nome(e.sel), 120, NOME_CARROSSEL_Y, cor::BRANCO,
+    e.nome = texto::trocar(e.fundo, e.nome, Fonte::R12, apps::nome(e.sel), 120, NOME_CARROSSEL_Y, cor::BRANCO,
                            Alinha::Centro);
 }
 
@@ -153,7 +153,7 @@ void mostrarFoco(Estado& e, bool ligado) {
 
 void desenharNomeGrade(Estado& e) {
     if (e.foco == ENERGIA) { apagarNome(e); return; }
-    e.nome = texto::trocar(e.fundo, e.nome, Fonte::R10, apps::nome(e.foco), 120, NOME_GRADE_Y, cor::BRANCO,
+    e.nome = texto::trocar(e.fundo, e.nome, Fonte::R12, apps::nome(e.foco), 120, NOME_GRADE_Y, cor::BRANCO,
                            Alinha::Centro);
 }
 

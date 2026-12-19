@@ -186,7 +186,7 @@ void deJson(lua_State* l, JsonVariantConst v) {
 
 Fonte fonteDe(int tamanho) {
     switch (tamanho) {
-        case 10: return Fonte::R10;
+        case 10: return Fonte::R12;
         case 12: return Fonte::R12;
         case 18: return Fonte::R18;
         case 40: return Fonte::R40;  // só algarismos, ":" e "-"
@@ -282,23 +282,29 @@ int ui_cor(lua_State* l) {
     return 1;
 }
 
-// ui.popup{categoria="alerta"|"decisao"|"erro"|"sucesso", titulo=, mensagem=} -> "sim"|"nao"|"cancelar"|"ok"
+// ui.popup{categoria="alerta"|"decisao"|"erro"|"bloqueio"|"sucesso"|"info", titulo=, mensagem=,
+//          nao_vermelho=false} -> "sim"|"nao"|"cancelar"|"ok"
 int ui_popup(lua_State* l) {
     luaL_checktype(l, 1, LUA_TTABLE);
     lua_getfield(l, 1, "categoria");
     const char* c = luaL_optstring(l, -1, "sucesso");
     popup::Categoria cat = !strcmp(c, "alerta") ? popup::Categoria::Alerta
                          : !strcmp(c, "decisao") ? popup::Categoria::Decisao
-                         : !strcmp(c, "erro") ? popup::Categoria::Erro : popup::Categoria::Sucesso;
+                         : !strcmp(c, "erro") ? popup::Categoria::Erro
+                         : !strcmp(c, "bloqueio") ? popup::Categoria::Bloqueio
+                         : !strcmp(c, "info") ? popup::Categoria::Info : popup::Categoria::Sucesso;
     lua_getfield(l, 1, "titulo");
     lua_getfield(l, 1, "mensagem");
+    lua_getfield(l, 1, "nao_vermelho");
     // Copia antes: o pop-up roda o sistema enquanto espera.
-    char tit[64], msg[200];
-    strlcpy(tit, luaL_optstring(l, -2, ""), sizeof(tit));
-    strlcpy(msg, luaL_optstring(l, -1, ""), sizeof(msg));
-    lua_pop(l, 3);
+    char tit[64];
+    static char msg[512];
+    strlcpy(tit, luaL_optstring(l, -3, ""), sizeof(tit));
+    strlcpy(msg, luaL_optstring(l, -2, ""), sizeof(msg));
+    const bool naoVermelho = lua_toboolean(l, -1);
+    lua_pop(l, 4);
     hal::tela().clearClipRect();
-    popup::Escolha e = popup::mostrar(cat, tit, msg);
+    popup::Escolha e = popup::mostrar(cat, tit, msg, naoVermelho);
     g_inicioCb = millis();  // o tempo esperando a pessoa não conta
     // Sem framebuffer: limpa a área e pede ao app para redesenhar (seção 5, "Pop-up").
     barra::desenhar();
@@ -578,7 +584,7 @@ void telaAzul() {
              (unsigned)((g_pico + 1023) / 1024), (unsigned)LIMITE_KB);
     t.setFont(texto::fonte(Fonte::R12));
     t.drawString(m, 120, 96);
-    t.setFont(texto::fonte(Fonte::R10));
+    t.setFont(texto::fonte(Fonte::R12));
     t.drawString(idioma::atual() == idioma::Lingua::Pt ? "Enter ou Esc volta"
                  : idioma::atual() == idioma::Lingua::Es ? "Enter o Esc vuelve" : "Enter or Esc to go back",
                  120, 122);

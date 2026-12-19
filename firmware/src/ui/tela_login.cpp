@@ -43,6 +43,9 @@ struct Estado {
     int tam = 0;
     bool cursorVisivel = true;
     uint32_t piscouEm = 0;
+    // Senha padrão do sistema (2026-12-19): o último caractere aparece por 2 s.
+    bool revelando = false;
+    uint32_t revelouEm = 0;
     bool desbloqueio = false;  // tela de senha do desbloqueio (pós-login), não a do boot
     texto::Caixa trocarPerfil;
 };
@@ -119,12 +122,18 @@ void desenharEscolha(Estado& e, bool fundoInteiro) {
 void desenharCampo(Estado& e) {
     auto& t = hal::tela();
     t.fillRect(CAMPO_X, CAMPO_Y, CAMPO_W, CAMPO_H, cor::BRANCO);
-    // Um "•" por caractere; se não couber, mostra só os últimos.
-    char pontos[SENHA_MAX * 3 + 1] = "";
+    // Um "•" por caractere (o último aparece por 2 s); se não couber, mostra só os últimos.
+    char pontos[SENHA_MAX * 3 + 2] = "";
     int n = e.tam;
     for (;;) {
         pontos[0] = 0;
-        for (int i = 0; i < n; i++) strcat(pontos, "•");
+        const bool rev = e.revelando && e.tam > 0;
+        for (int i = 0; i < (rev ? n - 1 : n); i++) strcat(pontos, "•");
+        if (rev && n > 0) {
+            size_t k = strlen(pontos);
+            pontos[k] = e.senha[e.tam - 1];
+            pontos[k + 1] = 0;
+        }
         if (n == 0 || texto::largura(Fonte::R14, pontos) <= CAMPO_W - 10) break;
         n--;
     }
@@ -153,7 +162,7 @@ void desenharSenha(Estado& e, bool fundoInteiro) {
     // Seta de voltar: no boot, só com mais de uma conta; no desbloqueio, volta ao bloqueio.
     if (contas::quantidade() > 1 || e.desbloqueio) hal::tela().fillTriangle(5, 13, 13, 5, 13, 21, cor::BRANCO);
     if (e.desbloqueio && contas::quantidade() > 1)
-        e.trocarPerfil = texto::desenhar(e.fundo, Fonte::R10, idioma::tr(idioma::T::TrocarPerfil), CAMPO_X, 110,
+        e.trocarPerfil = texto::desenhar(e.fundo, Fonte::R12, idioma::tr(idioma::T::TrocarPerfil), CAMPO_X, 110,
                                          cor::BRANCO);
     e.tam = 0;
     e.senha[0] = 0;
@@ -167,6 +176,7 @@ void desenharSenha(Estado& e, bool fundoInteiro) {
 void limparSenha(Estado& e) {
     memset(e.senha, 0, sizeof(e.senha));
     e.tam = 0;
+    e.revelando = false;
 }
 
 // Confere a senha. Errada: pop-up de erro, limpa o campo e redesenha a tela.
@@ -195,9 +205,12 @@ Acao tratarSenha(Estado& e, const teclado::Evento& ev) {
     if (ev.tecla == Tecla::Enter) return tentarEntrar(e) ? Acao::Entrou : Acao::Nada;
     if (ev.tecla == Tecla::Del) {
         if (e.tam > 0) e.senha[--e.tam] = 0;
+        e.revelando = false;
     } else if ((ev.tecla == Tecla::Caractere || ev.tecla == Tecla::Espaco) && e.tam < SENHA_MAX) {
         e.senha[e.tam++] = ev.c;
         e.senha[e.tam] = 0;
+        e.revelando = true;
+        e.revelouEm = millis();
     } else {
         return Acao::Nada;
     }
@@ -207,6 +220,10 @@ Acao tratarSenha(Estado& e, const teclado::Evento& ev) {
 }
 
 void piscarCursor(Estado& e) {
+    if (e.revelando && millis() - e.revelouEm >= 2000) {
+        e.revelando = false;
+        desenharCampo(e);
+    }
     if (millis() - e.piscouEm < PISCAR_MS) return;
     e.piscouEm = millis();
     e.cursorVisivel = !e.cursorVisivel;

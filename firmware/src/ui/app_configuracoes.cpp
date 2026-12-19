@@ -19,6 +19,7 @@
 #include "barra.h"
 #include "campo.h"
 #include "popup.h"
+#include "seletor.h"
 #include "texto.h"
 
 namespace configuracoes {
@@ -189,10 +190,7 @@ void desenharLinhas(Rolagem& r, bool principal) {
             cortar(Fonte::R14, l.valor, buf, sizeof(buf), 230 - (cx.x + cx.w + 8));
             texto::desenhar(fd, Fonte::R14, buf, 230, principal ? t + 2 : t, corValor(), Alinha::Direita);
         }
-        if (i == r.foco) {
-            if (principal) hal::tela().fillTriangle(7, t + 5, 7, t + 14, 14, t + 9, corTexto());
-            else hal::tela().fillTriangle(7, t + 3, 7, t + 12, 14, t + 7, corTexto());
-        }
+        if (i == r.foco) seletor::desenhar(24, t, f, true, corFundo());
     }
 }
 
@@ -921,7 +919,7 @@ void itemArmazenamento(const char* tit) {
     auto marcador = [&] {
         for (int i = 0; i < 2; i++) {
             int t = TOPO_OP[i];
-            hal::tela().fillTriangle(7, t + 3, 7, t + 12, 14, t + 7, i == foco ? corTexto() : corFundo());
+            seletor::desenhar(24, t, Fonte::R14, i == foco, corFundo());
         }
     };
     auto desenhar = [&] {

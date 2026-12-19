@@ -69,7 +69,7 @@ O documento de projeto, com as decisões tomadas e as que ainda estão em aberto
 - **Exemplos e modelos de app** (`exemplos/`): MIT.
 - **Componentes de terceiros:**
   - Lua 5.4.7: MIT, em [`firmware/lib/lua/LICENSE`](firmware/lib/lua/LICENSE);
-  - fonte Roboto: SIL Open Font License, em [`firmware/fontes/OFL.txt`](firmware/fontes/OFL.txt);
+  - fontes Roboto e Poppins: SIL Open Font License, em [`firmware/fontes/OFL.txt`](firmware/fontes/OFL.txt) e [`OFL-Poppins.txt`](firmware/fontes/OFL-Poppins.txt);
   - bibliotecas M5Cardputer e ArduinoJson: MIT, baixadas pelo PlatformIO.
 
 ## Marca

@@ -1,16 +1,23 @@
 #pragma once
-// Pop-up do sistema (CLAUDE.md, seção 5, "Pop-up do sistema").
+// Pop-up do sistema (CLAUDE.md, seção 5, "Pop-up do sistema"; redesenhado em 2026-12-19).
 //
 // Quem chama escolhe só a categoria, o título e a mensagem; ícone, × e botões vêm da
-// categoria. É modal: mostrar() só volta quando a pessoa escolhe. Ao voltar, quem chamou
-// precisa redesenhar a tela de baixo (não há framebuffer guardando o que estava atrás).
+// categoria. É modal: mostrar() só volta quando a pessoa escolhe. A tela de trás fica
+// escurecida 50% (lida de volta da tela, em faixas); ao voltar, quem chamou redesenha a
+// tela de baixo (a área da caixa se perdeu).
+//
+// A mensagem pode ser longa: mostra 6 linhas e o ▼ leva às seguintes. Aceita \n para
+// começar um parágrafo.
 
 namespace popup {
 
-enum class Categoria { Alerta, Decisao, Erro, Sucesso };
+// Alerta: [C]ancelar · [N]ão · [S]im, com ×. Decisao: [N]ão · [S]im, sem × e sem Esc.
+// Erro, Bloqueio, Sucesso e Info: [O]k, com ×. Info também fecha com Opt + I.
+enum class Categoria { Alerta, Decisao, Erro, Bloqueio, Sucesso, Info };
 enum class Escolha { Sim, Nao, Cancelar, Ok };
 
-Escolha mostrar(Categoria cat, const char* titulo, const char* mensagem);
+// naoVermelho: o "Não" é o caminho indicado (fica vermelho e vem antes do Sim no Tab).
+Escolha mostrar(Categoria cat, const char* titulo, const char* mensagem, bool naoVermelho = false);
 
 void temaEscuro(bool escuro);
 

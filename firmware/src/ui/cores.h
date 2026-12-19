@@ -14,6 +14,10 @@ constexpr uint16_t BOOT_FUNDO = 0x0476;     // #008EB5
 constexpr uint16_t BOOT_PONTO_1 = 0x0371;   // #056E8B (escuro)
 constexpr uint16_t BOOT_PONTO_2 = 0x055A;   // #07A9D6 (médio)
 constexpr uint16_t BOOT_PONTO_3 = 0xAF1D;   // #AFE0ED (claro)
+// Tela de carregamento nova (2026-12-19): fundo claro, logo do SVG e 4 pontos.
+constexpr uint16_t CARREGA_FUNDO = 0xF7BE;  // #F6F6F7 (o mesmo fundo do logo_boot)
+constexpr uint16_t CARREGA_PONTO = 0xB596;  // #B3B3B3
+constexpr uint16_t CARREGA_ATIVO = 0x0476;  // #008EB5
 
 // Barra superior
 constexpr uint16_t BATERIA_CORPO = 0xA514;  // #A1A1A1

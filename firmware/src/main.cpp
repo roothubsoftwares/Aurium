@@ -50,6 +50,8 @@ void setup() {
     hal::iniciar();
     sistema::definirBrilho(80);
     tela_boot::mostrar();
+    // A memória RTC tem lixo depois de ligar pela chave: só vale o pedido feito antes de um reinício.
+    if (esp_reset_reason() != ESP_RST_SW) tela_setup::g_previaPedida = 0;
 
     // Dá um tempo para o monitor serial do PC conectar e não perder o começo do log.
     uint32_t t0 = millis();
@@ -102,6 +104,12 @@ void loop() {
             ESP.restart();
         }
     } else {
+        if (esp_reset_reason() == ESP_RST_SW) {  // teste: "previa idioma|wifi" no shell da serial
+            const int previa = tela_setup::g_previaPedida;
+            tela_setup::g_previaPedida = 0;
+            if (previa == 1) tela_setup::previaIdioma();
+            else if (previa == 2) tela_setup::previaWifi();
+        }
         conta = tela_login::executar();
     }
     for (;;) {

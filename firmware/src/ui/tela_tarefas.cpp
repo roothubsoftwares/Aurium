@@ -30,7 +30,7 @@ using texto::Fonte;
 // eles, centralizados (7 px das bordas). Ícone 42x42 no alto do cartão, nome em 10 px e o
 // resumo em até 2 linhas de 10 px. Dica ou aviso numa linha fixa embaixo (topo em y = 121).
 constexpr int VISIVEIS = 3, CARTAO_W = 72, CARTAO_H = 90, CARTAO_Y = 22, PASSO = 77, MARGEM = 7;
-constexpr int ICONE = 42, NOME_DY = 51, RESUMO_DY = 64, LINHA = 12, RODAPE_Y = 121;
+constexpr int ICONE = 42, NOME_DY = 50, RESUMO_DY = 64, LINHA = 13, RODAPE_Y = 120;
 constexpr uint16_t COR_FOCO = 0x3186;    // borda de seleção (9.7)
 constexpr uint16_t COR_RESUMO = 0xE73C;  // #E6E6E6
 
@@ -61,13 +61,13 @@ int indiceApp(const char* id) {
 
 // Corta o texto (UTF-8) até caber em `max` px, com "…" no fim quando cortou.
 void cortar(char* s, int max) {
-    if (texto::largura(Fonte::R10, s) <= max) return;
+    if (texto::largura(Fonte::R12, s) <= max) return;
     char tmp[80];
     size_t n = strlen(s);
     while (n > 0) {
         do { n--; } while (n > 0 && (s[n] & 0xC0) == 0x80);  // volta um caractere inteiro
         snprintf(tmp, sizeof(tmp), "%.*s…", (int)n, s);
-        if (texto::largura(Fonte::R10, tmp) <= max) break;
+        if (texto::largura(Fonte::R12, tmp) <= max) break;
     }
     strlcpy(s, tmp, 80);
 }
@@ -81,7 +81,7 @@ void quebrar(const char* resumo, char* l1, char* l2, int max) {
         size_t tam = fim ? (size_t)(fim - p) : strlen(p);
         char teste[80];
         snprintf(teste, sizeof(teste), "%s%s%.*s", l1, *l1 ? " " : "", (int)tam, p);
-        if (*l1 && texto::largura(Fonte::R10, teste) > max) break;
+        if (*l1 && texto::largura(Fonte::R12, teste) > max) break;
         strlcpy(l1, teste, 80);
         p += tam;
         while (*p == ' ') p++;
@@ -119,13 +119,13 @@ void desenharCartao(const Estado& e, int slot) {
     char nome[80];
     strlcpy(nome, app >= 0 ? apps::nome(app) : t.id, sizeof(nome));
     cortar(nome, CARTAO_W - 4);
-    texto::desenhar(e.fundo, Fonte::R10, nome, x + CARTAO_W / 2, CARTAO_Y + NOME_DY, cor::BRANCO, Alinha::Centro);
+    texto::desenhar(e.fundo, Fonte::R12, nome, x + CARTAO_W / 2, CARTAO_Y + NOME_DY, cor::BRANCO, Alinha::Centro);
 
     char l1[80], l2[80];
     quebrar(t.resumo, l1, l2, CARTAO_W - 4);
-    if (*l1) texto::desenhar(e.fundo, Fonte::R10, l1, x + CARTAO_W / 2, CARTAO_Y + RESUMO_DY, COR_RESUMO, Alinha::Centro);
+    if (*l1) texto::desenhar(e.fundo, Fonte::R12, l1, x + CARTAO_W / 2, CARTAO_Y + RESUMO_DY, COR_RESUMO, Alinha::Centro);
     if (*l2)
-        texto::desenhar(e.fundo, Fonte::R10, l2, x + CARTAO_W / 2, CARTAO_Y + RESUMO_DY + LINHA, COR_RESUMO,
+        texto::desenhar(e.fundo, Fonte::R12, l2, x + CARTAO_W / 2, CARTAO_Y + RESUMO_DY + LINHA, COR_RESUMO,
                         Alinha::Centro);
     if (i == e.foco) borda(e, x, CARTAO_Y, CARTAO_W, CARTAO_H, true);
 }
@@ -135,7 +135,7 @@ void desenharRodape(const Estado& e) {
     const char* dica = e.rapida ? txt("Solte o Alt para abrir", "Release Alt to open", "Suelta Alt para abrir")
                                 : txt("Enter abre · Opt+Q fecha · Esc volta", "Enter opens · Opt+Q closes · Esc back",
                                       "Enter abre · Opt+Q cierra · Esc vuelve");
-    texto::desenhar(e.fundo, Fonte::R10, dica, 120, RODAPE_Y, cor::BRANCO, Alinha::Centro);
+    texto::desenhar(e.fundo, Fonte::R12, dica, 120, RODAPE_Y, cor::BRANCO, Alinha::Centro);
 }
 
 void desenharCartoes(Estado& e) {

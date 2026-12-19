@@ -39,7 +39,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 ### Barra superior (estilo Android/iPhone)
 - **☰ (lançador de apps)**, hora, **bateria** (porcentagem e/ou desenho, à escolha da conta em 9.3), status do Wi-Fi, status do Bluetooth.
 - Ícone/indicador de notificações novas.
-- **Layout** (protótipo de 2026-12-17; tela 240×135; fonte de 10 px, ver "Textos e fontes" em Aparência):
+- **Layout** (protótipo de 2026-12-17; tela 240×135; Roboto 12, ver "Textos e fontes" em Aparência):
 
   | Elemento | Posição | Cor |
   |---|---|---|
@@ -65,7 +65,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
   - **Normal:** as teclas digitam o que está impresso nelas.
   - **Fn fixado:** um toque no Fn trava (como o Caps Lock); outro toque destrava. Ninguém precisa segurar o Fn. Com ele fixado, valem as funções do Fn, incluindo as setas: `;` cima, `.` baixo, `,` esquerda, `/` direita.
   - O estado do Fn **persiste ao trocar de tela e de app**: fixa uma vez para navegar e destrava para escrever.
-  - **Exceção:** nas listas do setup, `;` e `.` funcionam como ↑ e ↓ mesmo sem o Fn (seção 10, "Layout das telas do setup"). Na tela de bloqueio pós-login, `;` (ou `:`) funciona como ▲ mesmo sem o Fn (seção 5).
+  - **Exceção:** no setup, fora das caixas de texto, as setas, o Esc e o Del funcionam sem o Fn (seção 10, "Layout das telas do setup"). Na tela de bloqueio pós-login, `;` (ou `:`) funciona como ▲ mesmo sem o Fn (seção 5).
 - **Caps Lock**: alterna maiúsculas/minúsculas; com ele ligado a barra mostra **Aa**.
 - **Enter**: clique. **Segurar Enter (~0,6 s)** ou tecla **Opt**: "botão direito" (menu de opções do item). **Esc / Backspace**: voltar ou fechar menu. **Alt+Tab**: trocar de app.
 - **Atalhos do sistema** (decididos em 2026-12-17; duas teclas, porque as teclas são pequenas):
@@ -109,12 +109,23 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
   - Serviços em segundo plano (ex.: música tocando) aparecem numa linha no rodapé, sem cartão.
   - **Alt+Tab** continua como **troca rápida**: segura o Alt e cada Tab passa para o próximo app; ao soltar o Alt, abre o escolhido. A Visão de tarefas fica aberta até a pessoa escolher.
   - Testar no aparelho se o teclado lê bem as combinações com Opt. (Testado em 2026-12-18: Opt + Espaço e Alt + Tab funcionam.)
-  - **Layout** [proposta de 2026-12-18; ajustar se vier um protótipo]: sobre o wallpaper da área de trabalho, com a barra superior. **3 cartões por tela**, 72×90, 5 px entre eles e 7 px das bordas, topo em y = 22 (cartões em x 7, 84 e 161). Sem fundo no cartão: o foco é a borda de seleção (9.7). Dentro do cartão: ícone 42×42 centralizado (y + 5), nome em 10 px branco (y + 51) e o resumo em até **2 linhas** de 10 px, `#E6E6E6` (y + 64 e y + 76), quebrado por palavra e cortado com "…". Com mais de 3 apps, a fila rola. Rodapé (10 px, topo em y = 121): a dica "Enter abre · Opt+Q fecha · Esc volta"; na troca rápida, "Solte o Alt para abrir". Sem nenhum app aberto: "Nenhum app aberto" (Roboto 14) no meio.
+  - **Layout** [proposta de 2026-12-18; ajustar se vier um protótipo]: sobre o wallpaper da área de trabalho, com a barra superior. **3 cartões por tela**, 72×90, 5 px entre eles e 7 px das bordas, topo em y = 22 (cartões em x 7, 84 e 161). Sem fundo no cartão: o foco é a borda de seleção (9.7). Dentro do cartão: ícone 42×42 centralizado (y + 5), nome em Roboto 12 branco (y + 50) e o resumo em até **2 linhas** de Roboto 12, `#E6E6E6` (y + 64 e y + 77), quebrado por palavra e cortado com "…". Com mais de 3 apps, a fila rola. Rodapé (Roboto 12, topo em y = 120): a dica "Enter abre · Opt+Q fecha · Esc volta"; na troca rápida, "Solte o Alt para abrir". Sem nenhum app aberto: "Nenhum app aberto" (Roboto 14) no meio.
   - O **resumo** é o segundo valor devolvido pelo `on_suspend()`: `return estado, "Editando notas.txt"`. A ordem dos apps e os resumos ficam em `/tmp/tarefas.json` da conta.
   - Na troca rápida chamada de dentro de um app, o foco começa no app seguinte ao de agora. Esc na Visão de tarefas volta para onde estava (o app de origem ou a área de trabalho); **Opt + H** vai para a área de trabalho.
   - **Provisório:** o Opt + Q na Visão de tarefas apaga o estado do app sem rodar o `on_close()` dele e ainda sem a pergunta "Deseja salvar?". Só os apps em Lua aparecem: as Configurações, nativas, não ficam suspensas.
 - Launcher (área de trabalho) em **carrossel de 3 ícones**, com o do meio selecionado: ver "Área de trabalho (dashboard)" abaixo.
 - Esse comportamento vem **pronto na API**: os apps recebem navegação por foco sem reimplementar.
+
+### Caixas de texto e senhas (decidido em 2026-12-19)
+- **A borda de toda caixa de texto usa a cor padrão** (`#008EB5`, a mesma do seletor). Quando a conta trocar a cor de destaque, todas as bordas mudam junto.
+- **Todas as senhas funcionam igual** (Wi-Fi, login, desbloqueio, criar e alterar senha): o último caractere digitado aparece por **2 s ou até a próxima tecla** e depois vira `•`. Isso substitui a regra antiga de que a senha da conta aparecia sempre como `•`. A senha nunca vai para a serial nem para os logs.
+- Código: `firmware/src/ui/campo.h` (setup e Configurações) e o campo da tela de senha do login.
+
+### Seletor (decidido em 2026-12-19)
+- **Um só seletor em todo o sistema** para marcar o item em foco nas listas (setup, Configurações e as próximas telas): um **triângulo apontando para a direita, 5 px de largura e 6 px de altura** (linhas de 1, 3, 5, 5, 3 e 1 px).
+- Fica **4 px antes do texto** e centrado na altura das maiúsculas dele.
+- **Cor padrão `#008EB5` → `0x0476`** (a "cor padrão" do sistema), nos temas claro e escuro, até a conta trocar a cor de destaque. [ABERTO: onde a conta troca a cor de destaque, em Personalizar (9.3).]
+- Código: `firmware/src/ui/seletor.h`. As grades de ícones e os botões continuam com a borda de seleção (9.7).
 
 ### Notificações
 - API para apps publicarem notificações (pensado para apps de conversa no futuro).
@@ -127,31 +138,27 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 
 #### Textos e fontes (decidido em 2026-12-17)
 - **Nenhum texto tem caixa de fundo**: rótulos, nomes e botões ("Selecionar", "Entrar") são desenhados direto sobre o wallpaper ou a barra. Botões e itens com foco são marcados pela borda de seleção (9.7), não por um fundo.
-- Como o Cardputer não lê de volta os pixels da tela, o texto suavizado (antialias) é montado num **buffer pequeno do tamanho do texto**: o sistema lê do SD o pedaço do wallpaper daquela área, desenha o texto por cima e manda para a tela. É o mesmo caminho dos dirty rectangles (seção 6) e custa poucos KB, liberados logo em seguida.
+- O texto suavizado (antialias) é montado num **buffer pequeno do tamanho do texto**: o sistema lê do SD o pedaço do wallpaper daquela área, desenha o texto por cima e manda para a tela. É o mesmo caminho dos dirty rectangles (seção 6) e custa poucos KB, liberados logo em seguida.
 - **Tamanhos de fonte:** o firmware não tem o limite do UIFlow2 (mínimo de 12). A fonte (Roboto) é convertida no PC para os tamanhos que forem usados e gravada no firmware.
-  - **10 px** na barra superior e nos nomes de apps da área de trabalho.
-  - Dá para ir a 8 px, mas a tela é pequena (240×135 em 1,14"): conferir no aparelho se continua legível antes de usar menos de 10.
+  - **O menor texto é Roboto 12** (decidido em 2026-12-19: o de 10 px era pequeno demais). Todo texto que era Roboto 10 (barra superior, nomes de apps, Visão de tarefas, lista de redes, dicas) passou a 12, e os botões (Ok, Não, Cancelar, Pular, Voltar) são **Roboto Medium 12**. As fontes de 10 px e a Medium 8 saíram do firmware.
+  - A tela devolve os pixels pela SPI (testado em 2026-12-19; seção 5, "Pop-up"), mas o texto continua montado com o fundo vindo do SD ou da cor lisa.
   - O tamanho do texto da acessibilidade (9.7) aumenta todos esses valores.
 
 ### Tela de carregamento (boot) (definida em 2026-12-17)
 - Aparece ao ligar, do início do boot até o sistema estar pronto (depois vem a tela de bloqueio, abaixo, ou o setup, seção 10).
 - **Tempo mínimo de 3 s:** se o sistema carregar em menos de 3 s, a tela fica até completar 3 s. Se demorar mais, fica até o sistema ficar pronto.
-- Layout (protótipo feito no UIFlow2, coordenadas na tela 240×135; círculos dados pelo centro e raio):
+- **Layout** (revisto em 2026-12-19, a partir de uma imagem de referência; aprovado no aparelho). Coordenadas na tela 240×135:
 
   | Elemento | Geometria | Cor (RGB888 → RGB565) |
   |---|---|---|
-  | Fundo | tela inteira | `#008EB5` → `0x0476` |
-  | Logo "a": anel externo | círculo cheio, centro (120, 65), raio 24 | branco → `0xFFFF` |
-  | Logo "a": miolo | círculo cheio, centro (120, 65), raio 16 | `#008EB5` (cor do fundo) |
-  | Logo "a": haste | retângulo x 138, y 59, 5×30 | branco |
-  | Ponto 1 | centro (104, 116), raio 4 | `#056E8B` → `0x0371` (escuro) |
-  | Ponto 2 | centro (120, 116), raio 4 | `#07A9D6` → `0x055A` (médio) |
-  | Ponto 3 | centro (136, 116), raio 4 | `#AFE0ED` → `0xAF1D` (claro) |
+  | Fundo | tela inteira | `#F6F6F7` → `0xF7BE` |
+  | Logo (o "a" grande com "aurium" embaixo) | imagem 74×73 em x 83, y 22 (centralizada em x = 120) | `#008EB5` → `0x0476` |
+  | 4 pontos | raio 3, centros em x 107, 116, 125 e 134 (9 px entre eles), y = 113 | cinza `#B3B3B3` → `0xB596`; o ativo em `#008EB5` |
 
-  Logo e pontos centralizados na horizontal (centro x = 120). Os pontos ficam a 16 px um do outro.
-
-- **Pontos animados** (decidido em 2026-12-17): as 3 cores giram entre os pontos, como um "carregando...". A cada passo (~300 ms, ajustar no aparelho) cada cor anda um ponto para a direita, e a do último volta para o primeiro. Só os 3 pontos são redesenhados; o logo e o fundo ficam parados.
-- Desenhada direto na GRAM com primitivas (círculos e retângulos), sem framebuffer nem imagem no SD: não depende do cartão e custa quase nada de RAM (seção 6).
+- **Logo:** vem de `img/Login_Aurium.svg` (CorelDRAW). A CLI (`firmware/tools/gerar_recursos.py`) lê os caminhos do SVG, rasteriza com suavização sobre a cor do fundo e grava o resultado em RGB565 no firmware (`logo_boot`, ~10,6 KB de flash). Não depende do SD.
+- **Pontos animados:** o ponto azul anda um ponto para a direita a cada ~300 ms e, do último, volta ao primeiro. Só os 4 pontos são redesenhados; o logo e o fundo ficam parados.
+- Desenhada direto na GRAM, sem framebuffer: custa quase nada de RAM (seção 6).
+- **Desligar e Dormir ainda usam o desenho antigo** (fundo `#008EB5` e o "a" branco desenhado com círculos: anel de raio 24 e miolo de raio 16 com centro em (120, 65), haste x 138, y 59, 5×30), porque as mensagens delas ficam onde agora está o "aurium". A tela de downloads do setup (passo 7, ainda não feita) também foi descrita com o desenho antigo. [ABERTO: passar essas telas para o visual novo.]
 
 ### Tela de bloqueio e tela de senha (definidas em 2026-12-17)
 Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Regras de contas em 9.13.
@@ -215,7 +222,7 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
 | Botão "Entrar" | logo abaixo do campo, no canto inferior direito, mesma posição e estilo do "Selecionar" | branco, sem fundo |
 
 - A foto **fica no mesmo lugar** da tela anterior: ao entrar, só o nome, as setas e o "Selecionar" são trocados pelo campo, pela seta de voltar e pelo "Entrar".
-- O campo abre já com o cursor de digitação. Cada tecla vira um `•`; a senha nunca aparece na tela nem na serial.
+- O campo abre já com o cursor de digitação. Cada tecla vira um `•`, mostrando antes o último caractere por 2 s (regra das senhas, abaixo). A senha nunca aparece na serial.
 - **Enter:** confere a senha (o mesmo que o botão "Entrar"). Certa: abre o launcher da conta. Errada: limpa o campo e aplica a espera crescente (9.9).
 - **Seta ← (Fn + `,`):** volta para a tela de bloqueio, na mesma conta. **Esc** faz o mesmo. **Del** apaga o último caractere.
 - Com uma conta só não há para onde voltar: a seta de voltar não aparece.
@@ -249,7 +256,7 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
     - **Senha errada:** mostra o **pop-up de erro** "Senha incorreta" (seção 5, "Pop-up do sistema") e aplica a espera crescente (9.9).
     - **Nada digitado até a tela apagar** (tempo de 9.9): volta para esta tela de bloqueio. A seta de voltar e o Esc também voltam para cá.
 - **Trocar de perfil: Opt + Esc** (decidido em 2026-12-18). Esc é a tecla `esc` / `` ` `` do canto superior esquerdo.
-  - Na **tela de senha do desbloqueio**, embaixo do campo, aparece o texto **"Trocar de perfil [Opt + Esc]"** ("Switch profile", "Cambiar de perfil"): 10 px, branco, sem fundo, alinhado à esquerda com o campo (x = 38), topo em y = 110. Fica à esquerda do "Entrar", sem encostar nele.
+  - Na **tela de senha do desbloqueio**, embaixo do campo, aparece o texto **"Trocar de perfil [Opt + Esc]"** ("Switch profile", "Cambiar de perfil"): Roboto 12, branco, sem fundo, alinhado à esquerda com o campo (x = 38), topo em y = 110. Fica à esquerda do "Entrar", sem encostar nele.
   - **Antes de trocar, o sistema avisa** (decidido em 2026-12-18): "Tudo o que estiver aberto será salvo." **Enter** continua; **Esc** cancela e fica onde estava. O aviso é um pop-up de alerta (seção 5, "Pop-up do sistema"). Se a conta não tem nenhum app aberto, o aviso não aparece.
   - Depois do aviso, abre a **tela de escolha de conta** (item 1 acima). Escolhida outra conta e digitada a senha dela, a troca segue a regra de 9.13: os apps da conta anterior ficam minimizados e voltam quando ela entrar de novo.
   - Também funciona direto nesta tela de bloqueio, para contas sem senha (que não passam pela tela de senha).
@@ -270,7 +277,7 @@ Abre depois do login e com **Opt + H**. Tem a barra superior (acima) e, embaixo 
   | Esquerda | ícone 42×42 em x 23, y 47 | app anterior ao selecionado |
   | **Meio (selecionado)** | ícone **52×52** em x 94, y 42 | app selecionado |
   | Direita | ícone 42×42 em x 175, y 47 | app seguinte ao selecionado |
-  | Nome do app | texto centralizado em x = 120, topo em y = 100, 10 px | branco, sem fundo; **só do app do meio** |
+  | Nome do app | texto centralizado em x = 120, topo em y = 100, Roboto 12 | branco, sem fundo; **só do app do meio** |
 
   - Os três ícones ficam centralizados na tela (meio em x = 120), com o mesmo centro na vertical (y = 68), 29 px entre eles e 23 px das bordas.
   - O ícone maior no meio é o que mostra a seleção; com o efeito de acessibilidade (9.7), ele ganha também a borda grossa.
@@ -293,7 +300,7 @@ Abre depois do login e com **Opt + H**. Tem a barra superior (acima) e, embaixo 
     |---|---|
     | **Botão de energia ⏻** (decidido em 2026-12-18) | ícone 14×14, centralizado acima da grade: x 113, y 18 |
     | Ícones dos apps | **24×24**; colunas em x 48, 108 e 168 (centros em 60, 120 e 180); linhas em y 36, 65 e 94 (5 px entre linhas) |
-    | Nome do app em foco | linha fixa embaixo da grade: texto centralizado em x = 120, topo em y = 121, 10 px, branco, sem fundo |
+    | Nome do app em foco | linha fixa embaixo da grade: texto centralizado em x = 120, topo em y = 119, Roboto 12, branco, sem fundo |
 
     - Os ícones da grade caíram de 30 para **24 px** para o botão de energia caber em cima sem tirar o nome do app embaixo.
     - A grade e o botão ficam centralizados na tela (x = 120). A borda de seleção (9.7), fina ou grossa, cabe nos 4 a 5 px entre os itens.
@@ -337,67 +344,63 @@ O Cardputer tem uma **chave física** que corta a bateria. O sistema oferece dua
 - Iguais à tela de carregamento (seção 5): fundo `#008EB5` e o logo "a" no mesmo lugar.
 - No lugar dos 3 pontos, a mensagem em **duas linhas**, Roboto 14, branca, sem fundo, centralizada em x = 120, topos em y 100 e 117 (ex.: "Você já pode desligar" / "o seu equipamento.").
 
-### Pop-up do sistema (definido em 2026-12-18)
-Um só desenho para todos os avisos do sistema e dos apps. O app (ou o sistema) escolhe só **a categoria, o título e a mensagem**; o ícone, o × e os botões vêm da categoria, sem como mudar.
+### Pop-up do sistema (definido em 2026-12-18; redesenhado em 2026-12-19, aprovado no aparelho)
+Um só desenho para todos os avisos do sistema e dos apps. O app (ou o sistema) escolhe só **a categoria, o título e a mensagem** (e se o "Não" é o caminho indicado); o ícone, o × e os botões vêm da categoria, sem como mudar.
 
-**API:** `ui.popup{ categoria = "alerta", titulo = "Atenção", mensagem = "..." }` devolve a escolha: `"sim"`, `"nao"`, `"cancelar"` ou `"ok"`.
+**API:** `ui.popup{ categoria = "alerta", titulo = "Atenção", mensagem = "...", nao_vermelho = false }` devolve a escolha: `"sim"`, `"nao"`, `"cancelar"` ou `"ok"`. Categorias em Lua: `alerta`, `decisao`, `erro`, `bloqueio`, `sucesso`, `info`.
 
 **Categorias**
 
-| Categoria | Ícone | × no canto | Botões (da esquerda para a direita) |
+| Categoria | Ícone (`img/`) | × no canto | Botões (da esquerda para a direita) |
 |---|---|---|---|
-| **Alerta** (atenção) | triângulo amarelo com "!" | sim | [C]ancelar · [N]ão · [S]im |
-| **Decisão** | triângulo amarelo com "!" (o mesmo do Alerta) | **não** (não dá para sair sem escolher) | [N]ão · [S]im |
-| **Erro** | círculo cortado | sim | [O]k |
-| **Sucesso** | círculo verde com ✓ | sim | [O]k |
+| **Alerta** (atenção) | `warning.svg` | sim | Cancelar · Não · Sim |
+| **Decisão** (condição) | `warning.svg` (o mesmo do Alerta) | **não** (não dá para sair sem escolher, nem com Esc) | Não · Sim |
+| **Erro** | `cancel.svg` (círculo com X) | sim | Ok |
+| **Bloqueio** (não permitido, ex.: sem permissão de administrador) | `block.svg` (círculo cortado) | sim | Ok |
+| **Sucesso** | `priority.svg` (quadrado com ✓) | sim | Ok |
+| **Informação** (ajuda de uma tela) | `info.svg` (círculo com "i") | sim | Ok |
 
-- A **letra entre colchetes é o atalho**: S = Sim, N = Não, C = Cancelar, O = Ok. Em inglês: [Y]es, [N]o, [C]ancel, [O]k; em espanhol: [S]í, [N]o, [C]ancelar, [O]k.
-- **Esc** e a tecla **X** fazem o mesmo que o ×: em Alerta, valem "Cancelar"; em Erro e Sucesso, valem "Ok". Na Decisão não fazem nada.
-- **← / →** movem a borda de seleção (9.7) entre os botões e **Enter** aperta o botão em foco. O foco começa no botão da direita (Sim ou Ok).
+- **A primeira letra de cada botão é o atalho e aparece sublinhada**: S = Sim, N = Não, C = Cancelar, O = Ok. Em inglês: Yes, No, Cancel, Ok (Y, N, C, O); em espanhol: Sí, No, Cancelar, Ok.
+- **Esc** e a tecla **X** fazem o mesmo que o ×: no Alerta, valem "Cancelar"; nos de Ok, valem "Ok". Na Decisão não fazem nada. **Opt + I** também fecha a Informação.
+- **Mensagem longa:** mostra **5 linhas**; o **▼** (na cor padrão, 9×8, embaixo à direita do texto) leva à tela seguinte. No fim do texto ele vira **▲**, que volta ao começo. **↓ / ↑** (ou `.`, `>` e `;`, `:`, **sem o Fn**) descem e sobem uma tela; sem mais texto para descer, ↓ leva aos botões, e ↑ nos botões volta ao ▼ / ▲. Até 48 linhas (o resto é cortado, com aviso no log). Aceita `\n` para começar um parágrafo.
+- **Foco:** o seletor padrão (seção 5) antes do ▼ / ▲, do × ou do botão em foco. **Tab** passa, nesta ordem: ▼ / ▲ (se a mensagem não couber), o botão principal (Sim ou Ok), os outros botões da direita para a esquerda (Não, Cancelar) e o ×. **Com o Não em vermelho, ele vem antes do Sim.** O foco começa no primeiro da ordem. **← / →** (ou `,` e `/`) andam pelos botões; **Enter** aperta o item em foco.
 - Enquanto o pop-up está aberto, só as teclas dele funcionam (os atalhos com Opt continuam valendo, seção 5).
 
-**Layout** (protótipo de 2026-12-18, centralizado e com margens iguais)
+**Layout** (protótipo de 2026-12-19)
 
-| Elemento | Geometria | Cor (RGB888 → RGB565) |
+| Elemento | Geometria | Cor (tema claro) |
 |---|---|---|
-| Fundo atrás do pop-up | tela inteira | `#5E5E5E` → `0x5AEB` |
-| Caixa | x 6, y 6, 228×123 (6 px das bordas), borda de 1 px | fundo `#E6E6E6` → `0xE73C`; borda `#505050` → `0x528A` |
-| Ícone | 19×18, centro em (24, 22) | ver abaixo |
-| Título | Roboto 14, x = 38, topo em y = 15; termina antes do × (corta com "…") | `#333333` → `0x3186` |
-| × | duas linhas de 2 px cruzadas, 9×9, centro em (219, 22) | `#333333` |
-| Linha de cima | x 16 a 223, y = 37, 1 px | `#333333` |
-| Mensagem | Roboto 12, alinhada à esquerda em x = 16, largura de 208 px, **até 3 linhas** (topos em y 45, 61, 77), quebra por palavra | `#333333` |
-| Linha de baixo | x 16 a 223, y = 100, 1 px | `#333333` |
-| Botões | Roboto 12, topo em y = 108, **alinhados à direita** (o último termina em x = 223), 16 px entre eles | `#333333`, sem fundo |
+| Fundo atrás do pop-up | a tela de trás **escurecida 50%** (cada canal pela metade, puxado para o preto) | — |
+| Caixa | x 5, y 5, 230×125 (5 px das bordas), **raio de 3 px**, borda de 1 px | fundo `#FFFFFF`; borda na **cor padrão** |
+| Título | **Roboto Medium 12**, x = 11, topo em y = 8; termina antes de x = 205 (corta com "…") | `#333333` → `0x3186` |
+| × | `close_small.svg` em 14×14 (o X fica com ~6 px, como na referência), x 217, y 8 | `#333333` |
+| Ícone | 32×32 (o de informação, 33×33) em x 12, y 34 | ver abaixo |
+| Mensagem | **Roboto 12**, x = 54, largura de 152 px, **5 linhas** de 14 px a partir de y = 26, quebra por palavra | `#333333` |
+| ▼ / ▲ | triângulo 9×8 em x 216, y 85 | cor padrão |
+| Linha | x 13 a 226, y = 102, 1 px | cor padrão |
+| Botões | **Roboto Medium 12**, topo em y = 109, **alinhados à direita** (o último termina em x = 221), 14 px entre eles; a primeira letra sublinhada | Cancelar e Não `#333333`; Sim e Ok na cor padrão; Não em vermelho quando indicado (`nao_vermelho`) |
 
-- A caixa do protótipo (x 6, 225×120) não estava centralizada: ficava 9 px da borda direita e 6 da esquerda. Agora fica a 6 px de todas as bordas.
-- Mensagem com mais de 3 linhas é cortada com "…" e o sistema grava um aviso no log, para o desenvolvedor encurtar o texto.
-- A **fonte de 12 px** entra no firmware junto com as de 10, 14, 18 e 40.
+- A borda, a linha, o ▼ e os botões principais **seguem a cor padrão**: quando a conta trocar a cor de destaque, mudam junto.
+- Na referência o raio pedido era de 30 px, mas o canto dela mede ~3 px no aparelho e 30 px cortaria o título e o ×: ficou 3 px (decidido em 2026-12-19).
+- Na referência o × de 10 px ficava com ~4 px de traço e sumia: o quadro passou a 14 px.
 
-**Ícones: desenhados com primitivas, sem emoji** (decidido em 2026-12-18)
-- O ⚠️ do protótipo é um **emoji**, e a Roboto não tem emojis: no aparelho ele sairia como um quadrado vazio. Os ícones são desenhados pelo núcleo com triângulos, círculos e linhas, como o logo da tela de carregamento. Não precisam de imagem no SD e custam quase nada.
+**Ícones** (decidido em 2026-12-19): vêm dos SVGs de `img/` (Material Symbols). A CLI rasteriza cada um como **máscara de cobertura** (1 byte por pixel, ~1 KB cada, embutida no firmware) e o núcleo pinta na cor do tema na hora, sobre o fundo liso da caixa.
 
-  | Ícone | Desenho | Cor |
-  |---|---|---|
-  | Alerta e Decisão | triângulo (24, 13), (15, 30), (33, 30); "!" com um retângulo x 23, y 18, 2×7 e um ponto x 23, y 27, 2×2 | triângulo `#FFC107` → `0xFE00`; "!" `#333333` |
-  | Erro (círculo cortado) | anel: círculo cheio raio 9 menos o miolo raio 7 (na cor da caixa); diagonal de 2 px de (18, 16) a (30, 28) | `#E53935` → `0xE1C6` |
-  | Sucesso | círculo cheio, centro (24, 22), raio 9; ✓ em duas linhas de 2 px: (20, 22) → (23, 25) → (29, 18) | círculo `#43A047` → `0x4508`; ✓ branco |
+| Ícone | Tema claro | Tema escuro |
+|---|---|---|
+| Alerta e Decisão | `#F9A454` → `0xFD2A` | `#FDDABA` → `0xFED7` |
+| Erro e Bloqueio | `#BA0000` → `0xB800` | `#FF7D7D` → `0xFBEF` |
+| Sucesso | `#33CC33` → `0x3666` | `#ADEBAD` → `0xAF55` |
+| Informação | cor padrão `#008EB5` | a cor padrão clareada |
+
+- As cores escuras são as claras com **a mesma subida de claridade do vermelho** (`#BA0000` → `#FF7D7D`: ~60% do caminho até o branco, em HSL). A da Informação é calculada na hora, porque a cor padrão pode mudar.
 
 **Desenho na tela**
-- Como não há framebuffer (seção 6), o sistema não guarda o que estava atrás. Ele pinta a tela de cinza, desenha a caixa e, ao fechar, **redesenha a tela de baixo** (o app recebe um pedido de redesenho; a área de trabalho e o bloqueio relêem o wallpaper do SD em faixas).
+- **A tela do Cardputer devolve os pixels pela SPI** (testado em 2026-12-19: o que se escreve é lido igual). O pop-up lê a tela em faixas de 8 linhas (~3,8 KB, liberados em seguida), escurece e devolve. Sem RAM para a faixa, usa um cinza escuro liso.
+- Ao fechar, quem chamou **redesenha a tela de baixo** (a área da caixa se perdeu).
 - O fundo da caixa é liso, então o texto suavizado é montado sobre a cor da caixa, sem ler nada do SD.
-- **Tema escuro** (protótipo de 2026-12-18): as mesmas medidas, com as cores trocadas. As cores do layout acima são as do tema claro.
-
-  | Elemento | Tema claro | Tema escuro |
-  |---|---|---|
-  | Fundo atrás do pop-up | `#5E5E5E` → `0x5AEB` | igual |
-  | Borda da caixa | `#505050` → `0x528A` | igual |
-  | Fundo da caixa | `#E6E6E6` → `0xE73C` | `#333333` → `0x3186` |
-  | Título, mensagem, botões, linhas e × | `#333333` → `0x3186` | `#E6E6E6` → `0xE73C` |
-  | Ícones | iguais nos dois temas (o "!" continua escuro sobre o amarelo) | |
-
-  - No protótipo escuro o × estava na cor da caixa e sumia; ele segue a cor do texto, como o resto.
-  - O miolo do anel do Erro usa a cor da caixa do tema em uso.
+- **Tema escuro:** caixa `#333333`, título, mensagem, Cancelar e Não em `#E6E6E6`; borda, linha, ▼ e Sim/Ok na cor padrão. [ABERTO: a cor do × no tema escuro; por enquanto `#E6E6E6`.]
+- **Teste sem apagar nada:** `popup alerta|decisao|nao|erro|bloqueio|sucesso|info` no shell da serial mostra o pop-up por cima da tela atual (`nao` = Decisão com o Não em vermelho). A tela de baixo não é redesenhada ao fechar.
 
 **Usos já definidos**
 - **Senha errada** (login e desbloqueio): Erro, "Senha incorreta", com a espera crescente na mensagem (9.9).
@@ -530,13 +533,13 @@ Protótipos de 2026-12-18. Tudo é navegado com o marcador de triângulo, como n
 
 **Menu principal**
 - Os 13 itens (9.1 a 9.13), **4 por tela**, em Roboto 18, alinhados à esquerda em x = 24, topos em y 22, 48, 74 e 100 (26 px entre linhas). Com mais itens, a lista rola de um em um.
-- **Marcador:** triângulo 7×9 apontando para o item, a 7 px da borda: na linha de topo t, vértices (7, t + 5), (7, t + 14), (14, t + 9).
+- **Marcador:** o **seletor padrão** (seção 5, "Seletor"), 4 px antes do texto (x 15 a 19).
 - No protótipo os itens estavam em x 30 e 32 e as linhas com espaços diferentes (24 px e 27 px); aqui ficam alinhados e com o mesmo espaço.
 - **↑ / ↓** movem o marcador, **Enter** entra no item, **Esc / Del** fecha as Configurações.
 
 **Tela de um item (submenu)**
 - **Título** (o nome do item, ex.: "Bluetooth") em Roboto 18, x = 10, topo em y = 20.
-- **Opções** em Roboto 14, x = 24, topos em y 45, 64, 83 e 102 (19 px entre linhas), **4 por tela**, rolando de uma em uma. Marcador igual ao do menu, centrado na linha: (7, t + 3), (7, t + 12), (14, t + 7).
+- **Opções** em Roboto 14, x = 24, topos em y 45, 64, 83 e 102 (19 px entre linhas), **4 por tela**, rolando de uma em uma. Marcador: o seletor padrão, como no menu.
 - O **controle ou o valor atual** fica à direita da opção, terminando em x = 230.
 - **Esc / Del** volta para a tela anterior.
 - Opções que dependem de outra (ex.: "Receber mensagens do celular" só existe com o Bluetooth ligado) **só aparecem quando fazem sentido**.
@@ -781,6 +784,7 @@ Menu principal, nesta ordem:
 ## 10. Primeira inicialização (setup)
 
 1. **Idioma** (as telas seguintes já aparecem no idioma escolhido; layout abaixo)
+   - depois dele, a **tela de boas-vindas** (layout abaixo)
 2. **Wi-Fi**, com opção **Pular** (o setup funciona offline; layout abaixo)
 3. **Nome do usuário** (esta primeira conta é **administrador**; ver 9.13)
 4. **Criar a senha** (**opcional**, recomendada; digitada duas vezes; layout abaixo)
@@ -799,41 +803,58 @@ Regras comuns:
 - **Ícone da tela:** 30×30, centralizado no alto (x 105, y 17). Os ícones vêm de `img/` e são convertidos pela CLI para RGB565 30×30, **achatados sobre o branco** (a transparência do PNG vira branco), e ficam **embutidos no firmware**, porque o setup roda antes de qualquer download.
 - **Lista com marcador:** até 3 itens por tela, em Roboto 18, alinhados à esquerda entre si. O item em foco é marcado por um **triângulo** à esquerda dele (no lugar da borda de seleção de 9.7).
   - Topo dos textos em y = 59, 82 e 105 (23 px entre linhas).
-  - Triângulo de 15×30 apontando para o texto, 9 px antes dele, centrado na linha (na 1ª linha: (54, 54), (54, 84), (69, 69); desce 23 px por linha). Cor: preenchimento `#E2E2E2`.
+  - O marcador é o **seletor padrão** (seção 5, "Seletor"), 4 px antes do texto.
   - O bloco (triângulo + textos) fica **centralizado em x = 120**, calculado pela largura do maior texto da lista.
   - **↑ / ↓** movem o triângulo. Com mais de 3 itens, a lista rola de um em um.
-  - **Exceção à regra do Fn** (decidido em 2026-12-17): nas listas do setup, **`;` sobe e `.` desce com ou sem o Fn**. No primeiro boot a pessoa ainda não conhece o Fn, e essas telas não têm campo de texto, então não há conflito com a digitação.
+  - **Exceção à regra do Fn** (decidido em 2026-12-17, ampliado em 2026-12-19): **no setup, as setas, o Esc e o Del funcionam com ou sem o Fn** (`;` ↑, `.` ↓, `,` ←, `/` →, `` ` `` Esc). No primeiro boot a pessoa ainda não conhece o Fn. **Só nas caixas de texto o Fn faz diferença**, porque lá essas teclas digitam.
 - **Não há botão "OK" na tela:** o **Enter** confirma o item em foco e passa para a próxima tela.
 
-**Tela 1: Idioma**
-- Ícone: `img/language.png` (512×512, "文A" num quadrado azul arredondado).
+**Tela 1: Idioma** (layout revisto em 2026-12-19, aprovado no aparelho; é diferente das outras listas do setup)
+- Ícone: `img/language.png` (512×512, "文A" num quadrado azul arredondado), reduzido para **50×50**, à esquerda: x 17, y 43.
+- Itens em **Roboto 14**, cor `#333333` → `0x3186`, alinhados à esquerda em x = 101, topos em y 28, 44 e 60, com o seletor padrão antes do item em foco.
+- **Teste sem apagar nada:** o comando `previa idioma` no shell da serial reinicia e mostra esta tela antes do login; Enter sai sem gravar.
 - Itens, cada um escrito no próprio idioma: **English**, **Português**, **Español** (espanhol da Espanha, `es-ES`).
 - Abre com o foco em **English**. O idioma pode ser trocado depois em Configurações (9.6).
 
-**Tela 2: Wi-Fi (escolher a rede)**
-- Ícone: `img/wifi.png` (700×700, ondas azuis). A imagem tem muita margem branca: cortar a margem antes de reduzir para 30×30, senão as ondas ficam pequenas demais.
-- Ao abrir, busca as redes em volta e mostra a lista com os nomes, da mais forte para a mais fraca.
-- **Enter** escolhe a rede: com senha, vai para a tela de senha; aberta, conecta direto.
-- **Pular** (decidido em 2026-12-17): é sempre o **último item da lista**, depois das redes, e aparece já durante a busca. Enter nele segue o setup sem Wi-Fi (o passo 7 fica para quando houver conexão).
+**Boas-vindas (depois do idioma)** (decidida em 2026-12-19, aprovada no aparelho)
+- Fundo branco, sem ícone e sem barra. Dois textos centralizados em x = 120, no idioma escolhido:
+  - **"Bem-Vindo"** ("Welcome", "Bienvenido") em **Roboto Regular 22**, na cor padrão `#008EB5`, topo em y = 47;
+  - **"auriumOS"** (igual nos 3 idiomas) em **Poppins Medium 12**, `#999999` → `0x9CD3`, topo em y = 70.
+- **Fade-in de 0,8 s**, fica **3 s** parada e **fade-out de 0,8 s**; depois vem a tela do Wi-Fi. Sem framebuffer, o fade redesenha os textos 16 vezes com a cor indo do branco até a final (a cada 50 ms).
+- As teclas apertadas durante a animação são descartadas. O Esc no Wi-Fi volta para o idioma, e escolher o idioma de novo mostra as boas-vindas outra vez.
+- A **Poppins** (OFL, `firmware/fontes/OFL-Poppins.txt`) entra no firmware só no tamanho 12; a Roboto ganha o tamanho 22.
 
-**Tela 3: Wi-Fi (senha)**
-- **O ícone do Wi-Fi fica igual e no mesmo lugar** da tela anterior.
-- Abaixo do ícone, numa mesma linha (protótipo de 2026-12-17):
+**Telas 2 e 3: Wi-Fi** (layout revisto em 2026-12-19, aprovado no aparelho; imagens de referência)
+- **Partes comuns às duas telas:**
 
   | Elemento | Geometria | Cor |
   |---|---|---|
-  | Rótulo "Senha" | Roboto 18, centrado na altura do campo (topo em y ≈ 74) | `#222222`, sem fundo |
-  | Campo de senha | retângulo **138×30**, y 69 a 99, 10 px depois do rótulo | fundo branco, borda de 1 px `#827E7E` → `0x83EF`; pontos `•` em `#222222` |
+  | Ícone | `img/WiFi.svg` (CorelDRAW) convertido pela CLI para **50×39** (achatado sobre o branco), em x 16, y 48 | `#379DF1` |
+  | Título "Rede Wi-Fi" ("Wi-Fi network", "Red Wi-Fi") | **Roboto Medium 12**, x = 92, topo em y = 27 | `#000000` |
+  | Botão (Pular na lista, Voltar na senha) | **Roboto Medium 12**, alinhado à direita em x = 230, linha de base em y = 125 (**10 px das margens**) | cor padrão |
+  | Botão de informação "i" (2026-12-19) | `img/i.svg` (Material Symbols) convertido para **12×12** (círculo com contorno e o "i"), x 218, y 10: canto superior direito, a 10 px das margens | `#333333` (a cor do SVG) |
 
-  - O conjunto (rótulo + 10 px + campo) fica **centralizado em x = 120**, calculado pela largura do texto "Senha" no idioma escolhido ("Password", "Contraseña").
-  - Abre com o cursor de digitação; cada tecla vira `•`. **O último caractere digitado fica visível por 2 s ou até a próxima tecla** e depois vira `•`, como no celular (decidido em 2026-12-18: a senha do Wi-Fi costuma ser longa). A senha da conta (login, desbloqueio, criar senha) continua sempre em `•`.
-- **Enter** conecta. Certo: grava a rede (nome + senha na NVS, 9.2) e segue para o nome do usuário. Errado: avisa e limpa o campo.
-- **Esc** (ou ←) volta para a lista de redes. **Del** apaga o último caractere.
+  - O botão em foco ganha o **seletor padrão** antes dele (seção 5, "Seletor").
+  - **Ajuda:** Enter no "i" ou **Opt + I** a qualquer momento abrem o pop-up **Informação** "Como conectar" ("How to connect", "Cómo conectarse"). Ele explica: escolher a rede com `;` e `.` e Enter, digitar a senha e apertar Enter (ou ir ao Ok), o que o Tab faz em cada tela, o **Fn** (um toque trava as funções do Fn, como as setas; outro destrava; nas caixas de texto as setas pedem o Fn), o **Aa** (segurar junto com a letra para escrever em maiúscula) e o próprio Opt + I.
+  - **Tab** (2026-12-19) passa pelos botões, para ninguém precisar do Fn + seta: na lista, **lista → Pular → i → lista**; na senha, **caixa → Ok → Voltar → i → caixa**.
+- **Tela 2 (escolher a rede):**
+  - Ao abrir, busca as redes em volta. A lista mostra os nomes da mais forte para a mais fraca, em **Roboto 12**, `#333333`, a partir de x = 101, **4 linhas** com topos em y 46, 60, 74 e 88. Nomes compridos são cortados com "…". Durante a busca, "Buscando redes…" aparece em cinza como último item.
+  - **Pular** (revisto em 2026-12-19) deixou de ser um item da lista: é o **botão** no canto. **Tab**, **→**, **`/`** ou **`?`** levam o foco ao Pular; **←** ou **↑** voltam para a lista. **Enter** no Pular segue o setup sem Wi-Fi (o passo 7 fica para quando houver conexão).
+  - Sem nenhuma rede para escolher, o foco começa no Pular. Quando a busca acha redes, o foco vai para a primeira.
+  - **Enter** numa rede: com senha, vai para a tela de senha; aberta, conecta direto. **Esc**, **Del** ou **←** (na lista) voltam para o idioma.
+- **Tela 3 (senha):**
+  - O título fica igual. Embaixo, o **nome da rede** em Roboto 12, `#333333`, x = 101, topo em y = 46.
+  - **Caixa de senha:** x 101, y 65, **99×22**, fundo branco, **borda de 1 px na cor padrão** e texto em Roboto 12. A caixa da imagem de referência (117×16) ficou baixa no aparelho; ela tem 22 px de altura e termina em x 199 para dar lugar ao Ok.
+  - **Botão Ok** (2026-12-19): Roboto Medium 12, cor padrão, à direita da caixa (x = 210, centrado na altura dela), com o seletor entre a caixa e o Ok quando em foco.
+  - O último caractere digitado fica visível por 2 s (regra das senhas, seção 5).
+  - **Enter** na caixa ou no **Ok** conecta (com a caixa vazia, não faz nada), mostrando "Conectando…" embaixo da caixa. Certo: grava a rede (nome + senha na NVS, 9.2) e segue para o nome do usuário. Errado: pop-up de erro e a caixa limpa.
+  - **Voltar:** pelo **Tab** ou por **Fn + ←**; **Enter** nele volta para a lista. Com o foco num botão, → ou qualquer tecla de digitação devolve o foco à caixa. **Esc** volta direto para a lista. **Del** apaga o último caractere.
+- **Teste sem apagar nada:** `previa wifi` no shell da serial abre estas telas antes do login, sem gravar nenhuma rede; no fim, o aparelho volta a usar as redes salvas.
 
 **Tela 4: Nome do usuário** (decidida em 2026-12-17)
-- **Mesmo layout da tela de senha do Wi-Fi**, trocando só o ícone e o rótulo:
+- **Layout antigo da senha do Wi-Fi** (ícone 30×30 no alto, rótulo + campo 138×30 centralizados), trocando só o ícone e o rótulo:
   - ícone: `img/user.png` (512×512, silhueta branca num círculo azul em degradê), em 30×30 no mesmo lugar (x 105, y 17);
-  - rótulo **"Nome"** ("Name", "Nombre") + campo 138×30 com borda `#827E7E`, o conjunto centralizado em x = 120.
+  - rótulo **"Nome"** ("Name", "Nombre") + campo 138×30 com borda na cor padrão, o conjunto centralizado em x = 120.
 - O nome **aparece como é digitado** (não vira `•`), com cursor de digitação. Aceita acentos e espaço.
 - Se o nome não couber no campo, o texto rola para a esquerda e mostra o fim.
 - **Enter** confirma e segue para o nome do equipamento. Com o campo vazio, o Enter não faz nada.
@@ -841,8 +862,8 @@ Regras comuns:
 - Esse nome é o que aparece na tela de bloqueio (seção 5). O identificador interno da conta (`<usuario>`, 7.1) é gerado a partir dele, sem espaço nem acento.
 
 **Criar a senha (passo 4)** (decidida em 2026-12-17)
-- **Mesmo layout da senha do Wi-Fi**, trocando o ícone: `img/key.png` (512×512, chave azul) em 30×30, no mesmo lugar (x 105, y 17). Rótulo **"Senha"** + campo 138×30 com borda `#827E7E`, o conjunto centralizado em x = 120. Cada tecla vira `•`.
-- **A senha é opcional, mas recomendada.** Embaixo do campo, uma linha de aviso em 10 px, `#222222`, centralizada: "Recomendado. Deixe vazio para continuar sem senha."
+- **Layout antigo da senha do Wi-Fi** (ícone 30×30 no alto, rótulo + campo 138×30), trocando o ícone: `img/key.png` (512×512, chave azul) em 30×30, no mesmo lugar (x 105, y 17). Rótulo **"Senha"** + campo 138×30 com borda na cor padrão, o conjunto centralizado em x = 120. Cada tecla vira `•`.
+- **A senha é opcional, mas recomendada.** Embaixo do campo, uma linha de aviso em Roboto 12, `#222222`, centralizada: "Recomendado. Deixe vazio para continuar sem senha."
 - **A senha é digitada duas vezes** (decidido em 2026-12-17), na mesma tela:
   1. Enter com a senha digitada: o campo limpa e o rótulo vira **"Repetir"** ("Repeat", "Repetir"); o conjunto é centralizado de novo pela largura do rótulo.
   2. Enter de novo: se as duas conferem, grava a senha da conta (hash com salt na NVS, 9.9) e segue. Se não conferem, avisa "As senhas não conferem", limpa e volta para a primeira vez.
@@ -874,7 +895,7 @@ Regras comuns:
 - Quando houver internet (Wi-Fi) ou o celular conectar pelo Bluetooth, a hora certa substitui a digitada.
 
 **Nome do equipamento (passo 6)** (decidida em 2026-12-17)
-- **Mesmo layout das outras telas de digitação** (senha do Wi-Fi, nome do usuário), com o ícone `img/device.png` e o rótulo **"Nome"** ("Name", "Nombre"); o ícone mostra que é o nome do aparelho.
+- **Mesmo layout das outras telas de digitação** (nome do usuário), com o ícone `img/device.png` e o rótulo **"Nome"** ("Name", "Nombre"); o ícone mostra que é o nome do aparelho.
 - O ícone (desenho do Cardputer, 683×440) **não é quadrado**: reduzido mantendo a proporção, fica **30×19**, centralizado no espaço de 30×30 do ícone (x 105, y 22).
 - O nome aparece como é digitado, com cursor. **Até 20 caracteres**, para caber nas telas. No Bluetooth o aparelho continua se anunciando como "Bangle.js Aurium", porque o Gadgetbridge só o reconhece com esse começo (9.1).
 - **Enter** confirma e segue para os downloads (passo 7) ou, sem Wi-Fi, abre o sistema. Com o campo vazio, o Enter não faz nada.
@@ -888,7 +909,7 @@ Regras comuns:
   |---|---|---|
   | Trilho da barra | x 60, y 110, 120×6 (centralizado em x = 120) | `#056E8B` → `0x0371` |
   | Carga | dentro do trilho, da esquerda, largura = 120 × progresso | branco |
-  | Item atual | texto 10 px centralizado em x = 120, topo em y = 121 (ex.: "Wallpapers 2/4") | branco, sem fundo |
+  | Item atual | texto em Roboto 12 centralizado em x = 120, topo em y = 121 (ex.: "Wallpapers 2/4") | branco, sem fundo |
 
 - A barra mostra o **progresso total** (todos os itens), não o de cada arquivo. Só a carga é redesenhada.
 - **Ao terminar**, abre pela primeira vez a área de trabalho (passo 8).

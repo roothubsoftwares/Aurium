@@ -19,8 +19,9 @@ struct FonteCarregada {
 
 // As tabelas de cada fonte (~1,7 KB de RAM cada) são carregadas no primeiro uso.
 FonteCarregada g_fontes[] = {
-    FonteCarregada(fonte_roboto_10), FonteCarregada(fonte_roboto_12), FonteCarregada(fonte_roboto_14),
-    FonteCarregada(fonte_roboto_18), FonteCarregada(fonte_roboto_40),
+    FonteCarregada(fonte_roboto_12), FonteCarregada(fonte_roboto_14),
+    FonteCarregada(fonte_roboto_18), FonteCarregada(fonte_roboto_40), FonteCarregada(fonte_roboto_22),
+    FonteCarregada(fonte_poppins_12), FonteCarregada(fonte_roboto_m12),
 };
 
 const lgfx::IFont* obter(Fonte f) {

@@ -1,6 +1,7 @@
 #include "tela_setup.h"
 
 #include <Arduino.h>
+#include <functional>
 #include "../core/config.h"
 #include "../core/contas.h"
 #include "../core/fusos.h"
@@ -11,6 +12,7 @@
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
 #include "../recursos/gerado/recursos.h"
+#include "seletor.h"
 #include "cores.h"
 #include "campo.h"
 #include "fundo.h"
@@ -30,12 +32,16 @@ using texto::Fonte;
 // --- Cores e medidas (seção 10, "Layout das telas do setup") ------------------------------
 constexpr uint16_t BRANCO = 0xFFFF;
 constexpr uint16_t TEXTO = 0x2104;     // #222222
-constexpr uint16_t MARCADOR = 0xE71C;  // #E2E2E2
+constexpr uint16_t TEXTO_LISTA = 0x3186;  // #333333 (tela de idioma, 2026-12-19)
 constexpr uint16_t BORDA = 0x83EF;     // #827E7E
 constexpr uint16_t APAGADO = 0x83EF;   // texto de status ("Buscando redes…")
 const Fundo FUNDO = Fundo::cor(BRANCO);
 
 constexpr int LISTA_Y[3] = {59, 82, 105};
+// Tela de idioma (imagem de referência de 2026-12-19): ícone 50x50 à esquerda, lista em
+// Roboto 14 à direita, a partir de x = 101.
+constexpr int LATERAL_X = 101;
+constexpr int LATERAL_Y[3] = {28, 44, 60};
 
 enum Resultado { VOLTAR = -1, FICAR = 0, AVANCAR = 1 };
 
@@ -68,6 +74,20 @@ bool ehBaixo(const teclado::Evento& ev) {
     return ev.tecla == Tecla::Baixo || (ev.tecla == Tecla::Caractere && ev.c == '.');
 }
 bool ehVoltar(const teclado::Evento& ev) { return ev.ehEsc() || ev.tecla == Tecla::Esquerda; }
+// Nas listas do setup as setas, o Esc e o Del valem com ou sem o Fn (2026-12-19); só nas
+// caixas de texto o Fn faz diferença.
+bool ehEsquerda(const teclado::Evento& ev) {
+    return ev.tecla == Tecla::Esquerda || (ev.tecla == Tecla::Caractere && ev.c == ',');
+}
+bool ehDireita(const teclado::Evento& ev) {
+    return ev.tecla == Tecla::Direita || (ev.tecla == Tecla::Caractere && (ev.c == '/' || ev.c == '?'));
+}
+bool ehVoltarLista(const teclado::Evento& ev) {
+    return ev.ehEsc() || ev.tecla == Tecla::Del || ehEsquerda(ev);
+}
+
+// Ajuda da tela atual (Opt + I); nullptr onde não houver.
+std::function<void()> g_optI;
 
 // Espera a próxima tecla normal, dando tick (e chamando 'enquanto' a cada volta).
 template <typename F>
@@ -78,6 +98,8 @@ teclado::Evento esperarTecla(F enquanto) {
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
             if (ev.tipo == teclado::Tipo::Tecla) return ev;
+            // Opt + I: a ajuda da tela, onde houver (telas de Wi-Fi).
+            if (ev.tipo == teclado::Tipo::Atalho && (ev.c == 'i' || ev.c == 'I') && g_optI) g_optI();
         }
     }
 }
@@ -90,8 +112,12 @@ struct Lista {
     int foco = 0;
     int topo = 0;
     int selecionaveis = -1;  // -1 = todos; senão, só os primeiros N (o resto é status)
+    bool lateral = false;    // layout da tela de idioma (ícone à esquerda)
+    bool wifi = false;       // layout da lista de redes (Roboto 10, 4 linhas)
+    bool semFoco = false;    // o foco está num botão (Pular): a lista fica sem seletor
 
-    void limpar() { n = 0; foco = topo = 0; selecionaveis = -1; }
+    void limpar() { n = 0; foco = topo = 0; selecionaveis = -1; lateral = wifi = semFoco = false; }
+    int linhas() const { return wifi ? 4 : 3; }
     void add(const char* s) {
         if (n < MAX_ITENS) strlcpy(itens[n++], s, sizeof(itens[0]));
     }
@@ -99,23 +125,66 @@ struct Lista {
 };
 Lista g_lista;
 
+// Corta o texto com "…" para caber em 'larg' px.
+void cortarTexto(Fonte f, const char* in, char* out, size_t tam, int larg) {
+    strlcpy(out, in, tam);
+    if (texto::largura(f, out) <= larg) return;
+    size_t n = strlen(out);
+    while (n > 0) {
+        do { n--; } while (n > 0 && ((uint8_t)out[n] & 0xC0) == 0x80);
+        out[n] = 0;
+        char tmp[64];
+        snprintf(tmp, sizeof(tmp), "%s…", out);
+        if (texto::largura(f, tmp) <= larg) { strlcpy(out, tmp, tam); return; }
+    }
+}
+
+bool g_previa = false;  // prévia de teste: não grava redes
+
+constexpr int WIFI_X = 101;
+constexpr int WIFI_Y[4] = {46, 60, 74, 88};  // Roboto 12, 14 px entre as linhas
+
 void desenharLista(Lista& l) {
+    if (l.wifi) {
+        hal::tela().fillRect(WIFI_X - seletor::RECUO, WIFI_Y[0], 240 - (WIFI_X - seletor::RECUO), 4 * 14 + 2, BRANCO);
+        for (int v = 0; v < 4; v++) {
+            int i = l.topo + v;
+            if (i >= l.n) break;
+            bool status = l.selecionaveis >= 0 && i >= l.selecionaveis;
+            char buf[48];
+            cortarTexto(Fonte::R12, l.itens[i], buf, sizeof(buf), 230 - WIFI_X);
+            texto::desenhar(FUNDO, Fonte::R12, buf, WIFI_X, WIFI_Y[v], status ? APAGADO : TEXTO_LISTA);
+            if (i == l.foco && !l.semFoco && !status) seletor::desenhar(WIFI_X, WIFI_Y[v], Fonte::R12, true, BRANCO);
+        }
+        return;
+    }
+    if (l.lateral) {
+        hal::tela().fillRect(LATERAL_X - seletor::RECUO, LATERAL_Y[0], 240 - (LATERAL_X - seletor::RECUO),
+                             3 * 16 + 4, BRANCO);
+        for (int v = 0; v < 3; v++) {
+            int i = l.topo + v;
+            if (i >= l.n) break;
+            texto::desenhar(FUNDO, Fonte::R14, l.itens[i], LATERAL_X, LATERAL_Y[v], TEXTO_LISTA);
+            if (i == l.foco) seletor::desenhar(LATERAL_X, LATERAL_Y[v], Fonte::R14, true, BRANCO);
+        }
+        return;
+    }
     hal::tela().fillRect(0, 50, 240, 85, BRANCO);
-    // O bloco (triângulo + textos) é centralizado pela largura do maior texto da lista.
+    // O bloco (seletor + textos) é centralizado pela largura do maior texto da lista.
     int maior = 0;
     for (int i = 0; i < l.n; i++) {
         int w = texto::largura(Fonte::R18, l.itens[i]);
         if (w > maior) maior = w;
     }
-    const int bx = 120 - (24 + maior) / 2;
+    const int xt = 120 - (seletor::RECUO + maior) / 2 + seletor::RECUO;
     for (int v = 0; v < 3; v++) {
         int i = l.topo + v;
         if (i >= l.n) break;
         int y = LISTA_Y[v];
         bool status = l.selecionaveis >= 0 && i >= l.selecionaveis;
-        texto::desenhar(FUNDO, status ? Fonte::R14 : Fonte::R18, l.itens[i], bx + 24, y + (status ? 3 : 0),
+        texto::desenhar(FUNDO, status ? Fonte::R14 : Fonte::R18, l.itens[i], xt, y + (status ? 3 : 0),
                         status ? APAGADO : TEXTO);
-        if (i == l.foco) hal::tela().fillTriangle(bx, y - 5, bx, y + 25, bx + 15, y + 10, MARCADOR);
+        if (i == l.foco) seletor::desenhar(xt, y, Fonte::R18, true, BRANCO);
     }
 }
 
@@ -124,7 +193,7 @@ void focar(Lista& l, int novo) {
     if (novo > l.ultimoSelecionavel()) novo = l.ultimoSelecionavel();
     l.foco = novo;
     if (l.foco < l.topo) l.topo = l.foco;
-    if (l.foco >= l.topo + 3) l.topo = l.foco - 2;
+    if (l.foco >= l.topo + l.linhas()) l.topo = l.foco - (l.linhas() - 1);
     desenharLista(l);
 }
 
@@ -137,9 +206,9 @@ using campo::piscar;
 
 // Texto pequeno centralizado, quebrando em até 2 linhas se não couber.
 void desenharDica(const char* txt, int y) {
-    hal::tela().fillRect(0, y, 240, 28, BRANCO);
-    if (texto::largura(Fonte::R10, txt) <= 230) {
-        texto::desenhar(FUNDO, Fonte::R10, txt, 120, y, TEXTO, Alinha::Centro);
+    hal::tela().fillRect(0, y, 240, 31, BRANCO);
+    if (texto::largura(Fonte::R12, txt) <= 230) {
+        texto::desenhar(FUNDO, Fonte::R12, txt, 120, y, TEXTO, Alinha::Centro);
         return;
     }
     // Quebra no espaço mais perto do meio.
@@ -150,15 +219,15 @@ void desenharDica(const char* txt, int y) {
         if (a[meio + d] == ' ') corte = meio + d;
         else if (meio - d >= 0 && a[meio - d] == ' ') corte = meio - d;
     }
-    if (corte < 0) { texto::desenhar(FUNDO, Fonte::R10, a, 120, y, TEXTO, Alinha::Centro); return; }
+    if (corte < 0) { texto::desenhar(FUNDO, Fonte::R12, a, 120, y, TEXTO, Alinha::Centro); return; }
     a[corte] = 0;
-    texto::desenhar(FUNDO, Fonte::R10, a, 120, y, TEXTO, Alinha::Centro);
-    texto::desenhar(FUNDO, Fonte::R10, a + corte + 1, 120, y + 13, TEXTO, Alinha::Centro);
+    texto::desenhar(FUNDO, Fonte::R12, a, 120, y, TEXTO, Alinha::Centro);
+    texto::desenhar(FUNDO, Fonte::R12, a + corte + 1, 120, y + 15, TEXTO, Alinha::Centro);
 }
 
 void status(const char* txt, int y) {
-    hal::tela().fillRect(0, y, 240, 14, BRANCO);
-    if (txt) texto::desenhar(FUNDO, Fonte::R10, txt, 120, y, APAGADO, Alinha::Centro);
+    hal::tela().fillRect(0, y, 240, 16, BRANCO);
+    if (txt) texto::desenhar(FUNDO, Fonte::R12, txt, 120, y, APAGADO, Alinha::Centro);
 }
 
 // Conecta mostrando "Conectando…" e espera o resultado.
@@ -180,9 +249,12 @@ bool conectarComStatus(const char* ssid, const char* senha, int yStatus) {
 
 // --- 1. Idioma ----------------------------------------------------------------------------
 Resultado passoIdioma() {
-    telaComIcone(icone_idioma, 30, 30);
+    auto& t = hal::tela();
+    t.fillScreen(BRANCO);
+    t.pushImage(17, 43, 50, 50, (const lgfx::swap565_t*)icone_idioma);
     Lista& l = g_lista;
     l.limpar();
+    l.lateral = true;
     l.add("English");
     l.add("Português");
     l.add("Español");
@@ -202,34 +274,201 @@ Resultado passoIdioma() {
     }
 }
 
+// --- 1b. Boas-vindas (2026-12-19) ---------------------------------------------------------
+// "Bem-Vindo" (Roboto 22, cor padrão #008EB5) e "auriumOS" (Poppins Medium 12, #999999)
+// no idioma escolhido, centralizados. Fade-in de 0,8 s, 3 s parada e fade-out de 0,8 s.
+// Sem framebuffer, o fade redesenha os textos com a cor indo do branco até a cor final.
+uint16_t misturar(uint16_t de, uint16_t para, int k, int n) {
+    int r0 = de >> 11, g0 = (de >> 5) & 63, b0 = de & 31;
+    int r1 = para >> 11, g1 = (para >> 5) & 63, b1 = para & 31;
+    int r = r0 + (r1 - r0) * k / n, g_ = g0 + (g1 - g0) * k / n, b = b0 + (b1 - b0) * k / n;
+    return (uint16_t)((r << 11) | (g_ << 5) | b);
+}
+
+void esperarMs(uint32_t ms) {
+    uint32_t t0 = millis();
+    while (millis() - t0 < ms) { sistema::tick(); delay(5); }
+}
+
+void boasVindas() {
+    constexpr uint16_t COR_TITULO = 0x0476;  // #008EB5
+    constexpr uint16_t COR_MARCA = 0x9CD3;   // #999999
+    constexpr int PASSOS = 16;               // 16 x 50 ms = 0,8 s
+    const char* titulo = idioma::atual() == idioma::Lingua::Pt   ? "Bem-Vindo"
+                         : idioma::atual() == idioma::Lingua::Es ? "Bienvenido"
+                                                                 : "Welcome";
+    hal::tela().fillScreen(BRANCO);
+    auto quadro = [&](int k) {
+        texto::desenhar(FUNDO, Fonte::R22, titulo, 120, 47, misturar(BRANCO, COR_TITULO, k, PASSOS), Alinha::Centro);
+        texto::desenhar(FUNDO, Fonte::P12, "auriumOS", 120, 70, misturar(BRANCO, COR_MARCA, k, PASSOS), Alinha::Centro);
+    };
+    for (int k = 1; k <= PASSOS; k++) { quadro(k); esperarMs(50); }
+    esperarMs(3000);
+    for (int k = PASSOS - 1; k >= 0; k--) { quadro(k); esperarMs(50); }
+    teclado::Evento ev;
+    while (teclado::proximo(ev)) {}  // teclas apertadas durante a animação não valem
+}
+
+// --- Wi-Fi: partes comuns das duas telas (imagens de referência de 2026-12-19) ------------
+// Ícone do SVG (50x39) à esquerda, título "Rede Wi-Fi" em Roboto Medium 12 (#000), o botão
+// de informação (i.svg, 12x12) no canto superior direito e um botão no canto inferior
+// direito (Pular ou Voltar) em Roboto Medium 8, na cor padrão, a 10 px das bordas.
+// O que está em foco ganha o seletor antes dele. O Tab passa pelos botões.
+constexpr int INFO_X = 218, INFO_Y = 10, INFO_TAM = 12;
+
+const char* tituloWifi() {
+    switch (idioma::atual()) {
+        case idioma::Lingua::Pt: return "Rede Wi-Fi";
+        case idioma::Lingua::Es: return "Red Wi-Fi";
+        default: return "Wi-Fi network";
+    }
+}
+
+void telaWifi() {
+    auto& t = hal::tela();
+    t.fillScreen(BRANCO);
+    t.pushImage(16, 48, 50, 39, (const lgfx::swap565_t*)icone_wifi);
+    t.pushImage(INFO_X, INFO_Y, INFO_TAM, INFO_TAM, (const lgfx::swap565_t*)icone_info);
+    texto::desenhar(FUNDO, Fonte::M12, tituloWifi(), 92, 27, 0x0000);
+}
+
+void focoInfo(bool focado) { seletor::desenharEm(INFO_X, INFO_Y + INFO_TAM / 2, focado, BRANCO); }
+
+void botaoWifi(idioma::T rotulo, bool focado) {
+    hal::tela().fillRect(140, 108, 100, 27, BRANCO);
+    // Topo em y = 113: a linha de base (sem letras com perna) fica em y = 125.
+    texto::Caixa cx = texto::desenhar(FUNDO, Fonte::M12, tr(rotulo), 230, 113, seletor::cor(), Alinha::Direita);
+    if (focado) seletor::desenhar(cx.x, 113, Fonte::M12, true, BRANCO);
+}
+
+// Pop-up de ajuda das telas de Wi-Fi (botão i ou Opt + I).
+void ajudaWifi() {
+    const char* titulo;
+    const char* msg;
+    switch (idioma::atual()) {
+        case idioma::Lingua::Pt:
+            titulo = "Como conectar";
+            msg = "Escolha a sua rede: use ; para subir e . para descer, e aperte Enter no nome dela. "
+                  "Depois, digite a senha e aperte Enter (ou v\u00e1 at\u00e9 o Ok).\n"
+                  "O Tab passa pelos bot\u00f5es. Na lista: Pular, Informa\u00e7\u00e3o e de volta \u00e0 lista. "
+                  "Na senha: Ok, Voltar e Informa\u00e7\u00e3o.\n"
+                  "Fn: um toque trava as fun\u00e7\u00f5es do Fn, como as setas (Fn + ; , . /); outro toque "
+                  "destrava. Nas caixas de texto, use o Fn para as setas.\n"
+                  "Aa: segure o Aa junto com a letra para escrever em mai\u00fascula.\n"
+                  "Opt + I abre esta ajuda a qualquer momento.";
+            break;
+        case idioma::Lingua::Es:
+            titulo = "C\u00f3mo conectarse";
+            msg = "Elige tu red: pulsa ; para subir y . para bajar, y pulsa Enter en su nombre. "
+                  "Despu\u00e9s, escribe la contrase\u00f1a y pulsa Enter (o ve hasta Ok).\n"
+                  "El Tab pasa por los botones. En la lista: Omitir, Informaci\u00f3n y de vuelta a la lista. "
+                  "En la contrase\u00f1a: Ok, Volver e Informaci\u00f3n.\n"
+                  "Fn: un toque bloquea las funciones del Fn, como las flechas (Fn + ; , . /); otro toque "
+                  "las desbloquea. En los cuadros de texto, usa el Fn para las flechas.\n"
+                  "Aa: mant\u00e9n pulsado Aa junto con la letra para escribir en may\u00fascula.\n"
+                  "Opt + I abre esta ayuda en cualquier momento.";
+            break;
+        default:
+            titulo = "How to connect";
+            msg = "Choose your network: press ; to go up and . to go down, then press Enter on its name. "
+                  "Next, type the password and press Enter (or go to Ok).\n"
+                  "Tab moves through the buttons. In the list: Skip, Information and back to the list. "
+                  "In the password: Ok, Back and Information.\n"
+                  "Fn: one tap locks the Fn functions, like the arrows (Fn + ; , . /); another tap "
+                  "unlocks them. In text boxes, use Fn for the arrows.\n"
+                  "Aa: hold Aa together with a letter to type it in capitals.\n"
+                  "Opt + I opens this help at any time.";
+            break;
+    }
+    popup::mostrar(popup::Categoria::Info, titulo, msg);
+}
+
 // --- 3. Wi-Fi: senha ----------------------------------------------------------------------
+// Nome da rede em Roboto 10 (#333), a caixa 99x22 em x 101, y 65 (borda na cor padrão,
+// texto em Roboto 10) e o botão Ok à direita dela. Tab: caixa → Ok → Voltar → i → caixa.
+// Enter na caixa ou no Ok conecta; no Voltar, volta; no i, abre a ajuda. Fn + ← leva ao
+// Voltar e Esc volta direto para a lista.
 Resultado passoSenhaWifi(const char* ssid) {
-    telaComIcone(icone_wifi, 30, 30);
+    enum class Foco { Caixa, Ok, Voltar, Info };
+    constexpr int OK_X = 210, OK_Y = 68;  // Ok em Roboto Medium 12, centrado na altura da caixa
+    char nome[48];
+    cortarTexto(Fonte::R12, ssid, nome, sizeof(nome), 230 - WIFI_X);
     Campo c;
-    c.rotulo = tr(T::Senha);
     c.mascara = true;
-    c.revelar = true;  // pedido do usuário (2026-12-18): a senha do Wi-Fi é longa e difícil
     c.max = 63;
-    desenharCampo(c);
+    c.xFixo = WIFI_X;
+    c.y = 65;
+    c.largura = 99;   // até x = 199; o seletor do Ok cabe entre a caixa e o Ok
+    c.altura = 22;
+    c.fonte = Fonte::R12;
+    c.corTexto = TEXTO_LISTA;
+    Foco foco = Foco::Caixa;
+    auto desenharFocos = [&] {
+        hal::tela().fillRect(OK_X - seletor::RECUO, OK_Y, 30, 15, BRANCO);
+        texto::desenhar(FUNDO, Fonte::M12, tr(T::Ok), OK_X, OK_Y, seletor::cor());
+        if (foco == Foco::Ok) seletor::desenhar(OK_X, OK_Y, Fonte::M12, true, BRANCO);
+        botaoWifi(idioma::T::Voltar, foco == Foco::Voltar);
+        focoInfo(foco == Foco::Info);
+        const bool ativo = foco == Foco::Caixa;
+        if (c.ativo != ativo) {
+            c.ativo = ativo;
+            c.revelando = false;
+            desenharConteudo(c);
+        }
+    };
+    auto redesenhar = [&] {
+        telaWifi();
+        texto::desenhar(FUNDO, Fonte::R12, nome, WIFI_X, 46, TEXTO_LISTA);
+        c.ativo = foco == Foco::Caixa;
+        desenharCampo(c);
+        desenharFocos();
+    };
+    g_optI = [&] { ajudaWifi(); redesenhar(); };
+    redesenhar();
     for (;;) {
         teclado::Evento ev = esperarTecla([&] { piscar(c); });
-        if (ehVoltar(ev)) { c.limpar(); return VOLTAR; }
-        if (ev.tecla == Tecla::Enter && c.tam > 0) {
+        if (ev.ehEsc()) { c.limpar(); g_optI = nullptr; return VOLTAR; }
+        if (ev.tecla == Tecla::Tab) {
+            foco = foco == Foco::Caixa ? Foco::Ok : foco == Foco::Ok ? Foco::Voltar
+                 : foco == Foco::Voltar ? Foco::Info : Foco::Caixa;
+            desenharFocos();
+            continue;
+        }
+        const bool conectar = ev.tecla == Tecla::Enter && (foco == Foco::Caixa || foco == Foco::Ok);
+        if (ev.tecla == Tecla::Enter && foco == Foco::Voltar) { c.limpar(); g_optI = nullptr; return VOLTAR; }
+        if (ev.tecla == Tecla::Enter && foco == Foco::Info) { ajudaWifi(); redesenhar(); continue; }
+        if (conectar) {
+            if (c.tam == 0) continue;
             c.ativo = false;
             c.revelando = false;
             desenharConteudo(c);
-            bool ok = conectarComStatus(ssid, c.buf, 110);
+            bool ok = conectarComStatus(ssid, c.buf, 93);
             if (ok) {
-                wifi::salvarRede(ssid, c.buf);
+                if (!g_previa) wifi::salvarRede(ssid, c.buf);
                 c.limpar();
                 g.wifiOk = true;
+                g_optI = nullptr;
                 return AVANCAR;
             }
             c.limpar();
             popup::mostrar(popup::Categoria::Erro, tr(T::NaoConectou), tr(T::ConfiraSenhaWifi));
-            telaComIcone(icone_wifi, 30, 30);
-            c.ativo = true;
-            desenharCampo(c);
+            foco = Foco::Caixa;
+            redesenhar();
+            continue;
+        }
+        if (foco != Foco::Caixa) {
+            // Num botão: → ou qualquer tecla de digitação volta para a caixa (e vale nela).
+            if (ev.tecla == Tecla::Direita || ev.tecla == Tecla::Caractere || ev.tecla == Tecla::Del ||
+                ev.tecla == Tecla::Espaco) {
+                foco = Foco::Caixa;
+                desenharFocos();
+                if (ev.tecla != Tecla::Direita) editar(c, ev);
+            }
+            continue;
+        }
+        if (ev.tecla == Tecla::Esquerda) {  // Fn + ←: o Voltar
+            foco = Foco::Voltar;
+            desenharFocos();
             continue;
         }
         editar(c, ev);
@@ -237,58 +476,102 @@ Resultado passoSenhaWifi(const char* ssid) {
 }
 
 // --- 2. Wi-Fi: escolher a rede ------------------------------------------------------------
+// Lista em Roboto 10 (#333), 4 linhas a partir de x 101. "Pular" é um botão no canto e o
+// "i" abre a ajuda. Tab: lista → Pular → i → lista. → (ou / e ?, sem o Fn) leva ao Pular;
+// ← ou ↑ voltam para a lista.
 void montarListaWifi(bool buscando) {
     Lista& l = g_lista;
+    const bool semFoco = l.semFoco;
     l.limpar();
+    l.wifi = true;
     for (int i = 0; i < wifi::quantidadeRedes(); i++) l.add(wifi::rede(i).ssid);
-    l.add(tr(T::Pular));  // sempre o último, e já aparece durante a busca
     if (buscando) {
         l.selecionaveis = l.n;
         l.add(tr(T::BuscandoRedes));
     }
+    l.semFoco = semFoco;
 }
 
 Resultado passoWifi() {
-    telaComIcone(icone_wifi, 30, 30);
+    enum class Foco { Lista, Pular, Info };
+    Lista& l = g_lista;
     if (wifi::quantidadeRedes() == 0) wifi::iniciarBusca();
     bool buscando = wifi::buscando();
+    // Sem nenhuma rede para escolher, o foco começa no Pular.
+    Foco foco = wifi::quantidadeRedes() > 0 ? Foco::Lista : Foco::Pular;
+    auto mostrarFoco = [&] {
+        l.semFoco = foco != Foco::Lista;
+        desenharLista(l);
+        botaoWifi(idioma::T::Pular, foco == Foco::Pular);
+        focoInfo(foco == Foco::Info);
+    };
+    auto redesenhar = [&] {
+        telaWifi();
+        mostrarFoco();
+    };
+    g_optI = [&] { ajudaWifi(); redesenhar(); };
+    l.semFoco = false;
     montarListaWifi(buscando);
-    desenharLista(g_lista);
+    redesenhar();
+    auto sair = [&](Resultado r) { g_optI = nullptr; return r; };
     for (;;) {
         teclado::Evento ev = esperarTecla([&] {
             if (buscando && !wifi::buscando()) {  // a busca terminou: mostra as redes
                 buscando = false;
                 montarListaWifi(false);
-                desenharLista(g_lista);
+                if (wifi::quantidadeRedes() > 0 && foco == Foco::Pular) foco = Foco::Lista;  // vai para a primeira
+                l.foco = 0;
+                l.topo = 0;
+                mostrarFoco();
             }
         });
-        Lista& l = g_lista;
-        if (ehVoltar(ev)) return VOLTAR;
-        if (ehCima(ev)) focar(l, l.foco - 1);
-        else if (ehBaixo(ev)) focar(l, l.foco + 1);
-        else if (ev.tecla == Tecla::Enter) {
-            const int pular = buscando ? l.selecionaveis - 1 : l.n - 1;
-            if (l.foco == pular) {
+        const bool temRedes = wifi::quantidadeRedes() > 0;
+        if (ev.tecla == Tecla::Tab) {
+            foco = foco == Foco::Lista ? Foco::Pular : foco == Foco::Pular ? Foco::Info
+                 : (temRedes ? Foco::Lista : Foco::Pular);
+            mostrarFoco();
+            continue;
+        }
+        if (foco == Foco::Info) {
+            if (ev.tecla == Tecla::Enter) { ajudaWifi(); redesenhar(); }
+            else if (ev.ehEsc() || ev.tecla == Tecla::Del) return sair(VOLTAR);
+            else if (ehEsquerda(ev) || ehBaixo(ev)) { foco = Foco::Pular; mostrarFoco(); }
+            continue;
+        }
+        if (foco == Foco::Pular) {
+            if (ev.tecla == Tecla::Enter) {
                 g.wifiOk = false;
                 wifi::desligar();
-                return AVANCAR;
+                return sair(AVANCAR);
             }
+            if ((ehEsquerda(ev) || ehCima(ev)) && temRedes) { foco = Foco::Lista; mostrarFoco(); }
+            else if (ev.ehEsc() || ev.tecla == Tecla::Del) return sair(VOLTAR);
+            continue;
+        }
+        if (ehDireita(ev)) { foco = Foco::Pular; mostrarFoco(); continue; }
+        if (ehVoltarLista(ev)) return sair(VOLTAR);
+        if (ehCima(ev)) focar(l, l.foco - 1);
+        else if (ehBaixo(ev)) focar(l, l.foco + 1);
+        else if (ev.tecla == Tecla::Enter && temRedes && l.foco < wifi::quantidadeRedes()) {
             const wifi::Rede r = wifi::rede(l.foco);
+            const int focoLista = l.foco;
             if (r.aberta) {
-                hal::tela().fillRect(0, 50, 240, 85, BRANCO);
-                if (conectarComStatus(r.ssid, nullptr, 82)) {
-                    wifi::salvarRede(r.ssid, "");
+                if (conectarComStatus(r.ssid, nullptr, 100)) {
+                    if (!g_previa) wifi::salvarRede(r.ssid, "");
                     g.wifiOk = true;
-                    return AVANCAR;
+                    return sair(AVANCAR);
                 }
                 popup::mostrar(popup::Categoria::Erro, tr(T::NaoConectou), r.ssid);
             } else if (passoSenhaWifi(r.ssid) == AVANCAR) {
-                return AVANCAR;
+                return sair(AVANCAR);
             }
-            telaComIcone(icone_wifi, 30, 30);
+            g_optI = [&] { ajudaWifi(); redesenhar(); };  // a tela de senha trocou a ajuda
             buscando = wifi::buscando();
             montarListaWifi(buscando);
-            desenharLista(g_lista);
+            l.foco = focoLista < l.n ? focoLista : 0;
+            if (l.foco < l.topo || l.foco >= l.topo + l.linhas()) l.topo = l.foco;
+            foco = Foco::Lista;
+            redesenhar();
         }
     }
 }
@@ -408,7 +691,7 @@ Resultado passoFuso() {
     focar(l, g.fuso);
     for (;;) {
         teclado::Evento ev = esperarTecla([] {});
-        if (ehVoltar(ev)) return VOLTAR;
+        if (ehVoltarLista(ev)) return VOLTAR;
         if (ehCima(ev)) focar(l, l.foco - 1);
         else if (ehBaixo(ev)) focar(l, l.foco + 1);
         else if (ev.tecla == Tecla::Enter) {
@@ -546,6 +829,7 @@ int executar() {
         switch (p) {
             case Passo::Idioma:
                 r = passoIdioma();
+                boasVindas();
                 p = Passo::Wifi;
                 break;
             case Passo::Wifi:
@@ -595,6 +879,27 @@ int executar() {
     Serial.printf("[setup] pronto: conta %d, idioma %s, fuso %s, wifi %s\n", conta, config::codigo(g.lingua),
                   ap.fuso, g.wifiOk ? "conectado" : "pulado");
     return conta;
+}
+
+RTC_NOINIT_ATTR int g_previaPedida;
+
+void previaIdioma() {
+    const idioma::Lingua antes = idioma::atual();
+    const idioma::Lingua escolhida = g.lingua;
+    passoIdioma();
+    boasVindas();
+    Serial.printf("[previa] idioma escolhido na tela: %d (nada foi gravado)\n", (int)g.lingua);
+    g.lingua = escolhida;
+    idioma::definir(antes);
+}
+
+void previaWifi() {
+    g_previa = true;
+    Resultado r = passoWifi();
+    g_previa = false;
+    Serial.printf("[previa] wifi: %s (nenhuma rede foi gravada)\n",
+                  r == VOLTAR ? "voltou" : g.wifiOk ? "conectou" : "pulou");
+    wifi::conectarSalvas();
 }
 
 }  // namespace tela_setup

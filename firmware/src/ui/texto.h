@@ -12,7 +12,8 @@ namespace lgfx { inline namespace v1 { struct IFont; } }
 
 namespace texto {
 
-enum class Fonte : uint8_t { R10, R12, R14, R18, R40 };
+// Sem Roboto 10 nem Medium 8 (2026-12-19): o menor texto do sistema é Roboto 12.
+enum class Fonte : uint8_t { R12, R14, R18, R40, R22, P12, M12 };  // P12 = Poppins Medium 12; M12 = Roboto Medium 12
 enum class Alinha : uint8_t { Esquerda, Centro, Direita };
 
 struct Caixa {
