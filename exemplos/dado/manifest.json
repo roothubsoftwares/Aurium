@@ -1,0 +1,10 @@
+{
+  "id": "dado",
+  "nome": { "pt": "Dado", "en": "Dice", "es": "Dado" },
+  "versao": "1.0.0",
+  "autor": "Aurium",
+  "permissoes": [],
+  "idiomas": ["pt", "en", "es"],
+  "memoria_kb": 30,
+  "cor": "#E53935"
+}

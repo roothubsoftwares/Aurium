@@ -1,0 +1,10 @@
+{
+  "name": "lua",
+  "version": "5.4.7",
+  "description": "Lua 5.4.7 (www.lua.org), only the language core used by the Aurium app sandbox. MIT license.",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src",
+    "flags": ["-O2"]
+  }
+}

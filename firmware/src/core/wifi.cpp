@@ -1,0 +1,284 @@
+#include "wifi.h"
+
+#include <Arduino.h>
+#include <Preferences.h>
+#include <WiFi.h>
+#include <time.h>
+#include "config.h"
+#include "memoria.h"
+#include "relogio.h"
+
+namespace wifi {
+
+namespace {
+
+constexpr uint32_t TEMPO_CONEXAO_MS = 15000;
+constexpr int MAX_SALVAS = 8;
+
+Rede g_redes[MAX_REDES];
+int g_nRedes = 0;
+bool g_buscando = false;
+bool g_autoConectar = false;  // a busca atual é para achar uma rede salva
+int g_tentativasBusca = 0;
+
+Estado g_estado = Estado::Desligado;
+uint32_t g_inicioConexao = 0;
+bool g_ntpPedido = false;
+bool g_horaAvisada = false;
+
+Preferences g_nvs;
+
+void coletarBusca(int n) {
+    g_nRedes = 0;
+    for (int i = 0; i < n && g_nRedes < MAX_REDES; i++) {
+        String ssid = WiFi.SSID(i);
+        if (ssid.isEmpty()) continue;  // rede oculta
+        bool repetida = false;
+        for (int j = 0; j < g_nRedes; j++) repetida |= ssid == g_redes[j].ssid;
+        if (repetida) continue;
+        Rede& r = g_redes[g_nRedes++];
+        strlcpy(r.ssid, ssid.c_str(), sizeof(r.ssid));
+        r.rssi = WiFi.RSSI(i);
+        r.aberta = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+    }
+    // Da mais forte para a mais fraca.
+    for (int i = 1; i < g_nRedes; i++) {
+        Rede v = g_redes[i];
+        int j = i - 1;
+        while (j >= 0 && g_redes[j].rssi < v.rssi) { g_redes[j + 1] = g_redes[j]; j--; }
+        g_redes[j + 1] = v;
+    }
+    WiFi.scanDelete();
+}
+
+bool lerSalva(int i, char* ssid, char* senha) {
+    char k[8];
+    snprintf(k, sizeof(k), "s%d", i);
+    if (!g_nvs.isKey(k)) return false;
+    g_nvs.getString(k, ssid, 33);
+    snprintf(k, sizeof(k), "p%d", i);
+    g_nvs.getString(k, senha, 65);
+    return true;
+}
+
+// Procura, na ordem de prioridade das salvas, a primeira que apareceu na busca.
+void conectarNaMelhorSalva() {
+    char ssid[33], senha[65];
+    g_nvs.begin("wifi", true);
+    int n = g_nvs.getUChar("n", 0);
+    for (int i = 0; i < n; i++) {
+        if (!lerSalva(i, ssid, senha)) continue;
+        for (int j = 0; j < g_nRedes; j++) {
+            if (!strcmp(g_redes[j].ssid, ssid)) {
+                g_nvs.end();
+                Serial.printf("[wifi] conectando na rede salva \"%s\"\n", ssid);
+                conectar(ssid, senha);
+                memset(senha, 0, sizeof(senha));
+                return;
+            }
+        }
+    }
+    g_nvs.end();
+    Serial.println("[wifi] nenhuma rede salva ao alcance");
+}
+
+}  // namespace
+
+// Liga o rádio em modo estação. A biblioteca guarda sozinha a última rede e já tenta
+// conectar ao ligar, e aí a busca falha (-2). As redes salvas são do Aurium (NVS, 9.2):
+// desliga esse armazenamento da biblioteca e apaga o que ela guardou.
+void ligarRadio() {
+    if (WiFi.getMode() == WIFI_STA) return;
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
+    WiFi.disconnect(false, true);
+}
+
+void iniciarBusca() {
+    ligarRadio();
+    WiFi.scanNetworks(true, false);
+    g_buscando = true;
+    g_nRedes = 0;
+    Serial.println("[wifi] buscando redes...");
+}
+
+bool buscando() {
+    if (!g_buscando) return false;
+    int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING) return true;
+    g_buscando = false;
+    if (n >= 0) coletarBusca(n);
+    else Serial.printf("[wifi] busca falhou (%d)\n", n);
+    // Logo depois de ligar o rádio a busca às vezes falha ou volta vazia: tenta de novo.
+    if (g_autoConectar && g_nRedes == 0 && g_tentativasBusca < 3) {
+        g_tentativasBusca++;
+        Serial.printf("[wifi] tentando a busca de novo (%d)\n", g_tentativasBusca);
+        delay(300);
+        WiFi.scanNetworks(true, false);
+        g_buscando = true;
+        return true;
+    }
+    g_tentativasBusca = 0;
+    Serial.printf("[wifi] %d rede(s) encontrada(s)\n", g_nRedes);
+    memoria::imprimir("wifi busca");
+    if (g_autoConectar) {
+        g_autoConectar = false;
+        conectarNaMelhorSalva();
+    }
+    return false;
+}
+
+int quantidadeRedes() { return g_nRedes; }
+const Rede& rede(int i) { return g_redes[i]; }
+
+void conectar(const char* ssid, const char* senha) {
+    ligarRadio();
+    WiFi.disconnect(false);
+    WiFi.begin(ssid, senha && *senha ? senha : nullptr);
+    g_estado = Estado::Conectando;
+    g_inicioConexao = millis();
+    g_ntpPedido = false;
+}
+
+Estado estado() { return g_estado; }
+
+void desligar() {
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    g_estado = Estado::Desligado;
+    g_buscando = false;
+    Serial.println("[wifi] desligado");
+}
+
+void salvarRede(const char* ssid, const char* senha) {
+    char s[33], p[65], k[8];
+    g_nvs.begin("wifi", false);
+    int n = g_nvs.getUChar("n", 0);
+    int i = 0;
+    for (; i < n; i++) {
+        if (lerSalva(i, s, p) && !strcmp(s, ssid)) break;  // já existe: atualiza a senha
+    }
+    if (i == n) {
+        if (n >= MAX_SALVAS) i = n - 1;  // cheia: troca a de menor prioridade
+        else g_nvs.putUChar("n", ++n);
+    }
+    snprintf(k, sizeof(k), "s%d", i);
+    g_nvs.putString(k, ssid);
+    snprintf(k, sizeof(k), "p%d", i);
+    g_nvs.putString(k, senha ? senha : "");
+    g_nvs.end();
+    memset(p, 0, sizeof(p));
+    Serial.printf("[wifi] rede \"%s\" salva\n", ssid);
+}
+
+int redesSalvas() {
+    g_nvs.begin("wifi", false);
+    int n = g_nvs.getUChar("n", 0);
+    g_nvs.end();
+    return n;
+}
+
+bool redeSalva(int i, char* ssid) {
+    char senha[65];
+    g_nvs.begin("wifi", true);
+    bool ok = i < g_nvs.getUChar("n", 0) && lerSalva(i, ssid, senha);
+    g_nvs.end();
+    memset(senha, 0, sizeof(senha));
+    return ok;
+}
+
+namespace {
+struct Salva { char s[33]; char p[65]; };
+// Lê todas, aplica a mudança e grava de novo (são no máximo 8).
+template <typename F>
+void reescrever(F mudar) {
+    static Salva lista[MAX_SALVAS];
+    g_nvs.begin("wifi", false);
+    int n = g_nvs.getUChar("n", 0);
+    for (int i = 0; i < n; i++) lerSalva(i, lista[i].s, lista[i].p);
+    mudar(lista, n);
+    g_nvs.clear();
+    g_nvs.putUChar("n", n);
+    char k[8];
+    for (int i = 0; i < n; i++) {
+        snprintf(k, sizeof(k), "s%d", i); g_nvs.putString(k, lista[i].s);
+        snprintf(k, sizeof(k), "p%d", i); g_nvs.putString(k, lista[i].p);
+    }
+    g_nvs.end();
+    memset(lista, 0, sizeof(lista));
+}
+}  // namespace
+
+void esquecerRede(int i) {
+    reescrever([i](Salva* l, int& n) {
+        if (i < 0 || i >= n) return;
+        Serial.printf("[wifi] rede \"%s\" esquecida\n", l[i].s);
+        for (int j = i; j < n - 1; j++) l[j] = l[j + 1];
+        n--;
+    });
+}
+
+void moverRede(int i, int delta) {
+    reescrever([i, delta](Salva* l, int& n) {
+        int j = i + delta;
+        if (i < 0 || i >= n || j < 0 || j >= n) return;
+        Salva t = l[i]; l[i] = l[j]; l[j] = t;
+    });
+}
+
+const char* conectadaEm() {
+    static char ssid[33];
+    if (g_estado != Estado::Conectado) return nullptr;
+    strlcpy(ssid, WiFi.SSID().c_str(), sizeof(ssid));
+    return ssid;
+}
+
+void pedirHora() {
+    g_ntpPedido = false;
+    g_horaAvisada = false;
+}
+
+void conectarSalvas() {
+    if (redesSalvas() == 0) return;
+    g_autoConectar = true;
+    iniciarBusca();
+}
+
+void atualizar() {
+    if (g_buscando) buscando();  // termina a busca automática mesmo sem ninguém olhando
+
+    if (g_estado == Estado::Conectando) {
+        wl_status_t st = WiFi.status();
+        if (st == WL_CONNECTED) {
+            g_estado = Estado::Conectado;
+            Serial.printf("[wifi] conectado em \"%s\" (%s)\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+            memoria::imprimir("wifi ok");
+        } else if (millis() - g_inicioConexao > TEMPO_CONEXAO_MS || st == WL_CONNECT_FAILED ||
+                   st == WL_NO_SSID_AVAIL) {
+            g_estado = Estado::Falhou;
+            WiFi.disconnect(false);
+            Serial.printf("[wifi] falhou (status %d)\n", (int)st);
+        }
+    } else if (g_estado == Estado::Conectado && WiFi.status() != WL_CONNECTED) {
+        Serial.println("[wifi] conexao caiu; tentando de novo");
+        g_estado = Estado::Conectando;
+        g_inicioConexao = millis();
+        WiFi.reconnect();
+    }
+
+    // Hora pela internet (9.5), assim que conecta. Mantém o fuso (TZ) já aplicado.
+    if (g_estado == Estado::Conectado && !g_ntpPedido && config::aparelho().horaAutomatica) {
+        g_ntpPedido = true;
+        const char* tz = getenv("TZ");
+        configTzTime(tz ? tz : "GMT0", "pool.ntp.org", "time.google.com");
+        Serial.println("[wifi] pedindo a hora (NTP)");
+    }
+    if (g_ntpPedido && !g_horaAvisada && relogio::acertado()) {
+        g_horaAvisada = true;
+        int h, m;
+        relogio::horaMinuto(h, m);
+        Serial.printf("[wifi] hora acertada pela internet: %02d:%02d\n", h, m);
+    }
+}
+
+}  // namespace wifi

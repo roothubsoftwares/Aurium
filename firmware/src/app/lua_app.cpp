@@ -1,0 +1,844 @@
+#include "lua_app.h"
+
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <SD.h>
+#include "esp_task_wdt.h"
+#include "../core/tarefas.h"
+#include "../ui/ajuda.h"
+
+extern "C" {
+#include "lauxlib.h"
+#include "lua.h"
+#include "lualib.h"
+}
+
+#include "../core/apps.h"
+#include "../core/arquivos.h"
+#include "../core/config.h"
+#include "../core/contas.h"
+#include "../core/idioma.h"
+#include "../core/memoria.h"
+#include "../core/relogio.h"
+#include "../core/sistema.h"
+#include "../hal/hal.h"
+#include "../hal/teclado.h"
+#include "../ui/barra.h"
+#include "../ui/popup.h"
+#include "../ui/texto.h"
+
+namespace lua_app {
+
+namespace {
+
+using teclado::Tecla;
+using texto::Alinha;
+using texto::Fonte;
+
+// Área do app: a tela menos a barra superior.
+constexpr int TOPO = 15, LARGURA = 240, ALTURA = 120;
+constexpr uint32_t TEMPO_MAXIMO_MS = 5000;  // um callback não pode passar disso
+constexpr uint32_t TICK_MS = 100;
+
+// --- Estado do app aberto ------------------------------------------------------------------
+lua_State* L = nullptr;
+size_t g_usado = 0, g_pico = 0;
+const size_t g_limite = LIMITE_KB * 1024;
+char g_id[24] = "";
+char g_nome[32] = "";
+char g_conta[24] = "";
+uint32_t g_inicioCb = 0;
+bool g_pedirFechar = false;
+bool g_redesenhar = false;
+
+bool escuro() { return config::conta().temaEscuro; }
+uint16_t corFundo() { return escuro() ? 0x3186 : 0xE73C; }
+uint16_t corTexto() { return escuro() ? 0xE73C : 0x3186; }
+uint16_t corSecundaria() { return escuro() ? 0xA514 : 0x83EF; }
+
+// ==========================================================================================
+// Memória: alocador com limite (seção 6). Conta só o que o Lua do app aloca.
+// ==========================================================================================
+
+void* alocar(void*, void* ptr, size_t osize, size_t nsize) {
+    const size_t antigo = ptr ? osize : 0;
+    if (nsize == 0) {
+        free(ptr);
+        g_usado -= antigo;
+        return nullptr;
+    }
+    if (g_usado - antigo + nsize > g_limite) return nullptr;  // o Lua tenta um GC e depois dá erro
+    void* p = realloc(ptr, nsize);
+    if (!p) return nullptr;
+    g_usado = g_usado - antigo + nsize;
+    if (g_usado > g_pico) g_pico = g_usado;
+    return p;
+}
+
+// Um app travado num laço não pode travar o sistema.
+void gancho(lua_State* l, lua_Debug*) {
+    esp_task_wdt_reset();
+    if (millis() - g_inicioCb > TEMPO_MAXIMO_MS)
+        luaL_error(l, "%s", idioma::atual() == idioma::Lingua::Pt   ? "o app ficou 5 s sem responder"
+                            : idioma::atual() == idioma::Lingua::Es ? "la app no respondió en 5 s"
+                                                                    : "the app did not respond for 5 s");
+}
+
+// ==========================================================================================
+// Caminhos e log
+// ==========================================================================================
+
+void caminhoEstado(const char* conta, const char* id, char* out, size_t tam) {
+    snprintf(out, tam, "/usuarios/%s/tmp/%s/state.json", conta, id);
+}
+
+void registrar(const char* fmt, ...) {
+    char linha[200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(linha, sizeof(linha), fmt, ap);
+    va_end(ap);
+    Serial.printf("[app:%s] %s\n", g_id, linha);
+    if (!hal::sdMontado()) return;
+    File f = SD.open("/logs/apps.log", FILE_APPEND);
+    if (!f) return;
+    int h, m;
+    relogio::horaMinuto(h, m);
+    f.printf("%02d:%02d %s: %s\n", h, m, g_id, linha);
+    f.close();
+}
+
+// ==========================================================================================
+// Lua <-> JSON (estado da suspensão e o módulo json)
+// ==========================================================================================
+
+void paraJson(lua_State* l, int idx, JsonVariant v, int prof);
+
+void valorParaJson(lua_State* l, int idx, JsonVariant v, int prof) {
+    switch (lua_type(l, idx)) {
+        case LUA_TBOOLEAN: v.set((bool)lua_toboolean(l, idx)); break;
+        case LUA_TNUMBER:
+            if (lua_isinteger(l, idx)) v.set((long)lua_tointeger(l, idx));
+            else v.set((double)lua_tonumber(l, idx));
+            break;
+        case LUA_TSTRING: v.set(lua_tostring(l, idx)); break;
+        case LUA_TTABLE: paraJson(l, idx, v, prof + 1); break;
+        default: break;  // funções e afins não vão para o JSON
+    }
+}
+
+void paraJson(lua_State* l, int idx, JsonVariant v, int prof) {
+    if (prof > 8) return;
+    idx = lua_absindex(l, idx);
+    const lua_Integer n = luaL_len(l, idx);
+    // Lista: só as chaves 1..n.
+    bool lista = n > 0;
+    if (lista) {
+        lua_pushnil(l);
+        while (lua_next(l, idx)) {
+            lua_pop(l, 1);
+            if (!lua_isinteger(l, -1) || lua_tointeger(l, -1) < 1 || lua_tointeger(l, -1) > n) lista = false;
+        }
+    }
+    if (lista) {
+        JsonArray a = v.to<JsonArray>();
+        for (lua_Integer i = 1; i <= n; i++) {
+            lua_rawgeti(l, idx, i);
+            valorParaJson(l, -1, a.add<JsonVariant>(), prof);
+            lua_pop(l, 1);
+        }
+        return;
+    }
+    JsonObject o = v.to<JsonObject>();
+    lua_pushnil(l);
+    while (lua_next(l, idx)) {
+        char chave[48];
+        if (lua_type(l, -2) == LUA_TSTRING) strlcpy(chave, lua_tostring(l, -2), sizeof(chave));
+        else if (lua_isinteger(l, -2)) snprintf(chave, sizeof(chave), "%ld", (long)lua_tointeger(l, -2));
+        else { lua_pop(l, 1); continue; }
+        valorParaJson(l, -1, o[chave].to<JsonVariant>(), prof);
+        lua_pop(l, 1);
+    }
+}
+
+void deJson(lua_State* l, JsonVariantConst v) {
+    if (v.is<bool>()) lua_pushboolean(l, v.as<bool>());
+    else if (v.is<long>()) lua_pushinteger(l, v.as<long>());
+    else if (v.is<double>()) lua_pushnumber(l, v.as<double>());
+    else if (v.is<const char*>()) lua_pushstring(l, v.as<const char*>());
+    else if (v.is<JsonArrayConst>()) {
+        JsonArrayConst a = v.as<JsonArrayConst>();
+        lua_createtable(l, a.size(), 0);
+        int i = 1;
+        for (JsonVariantConst x : a) { deJson(l, x); lua_rawseti(l, -2, i++); }
+    } else if (v.is<JsonObjectConst>()) {
+        JsonObjectConst o = v.as<JsonObjectConst>();
+        lua_createtable(l, 0, o.size());
+        for (JsonPairConst p : o) { deJson(l, p.value()); lua_setfield(l, -2, p.key().c_str()); }
+    } else {
+        lua_pushnil(l);
+    }
+}
+
+// ==========================================================================================
+// API: ui
+// ==========================================================================================
+
+Fonte fonteDe(int tamanho) {
+    switch (tamanho) {
+        case 10: return Fonte::R10;
+        case 12: return Fonte::R12;
+        case 18: return Fonte::R18;
+        case 40: return Fonte::R40;  // só algarismos, ":" e "-"
+        default: return Fonte::R14;
+    }
+}
+
+uint16_t corArg(lua_State* l, int idx, uint16_t padrao) {
+    return lua_isnoneornil(l, idx) ? padrao : (uint16_t)luaL_checkinteger(l, idx);
+}
+
+int ui_limpar(lua_State* l) {
+    hal::tela().fillRect(0, TOPO, LARGURA, ALTURA, corArg(l, 1, corFundo()));
+    return 0;
+}
+
+// ui.texto(x, y, texto, {tamanho=14, cor=, fundo=, alinha="esquerda"|"centro"|"direita"}) -> largura
+int ui_texto(lua_State* l) {
+    int x = luaL_checkinteger(l, 1), y = luaL_checkinteger(l, 2);
+    const char* s = luaL_checkstring(l, 3);
+    int tamanho = 14;
+    uint16_t cor = corTexto(), fundoCor = corFundo();
+    Alinha a = Alinha::Esquerda;
+    if (lua_istable(l, 4)) {
+        lua_getfield(l, 4, "tamanho"); if (lua_isinteger(l, -1)) tamanho = lua_tointeger(l, -1); lua_pop(l, 1);
+        lua_getfield(l, 4, "cor"); if (lua_isinteger(l, -1)) cor = lua_tointeger(l, -1); lua_pop(l, 1);
+        lua_getfield(l, 4, "fundo"); if (lua_isinteger(l, -1)) fundoCor = lua_tointeger(l, -1); lua_pop(l, 1);
+        lua_getfield(l, 4, "alinha");
+        const char* al = lua_tostring(l, -1);
+        if (al && !strcmp(al, "centro")) a = Alinha::Centro;
+        else if (al && !strcmp(al, "direita")) a = Alinha::Direita;
+        lua_pop(l, 1);
+    }
+    texto::Caixa c = texto::desenhar(Fundo::cor(fundoCor), fonteDe(tamanho), s, x, y + TOPO, cor, a);
+    lua_pushinteger(l, c.w);
+    return 1;
+}
+
+int ui_largura_texto(lua_State* l) {
+    lua_pushinteger(l, texto::largura(fonteDe(luaL_optinteger(l, 2, 14)), luaL_checkstring(l, 1)));
+    return 1;
+}
+
+int ui_altura_texto(lua_State* l) {
+    lua_pushinteger(l, texto::altura(fonteDe(luaL_optinteger(l, 1, 14))));
+    return 1;
+}
+
+int ui_retangulo(lua_State* l) {
+    int x = luaL_checkinteger(l, 1), y = luaL_checkinteger(l, 2) + TOPO;
+    int w = luaL_checkinteger(l, 3), h = luaL_checkinteger(l, 4);
+    uint16_t c = corArg(l, 5, corTexto());
+    int raio = luaL_optinteger(l, 7, 0);
+    auto& t = hal::tela();
+    if (lua_toboolean(l, 6)) { if (raio) t.fillRoundRect(x, y, w, h, raio, c); else t.fillRect(x, y, w, h, c); }
+    else { if (raio) t.drawRoundRect(x, y, w, h, raio, c); else t.drawRect(x, y, w, h, c); }
+    return 0;
+}
+
+int ui_circulo(lua_State* l) {
+    int x = luaL_checkinteger(l, 1), y = luaL_checkinteger(l, 2) + TOPO, r = luaL_checkinteger(l, 3);
+    uint16_t c = corArg(l, 4, corTexto());
+    if (lua_toboolean(l, 5)) hal::tela().fillCircle(x, y, r, c);
+    else hal::tela().drawCircle(x, y, r, c);
+    return 0;
+}
+
+int ui_linha(lua_State* l) {
+    hal::tela().drawLine(luaL_checkinteger(l, 1), luaL_checkinteger(l, 2) + TOPO, luaL_checkinteger(l, 3),
+                         luaL_checkinteger(l, 4) + TOPO, corArg(l, 5, corTexto()));
+    return 0;
+}
+
+int ui_triangulo(lua_State* l) {
+    hal::tela().fillTriangle(luaL_checkinteger(l, 1), luaL_checkinteger(l, 2) + TOPO, luaL_checkinteger(l, 3),
+                             luaL_checkinteger(l, 4) + TOPO, luaL_checkinteger(l, 5), luaL_checkinteger(l, 6) + TOPO,
+                             corArg(l, 7, corTexto()));
+    return 0;
+}
+
+// ui.cor(r, g, b) ou ui.cor("#RRGGBB") -> RGB565
+int ui_cor(lua_State* l) {
+    long r, g, b;
+    if (lua_type(l, 1) == LUA_TSTRING) {
+        const char* s = lua_tostring(l, 1);
+        if (*s == '#') s++;
+        long v = strtol(s, nullptr, 16);
+        r = (v >> 16) & 0xFF; g = (v >> 8) & 0xFF; b = v & 0xFF;
+    } else {
+        r = luaL_checkinteger(l, 1); g = luaL_checkinteger(l, 2); b = luaL_checkinteger(l, 3);
+    }
+    lua_pushinteger(l, ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+    return 1;
+}
+
+// ui.popup{categoria="alerta"|"decisao"|"erro"|"sucesso", titulo=, mensagem=} -> "sim"|"nao"|"cancelar"|"ok"
+int ui_popup(lua_State* l) {
+    luaL_checktype(l, 1, LUA_TTABLE);
+    lua_getfield(l, 1, "categoria");
+    const char* c = luaL_optstring(l, -1, "sucesso");
+    popup::Categoria cat = !strcmp(c, "alerta") ? popup::Categoria::Alerta
+                         : !strcmp(c, "decisao") ? popup::Categoria::Decisao
+                         : !strcmp(c, "erro") ? popup::Categoria::Erro : popup::Categoria::Sucesso;
+    lua_getfield(l, 1, "titulo");
+    lua_getfield(l, 1, "mensagem");
+    // Copia antes: o pop-up roda o sistema enquanto espera.
+    char tit[64], msg[200];
+    strlcpy(tit, luaL_optstring(l, -2, ""), sizeof(tit));
+    strlcpy(msg, luaL_optstring(l, -1, ""), sizeof(msg));
+    lua_pop(l, 3);
+    hal::tela().clearClipRect();
+    popup::Escolha e = popup::mostrar(cat, tit, msg);
+    g_inicioCb = millis();  // o tempo esperando a pessoa não conta
+    // Sem framebuffer: limpa a área e pede ao app para redesenhar (seção 5, "Pop-up").
+    barra::desenhar();
+    hal::tela().fillRect(0, TOPO, LARGURA, ALTURA, corFundo());
+    hal::tela().setClipRect(0, TOPO, LARGURA, ALTURA);
+    g_redesenhar = true;
+    lua_pushstring(l, e == popup::Escolha::Sim ? "sim" : e == popup::Escolha::Nao ? "nao"
+                      : e == popup::Escolha::Cancelar ? "cancelar" : "ok");
+    return 1;
+}
+
+// ==========================================================================================
+// API: sys
+// ==========================================================================================
+
+int sys_millis(lua_State* l) { lua_pushinteger(l, (lua_Integer)(millis() & 0x7FFFFFFF)); return 1; }
+
+// sys.hora() -> hora, minuto, acertada
+int sys_hora(lua_State* l) {
+    int h, m;
+    relogio::horaMinuto(h, m);
+    lua_pushinteger(l, h);
+    lua_pushinteger(l, m);
+    lua_pushboolean(l, relogio::acertado());  // 9.5: a API avisa quando a hora não está acertada
+    return 3;
+}
+
+// sys.data() -> {dia, mes, ano, dia_semana} ou nil se a hora não foi acertada
+int sys_data(lua_State* l) {
+    if (!relogio::acertado()) { lua_pushnil(l); return 1; }
+    time_t agora = time(nullptr);
+    struct tm t;
+    localtime_r(&agora, &t);
+    lua_createtable(l, 0, 4);
+    lua_pushinteger(l, t.tm_mday); lua_setfield(l, -2, "dia");
+    lua_pushinteger(l, t.tm_mon + 1); lua_setfield(l, -2, "mes");
+    lua_pushinteger(l, t.tm_year + 1900); lua_setfield(l, -2, "ano");
+    lua_pushinteger(l, t.tm_wday); lua_setfield(l, -2, "dia_semana");
+    return 1;
+}
+
+int sys_idioma(lua_State* l) { lua_pushstring(l, config::codigo(idioma::atual())); return 1; }
+int sys_fechar(lua_State*) { g_pedirFechar = true; return 0; }
+int sys_bip(lua_State*) { hal::bip(); return 0; }
+int sys_tema(lua_State* l) { lua_pushstring(l, escuro() ? "escuro" : "claro"); return 1; }
+
+// sys.memoria() -> usado, limite (bytes)
+int sys_memoria(lua_State* l) {
+    lua_pushinteger(l, g_usado);
+    lua_pushinteger(l, g_limite);
+    return 2;
+}
+
+int lua_print(lua_State* l) {
+    int n = lua_gettop(l);
+    String s;
+    for (int i = 1; i <= n; i++) {
+        if (i > 1) s += '\t';
+        s += luaL_tolstring(l, i, nullptr);
+        lua_pop(l, 1);
+    }
+    Serial.printf("[app:%s] %s\n", g_id, s.c_str());
+    return 0;
+}
+
+// ==========================================================================================
+// API: dados (arquivos do app em /data/<app_id>/ da conta, seção 7.1)
+// ==========================================================================================
+
+const char* caminhoDado(lua_State* l, int idx, char* out, size_t tam) {
+    const char* nome = luaL_checkstring(l, idx);
+    // Só nomes simples: nada de "/" nem "..", para não sair da pasta do app.
+    size_t n = strlen(nome);
+    bool ok = n > 0 && n <= 40 && nome[0] != '.';
+    for (const char* p = nome; *p && ok; p++)
+        ok = isalnum((unsigned char)*p) || *p == '_' || *p == '-' || *p == '.';
+    if (!ok) luaL_error(l, "nome de arquivo invalido: %s", nome);
+    snprintf(out, tam, "/usuarios/%s/data/%s/%s", g_conta, g_id, nome);
+    return out;
+}
+
+void pastaDados(char* out, size_t tam) { snprintf(out, tam, "/usuarios/%s/data/%s", g_conta, g_id); }
+
+int dados_ler(lua_State* l) {
+    char c[96];
+    caminhoDado(l, 1, c, sizeof(c));
+    File f = SD.exists(c) ? SD.open(c, FILE_READ) : File();
+    if (!f) { lua_pushnil(l); return 1; }
+    luaL_Buffer b;
+    luaL_buffinit(l, &b);
+    char tmp[256];
+    int n;
+    while ((n = f.read((uint8_t*)tmp, sizeof(tmp))) > 0) luaL_addlstring(&b, tmp, n);
+    f.close();
+    luaL_pushresult(&b);
+    return 1;
+}
+
+int dados_gravar(lua_State* l) {
+    char c[96], pasta[80];
+    caminhoDado(l, 1, c, sizeof(c));
+    size_t n;
+    const char* s = luaL_checklstring(l, 2, &n);
+    pastaDados(pasta, sizeof(pasta));
+    if (!SD.exists(pasta)) SD.mkdir(pasta);
+    File f = SD.open(c, FILE_WRITE);
+    bool ok = f && f.write((const uint8_t*)s, n) == n;
+    if (f) f.close();
+    lua_pushboolean(l, ok);
+    return 1;
+}
+
+int dados_apagar(lua_State* l) {
+    char c[96];
+    caminhoDado(l, 1, c, sizeof(c));
+    lua_pushboolean(l, SD.exists(c) && SD.remove(c));
+    return 1;
+}
+
+int dados_listar(lua_State* l) {
+    char pasta[80];
+    pastaDados(pasta, sizeof(pasta));
+    lua_newtable(l);
+    File d = SD.open(pasta);
+    int i = 1;
+    for (File f = d ? d.openNextFile() : File(); f; f = d.openNextFile()) {
+        if (!f.isDirectory()) { lua_pushstring(l, f.name()); lua_rawseti(l, -2, i++); }
+        f.close();
+    }
+    if (d) d.close();
+    return 1;
+}
+
+// ==========================================================================================
+// API: json
+// ==========================================================================================
+
+int json_codificar(lua_State* l) {
+    JsonDocument doc;
+    if (lua_istable(l, 1)) paraJson(l, 1, doc.to<JsonVariant>(), 0);
+    else valorParaJson(l, 1, doc.to<JsonVariant>(), 0);
+    String s;
+    serializeJson(doc, s);
+    lua_pushlstring(l, s.c_str(), s.length());
+    return 1;
+}
+
+int json_decodificar(lua_State* l) {
+    size_t n;
+    const char* s = luaL_checklstring(l, 1, &n);
+    JsonDocument doc;
+    if (deserializeJson(doc, s, n)) { lua_pushnil(l); return 1; }
+    deJson(l, doc.as<JsonVariantConst>());
+    return 1;
+}
+
+// ==========================================================================================
+// Montagem do ambiente (sandbox)
+// ==========================================================================================
+
+void registrarModulo(const char* nome, const luaL_Reg* funcs) {
+    luaL_newlib(L, funcs);  // (luaL_newlib é macro: precisa do array de verdade)
+    lua_setglobal(L, nome);
+}
+
+void montarAmbiente() {
+    // Só as bibliotecas seguras: nada de io, os, package (require) nem debug.
+    luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
+    luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
+    luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
+    luaL_requiref(L, LUA_MATHLIBNAME, luaopen_math, 1);
+    luaL_requiref(L, LUA_UTF8LIBNAME, luaopen_utf8, 1);
+    luaL_requiref(L, LUA_COLIBNAME, luaopen_coroutine, 1);
+    lua_settop(L, 0);
+    // Tira o que lê arquivos ou carrega código de fora (bytecode inclusive).
+    for (const char* f : {"dofile", "loadfile", "load"}) { lua_pushnil(L); lua_setglobal(L, f); }
+    lua_getglobal(L, "string"); lua_pushnil(L); lua_setfield(L, -2, "dump"); lua_pop(L, 1);
+    lua_pushcfunction(L, lua_print); lua_setglobal(L, "print");
+
+    static const luaL_Reg UI[] = {
+        {"limpar", ui_limpar}, {"texto", ui_texto}, {"largura_texto", ui_largura_texto},
+        {"altura_texto", ui_altura_texto}, {"retangulo", ui_retangulo}, {"circulo", ui_circulo},
+        {"linha", ui_linha}, {"triangulo", ui_triangulo}, {"cor", ui_cor}, {"popup", ui_popup},
+        {nullptr, nullptr}};
+    luaL_newlib(L, UI);
+    lua_pushinteger(L, LARGURA); lua_setfield(L, -2, "LARGURA");
+    lua_pushinteger(L, ALTURA); lua_setfield(L, -2, "ALTURA");
+    lua_createtable(L, 0, 6);  // ui.cores: as do tema da conta
+    lua_pushinteger(L, corFundo()); lua_setfield(L, -2, "fundo");
+    lua_pushinteger(L, corTexto()); lua_setfield(L, -2, "texto");
+    lua_pushinteger(L, corSecundaria()); lua_setfield(L, -2, "secundario");
+    lua_pushinteger(L, 0x0476); lua_setfield(L, -2, "destaque");
+    lua_pushinteger(L, 0xFFFF); lua_setfield(L, -2, "branco");
+    lua_pushinteger(L, 0x0000); lua_setfield(L, -2, "preto");
+    lua_setfield(L, -2, "cores");
+    lua_setglobal(L, "ui");
+
+    static const luaL_Reg SYS[] = {
+        {"millis", sys_millis}, {"hora", sys_hora}, {"data", sys_data}, {"idioma", sys_idioma},
+        {"fechar", sys_fechar}, {"bip", sys_bip}, {"tema", sys_tema}, {"memoria", sys_memoria},
+        {nullptr, nullptr}};
+    registrarModulo("sys", SYS);
+
+    static const luaL_Reg DADOS[] = {
+        {"ler", dados_ler}, {"gravar", dados_gravar}, {"apagar", dados_apagar}, {"listar", dados_listar},
+        {nullptr, nullptr}};
+    registrarModulo("dados", DADOS);
+
+    static const luaL_Reg JSON[] = {{"codificar", json_codificar}, {"decodificar", json_decodificar}, {nullptr, nullptr}};
+    registrarModulo("json", JSON);
+}
+
+// Textos do app: lang/<idioma>.json vira a tabela global L; sem o idioma, cai para o inglês.
+void carregarTextos() {
+    char c[64];
+    File f;
+    for (const char* cod : {config::codigo(idioma::atual()), "en"}) {
+        snprintf(c, sizeof(c), "/apps/%s/lang/%s.json", g_id, cod);
+        f = SD.exists(c) ? SD.open(c, FILE_READ) : File();
+        if (f) break;
+    }
+    if (!f) { lua_newtable(L); lua_setglobal(L, "L"); return; }
+    JsonDocument doc;
+    DeserializationError erro = deserializeJson(doc, f);
+    f.close();
+    if (erro) lua_newtable(L);
+    else deJson(L, doc.as<JsonVariantConst>());
+    lua_setglobal(L, "L");
+}
+
+// ==========================================================================================
+// Chamadas ao app
+// ==========================================================================================
+
+enum class Res { Ok, NaoExiste, Erro, Memoria };
+char g_erro[160] = "";
+
+// Chama a função global 'nome' com 'nargs' argumentos já na pilha (e 'nret' resultados).
+Res chamar(const char* nome, int nargs = 0, int nret = 0) {
+    lua_getglobal(L, nome);
+    if (!lua_isfunction(L, -1)) {
+        lua_pop(L, 1 + nargs);
+        return Res::NaoExiste;
+    }
+    lua_insert(L, -1 - nargs);
+    g_inicioCb = millis();
+    hal::tela().setClipRect(0, TOPO, LARGURA, ALTURA);  // o app não desenha na barra
+    int st = lua_pcall(L, nargs, nret, 0);
+    hal::tela().clearClipRect();
+    if (st == LUA_OK) return Res::Ok;
+    strlcpy(g_erro, lua_tostring(L, -1) ? lua_tostring(L, -1) : "?", sizeof(g_erro));
+    lua_pop(L, 1);
+    return st == LUA_ERRMEM ? Res::Memoria : Res::Erro;
+}
+
+void telaInicial() {
+    barra::desenhar();
+    hal::tela().fillRect(0, TOPO, LARGURA, ALTURA, corFundo());
+}
+
+// Tela azul (seção 6): desenhada direto na tela, sem buffer (a RAM pode estar no limite).
+void telaAzul() {
+    auto& t = hal::tela();
+    constexpr uint16_t AZUL = 0x03DA;  // #0078D7
+    t.clearClipRect();
+    t.fillScreen(AZUL);
+    t.setTextDatum(middle_center);
+    t.setTextColor(0xFFFF, AZUL);
+    t.setFont(texto::fonte(Fonte::R18));
+    t.setTextSize(2);
+    t.drawString(":'(", 120, 36);
+    t.setTextSize(1);
+    t.setFont(texto::fonte(Fonte::R14));
+    t.drawString(g_nome, 120, 74);
+    char m[64];
+    snprintf(m, sizeof(m), idioma::atual() == idioma::Lingua::En ? "Memory: %u KB of %u KB" : "Memória: %u KB de %u KB",
+             (unsigned)((g_pico + 1023) / 1024), (unsigned)LIMITE_KB);
+    t.setFont(texto::fonte(Fonte::R12));
+    t.drawString(m, 120, 96);
+    t.setFont(texto::fonte(Fonte::R10));
+    t.drawString(idioma::atual() == idioma::Lingua::Pt ? "Enter ou Esc volta"
+                 : idioma::atual() == idioma::Lingua::Es ? "Enter o Esc vuelve" : "Enter or Esc to go back",
+                 120, 122);
+    t.setTextDatum(top_left);
+    for (;;) {
+        sistema::tick();
+        teclado::Evento ev;
+        while (teclado::proximo(ev))
+            if (ev.tipo == teclado::Tipo::Tecla && (ev.tecla == Tecla::Enter || ev.ehEsc())) return;
+    }
+}
+
+void mostrarErro() {
+    registrar("erro: %s", g_erro);
+    hal::tela().clearClipRect();
+    popup::mostrar(popup::Categoria::Erro, g_nome, g_erro);
+}
+
+void empurrarTecla(const teclado::Evento& ev) {
+    lua_createtable(L, 0, 5);
+    const char* nome = "char";
+    switch (ev.tecla) {
+        case Tecla::Enter: nome = "enter"; break;
+        case Tecla::Del: nome = "del"; break;
+        case Tecla::Tab: nome = "tab"; break;
+        case Tecla::Espaco: nome = "espaco"; break;
+        case Tecla::Esc: nome = "esc"; break;
+        case Tecla::Cima: nome = "cima"; break;
+        case Tecla::Baixo: nome = "baixo"; break;
+        case Tecla::Esquerda: nome = "esquerda"; break;
+        case Tecla::Direita: nome = "direita"; break;
+        default: break;
+    }
+    if (ev.tipo == teclado::Tipo::ToqueOpt || ev.tipo == teclado::Tipo::MenuOpcoes) nome = "opcoes";
+    else if (ev.ehEsc()) nome = "esc";
+    lua_pushstring(L, nome); lua_setfield(L, -2, "tecla");
+    if (ev.tecla == Tecla::Caractere && !ev.ehEsc()) {
+        char c[2] = {ev.c, 0};
+        lua_pushstring(L, c); lua_setfield(L, -2, "char");
+    }
+    lua_pushboolean(L, ev.shift); lua_setfield(L, -2, "shift");
+    lua_pushboolean(L, ev.ctrl); lua_setfield(L, -2, "ctrl");
+    lua_pushboolean(L, ev.alt); lua_setfield(L, -2, "alt");
+}
+
+// Suspende: on_suspend() -> JSON em /usuarios/<conta>/tmp/<id>/state.json (seção 7).
+bool suspender() {
+    char pasta[80], caminho[96];
+    snprintf(pasta, sizeof(pasta), "/usuarios/%s/tmp/%s", g_conta, g_id);
+    caminhoEstado(g_conta, g_id, caminho, sizeof(caminho));
+    JsonDocument doc;
+    char resumo[64] = "";
+    // on_suspend() devolve o estado e, opcionalmente, uma linha de resumo para a Visão de
+    // tarefas (ex.: "Editando notas.txt").
+    Res r = chamar("on_suspend", 0, 2);
+    if (r == Res::Ok) {
+        if (lua_istable(L, -2)) paraJson(L, -2, doc.to<JsonVariant>(), 0);
+        if (lua_type(L, -1) == LUA_TSTRING) strlcpy(resumo, lua_tostring(L, -1), sizeof(resumo));
+        lua_pop(L, 2);
+    } else if (r == Res::Erro || r == Res::Memoria) {
+        mostrarErro();
+        return false;
+    }
+    if (doc.isNull()) doc.to<JsonObject>();
+    if (!SD.exists(pasta)) SD.mkdir(pasta);
+    File f = SD.open(caminho, FILE_WRITE);
+    if (!f) return false;
+    size_t n = serializeJson(doc, f);
+    f.close();
+    tarefas::registrar(g_conta, g_id, resumo);
+    registrar("suspenso (%u bytes de estado)", (unsigned)n);
+    return true;
+}
+
+void apagarEstado() {
+    char pasta[80];
+    snprintf(pasta, sizeof(pasta), "/usuarios/%s/tmp/%s", g_conta, g_id);
+    if (SD.exists(pasta)) arquivos::apagarRecursivo(pasta);
+    tarefas::remover(g_conta, g_id);
+}
+
+void fechar() {
+    if (chamar("on_close") == Res::Erro) mostrarErro();
+    apagarEstado();
+    registrar("fechado");
+}
+
+// Lê o arquivo inteiro do SD (o main.lua é texto; nada de bytecode).
+char* lerArquivo(const char* caminho, size_t& n) {
+    File f = SD.open(caminho, FILE_READ);
+    if (!f) return nullptr;
+    n = f.size();
+    char* buf = (char*)malloc(n + 1);
+    if (buf) { f.read((uint8_t*)buf, n); buf[n] = 0; }
+    f.close();
+    return buf;
+}
+
+}  // namespace
+
+void fecharSuspenso(const char* id, int conta) {
+    char pasta[80];
+    snprintf(pasta, sizeof(pasta), "/usuarios/%s/tmp/%s", contas::conta(conta).id, id);
+    if (hal::sdMontado() && SD.exists(pasta)) arquivos::apagarRecursivo(pasta);
+    tarefas::remover(contas::conta(conta).id, id);
+    Serial.printf("[app:%s] fechado pela Visao de tarefas\n", id);
+}
+
+bool suspenso(const char* id, int conta) {
+    char c[96];
+    caminhoEstado(contas::conta(conta).id, id, c, sizeof(c));
+    return hal::sdMontado() && SD.exists(c);
+}
+
+Saida executar(const char* id, int conta) {
+    strlcpy(g_id, id, sizeof(g_id));
+    strlcpy(g_conta, contas::conta(conta).id, sizeof(g_conta));
+    strlcpy(g_nome, id, sizeof(g_nome));
+    for (int i = 0; i < apps::quantidade(); i++)
+        if (!strcmp(apps::app(i).id, id)) strlcpy(g_nome, apps::nome(i), sizeof(g_nome));
+    g_usado = g_pico = 0;
+    g_pedirFechar = g_redesenhar = false;
+    memoria::imprimir("antes do app");
+
+    // Apps não assinados só rodam no modo desenvolvedor (12.1 e 12.3).
+    if (!config::aparelho().modoDesenvolvedor) {
+        popup::mostrar(popup::Categoria::Erro, g_nome,
+                       idioma::atual() == idioma::Lingua::Pt ? "App não assinado: ligue o modo desenvolvedor."
+                       : idioma::atual() == idioma::Lingua::Es ? "App sin firma: activa el modo desarrollador."
+                                                               : "Unsigned app: turn on developer mode.");
+        return Saida::Erro;
+    }
+
+    char caminho[64];
+    snprintf(caminho, sizeof(caminho), "/apps/%s/main.lua", id);
+    size_t n = 0;
+    char* codigo = lerArquivo(caminho, n);
+    if (!codigo) {
+        strlcpy(g_erro, "main.lua nao encontrado", sizeof(g_erro));
+        mostrarErro();
+        return Saida::Erro;
+    }
+
+    L = lua_newstate(alocar, nullptr);
+    if (!L) { free(codigo); strlcpy(g_erro, "sem memoria", sizeof(g_erro)); mostrarErro(); return Saida::Erro; }
+    lua_sethook(L, gancho, LUA_MASKCOUNT, 1000);
+    montarAmbiente();
+    carregarTextos();
+
+    char nomeChunk[40];
+    snprintf(nomeChunk, sizeof(nomeChunk), "=%s/main.lua", id);
+    g_inicioCb = millis();
+    int st = luaL_loadbufferx(L, codigo, n, nomeChunk, "t");  // só texto: bytecode é recusado
+    free(codigo);
+    Res r = Res::Ok;
+    if (st == LUA_OK) {
+        hal::tela().setClipRect(0, TOPO, LARGURA, ALTURA);
+        st = lua_pcall(L, 0, 0, 0);
+        hal::tela().clearClipRect();
+    }
+    if (st != LUA_OK) {
+        strlcpy(g_erro, lua_tostring(L, -1) ? lua_tostring(L, -1) : "?", sizeof(g_erro));
+        r = st == LUA_ERRMEM ? Res::Memoria : Res::Erro;
+    }
+    registrar("aberto: %u KB de %u KB", (unsigned)(g_usado / 1024), (unsigned)LIMITE_KB);
+
+    telaInicial();
+    // Volta da suspensão (com o estado) ou começa do zero.
+    if (r == Res::Ok) {
+        char est[96];
+        caminhoEstado(g_conta, g_id, est, sizeof(est));
+        File f = SD.exists(est) ? SD.open(est, FILE_READ) : File();
+        if (f) {
+            JsonDocument doc;
+            bool ok = !deserializeJson(doc, f);
+            f.close();
+            if (ok) deJson(L, doc.as<JsonVariantConst>());
+            else lua_newtable(L);
+            r = chamar("on_resume", 1);
+            if (r == Res::NaoExiste) r = chamar("on_start");
+            registrar("retomado");
+        } else {
+            r = chamar("on_start");
+        }
+        if (r == Res::NaoExiste) r = Res::Ok;
+        if (r == Res::Ok) {
+            r = chamar("on_draw");
+            if (r == Res::NaoExiste) r = Res::Ok;
+        }
+    }
+
+    Saida saida = Saida::Fechou;
+    uint32_t ultimoTick = millis();
+    const bool temTick = [] { lua_getglobal(L, "on_tick"); bool t = lua_isfunction(L, -1); lua_pop(L, 1); return t; }();
+
+    while (r == Res::Ok) {
+        sistema::tick();
+        barra::atualizar();
+        if (sistema::bloqueioPendente()) { suspender(); saida = Saida::Bloquear; break; }
+        teclado::Evento ev;
+        bool acabou = false;
+        while (!acabou && r == Res::Ok && teclado::proximo(ev)) {
+            // Opt + I: ajuda do app, por cima dele, sem suspender (seção 5).
+            if (ev.tipo == teclado::Tipo::Atalho && ev.c == 'i') {
+                teclado::Evento outro;
+                const bool tem = ajuda::doApp(g_id, g_nome, &outro);
+                g_inicioCb = millis();
+                telaInicial();
+                g_redesenhar = true;
+                if (!tem) continue;
+                ev = outro;  // fechou o visor com outro atalho (ex.: Opt + H): trata agora
+            }
+            if (ev.tipo == teclado::Tipo::Atalho) {
+                // Opt + tecla é do sistema: o app não recebe (seção 5).
+                if (ev.c == 'h') { suspender(); saida = Saida::Suspendeu; acabou = true; }
+                else if (ev.c == 'q') { fechar(); saida = Saida::Fechou; acabou = true; }
+                else if (ev.c == 'l') { suspender(); saida = Saida::Bloquear; acabou = true; }
+                else if (ev.tecla == Tecla::Espaco) { suspender(); saida = Saida::Tarefas; acabou = true; }
+                continue;
+            }
+            // Alt + Tab também é do sistema: troca rápida de app.
+            if (ev.tipo == teclado::Tipo::Tecla && ev.tecla == Tecla::Tab && ev.alt) {
+                suspender(); saida = Saida::TrocaRapida; acabou = true;
+                continue;
+            }
+            empurrarTecla(ev);
+            r = chamar("on_key", 1);
+            if (r == Res::NaoExiste) r = Res::Ok;
+        }
+        if (acabou) break;
+        if (r == Res::Ok && temTick && millis() - ultimoTick >= TICK_MS) {
+            ultimoTick = millis();
+            lua_pushinteger(L, (lua_Integer)(ultimoTick & 0x7FFFFFFF));
+            r = chamar("on_tick", 1);
+        }
+        if (r == Res::Ok && g_redesenhar) {
+            g_redesenhar = false;
+            r = chamar("on_draw");
+            if (r == Res::NaoExiste) r = Res::Ok;
+        }
+        if (r == Res::Ok && g_pedirFechar) { fechar(); saida = Saida::Fechou; break; }
+    }
+
+    if (r == Res::Memoria) {
+        registrar("estourou a memoria: pico %u KB de %u KB", (unsigned)(g_pico / 1024), (unsigned)LIMITE_KB);
+        telaAzul();
+        apagarEstado();
+        saida = Saida::Erro;
+    } else if (r == Res::Erro) {
+        mostrarErro();
+        saida = Saida::Erro;
+    }
+
+    hal::tela().clearClipRect();
+    lua_close(L);
+    L = nullptr;
+    Serial.printf("[app:%s] pico de memoria: %u KB (sobra %u bytes nao devolvidos)\n", g_id,
+                  (unsigned)(g_pico / 1024), (unsigned)g_usado);
+    memoria::imprimir("depois do app");
+    return saida;
+}
+
+}  // namespace lua_app

@@ -1,0 +1,9 @@
+{
+  "id": "teste_memoria",
+  "nome": { "pt": "Teste de memória", "en": "Memory test", "es": "Prueba de memoria" },
+  "versao": "1.0.0",
+  "autor": "Aurium",
+  "permissoes": [],
+  "memoria_kb": 120,
+  "cor": "#6A1B9A"
+}

@@ -1,0 +1,1060 @@
+# CLAUDE.md — Aurium OS (rascunho v0.8)
+
+> Documento-guia para o Claude Code. Rascunho em evolução: as seções marcadas **[ABERTO]** ainda não foram decididas.
+
+## 1. Visão
+
+**Aurium OS**: sistema operacional embarcado para o M5Stack Cardputer, com apps instaláveis de uma loja online e assinados digitalmente.
+O foco são apps que **complementam o celular**: coisas que o Cardputer faz melhor (teclado físico, USB HID, IR, porta Grove, uso offline, ficar fixo num lugar) e não uma cópia do celular.
+
+Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware só. O Aurium transforma o aparelho numa plataforma onde **qualquer pessoa escreve apps** seguindo uma documentação pública, e o sistema, as regras, as ferramentas e a loja oficial são do projeto.
+
+## 2. Hardware alvo (não mudar sem confirmar)
+
+- Suportar **Cardputer clássico (v1.1, StampS3)** e **Cardputer-Adv** desde o início, com as diferenças isoladas na HAL. O aparelho do desenvolvedor é o **clássico**; o clássico está saindo de linha e o Adv é o que vende hoje.
+- Specs abaixo são do clássico (confirmar as do Adv antes de usar recursos dele):
+- MCU: ESP32-S3, **512 KB de SRAM, sem PSRAM**, 8 MB de flash.
+- Tela: 240×135, controlador ST7789 (tem GRAM própria).
+- Armazenamento: microSD de 16 GB (FAT32).
+- Rádios nativos: só Wi-Fi e Bluetooth. LoRa só com módulo externo na porta Grove (Unit LoRaWAN 915, futuro).
+- Teclado físico com Fn, Shift, Ctrl, Opt, Alt e Tab.
+
+## 3. Fluxo de trabalho do Claude Code
+
+- Toolchain: **PlatformIO** (já configurado pelo usuário). Não usar UIFlow2.
+- O Cardputer fica plugado por USB no PC durante o desenvolvimento.
+- Loop autônomo: compilar → gravar → ler o log da serial → corrigir → repetir.
+- O Claude Code **não enxerga a tela nem aperta teclas**. Quando o resultado depender disso, pedir ao usuário para olhar e descrever, com uma pergunta objetiva.
+- Todo build deve imprimir na serial: heap livre, maior bloco livre e a menor marca de heap (ver seção 6).
+
+## 4. Arquitetura
+
+- **Núcleo em C++** sobre o FreeRTOS (que já vem no ESP-IDF/Arduino): HAL de tela, teclado, áudio, SD, Wi-Fi, BT, hora (NTP) e bateria.
+- **Apps em Lua** rodando em sandbox. O núcleo expõe uma API (tela, teclado, som, arquivos, rede, notificações) e faz o trabalho pesado em C++ (decodificar áudio, gravar do mic, desenhar).
+- Cada app declara permissões no manifesto (`net`, `sd`, `docs`, `audio`, `mic`, `bt`, `ir`...). O sistema bloqueia o que não foi declarado.
+- **Serviços do sistema** (barra superior, notificações, rede) não podem ser encerrados pelo usuário.
+
+## 5. Interface do sistema
+
+### Barra superior (estilo Android/iPhone)
+- **☰ (lançador de apps)**, hora, **bateria** (porcentagem e/ou desenho, à escolha da conta em 9.3), status do Wi-Fi, status do Bluetooth.
+- Ícone/indicador de notificações novas.
+- **Layout** (protótipo de 2026-12-17; tela 240×135; fonte de 10 px, ver "Textos e fontes" em Aparência):
+
+  | Elemento | Posição | Cor |
+  |---|---|---|
+  | Faixa da barra | x 0, y 0, 240×15 (a tela toda de largura) | branca por padrão (`0xFFFF`); a conta pode trocar (9.3) |
+  | ☰ | à esquerda, a 5 px da borda (x = 5), centrado na altura da barra | preto |
+  | Porcentagem ("92%") | à direita, a 5 px da borda (termina em x = 235), centrada na altura | preto |
+  | Desenho da bateria | 4 px à esquerda da porcentagem; corpo 20×8 em y = 3 | corpo `#A1A1A1` → `0xA514`; carga `#39FF02` → `0x3FE0` |
+  | Hora ("16:52") | 4 px à esquerda da bateria, centrada na altura | preto |
+  | Wi-Fi, Bluetooth, notificações, ⏸, Fn, Aa | à esquerda da hora, 4 px entre cada um, só quando ativos | preto |
+  | Bolinha de atualização (decidido em 2026-12-18) | círculo de raio 3, logo à esquerda da hora (4 px), centrado na altura; só quando há atualização do sistema (9.11) | `#FFC107` → `0xFE00` |
+
+  - Os itens da direita são **alinhados pela direita**: sem a porcentagem (9.3), a hora e os ícones andam para a direita e não sobra buraco.
+  - **Desenho da bateria:** a carga fica dentro do corpo com 1 px de margem (área de 18×6) e a largura é proporcional à porcentagem (`18 × % / 100`, arredondado). O resto da área fica na cor do corpo.
+  - Texto e ícones da barra ficam pretos sobre a cor clara padrão. Se a conta escolher uma cor escura (9.3), passam a branco, para manter o contraste.
+- **Ícone de pause (⏸)** quando a música em segundo plano está pausada por falta de memória (ver 7, "Áudio em segundo plano"). Some quando a música volta.
+- **Fn** quando o Fn está fixado; **Aa** quando o Caps Lock está ligado. Sem indicador quando destravados.
+- Tem um buffer próprio pequeno (só a faixa da barra).
+
+### Teclado e navegação (sem mouse)
+- **Não há suporte a mouse.** Todo o sistema é navegável pelo teclado.
+- **Navegação por foco**: não há cursor de mouse. Sempre há um item destacado por uma **borda de seleção** (fina por padrão, grossa com acessibilidade; ver 9.7); as setas movem o destaque. Em campos de texto existe só o cursor de digitação.
+- O teclado tem **um só comportamento**, sem troca automática de modo:
+  - **Normal:** as teclas digitam o que está impresso nelas.
+  - **Fn fixado:** um toque no Fn trava (como o Caps Lock); outro toque destrava. Ninguém precisa segurar o Fn. Com ele fixado, valem as funções do Fn, incluindo as setas: `;` cima, `.` baixo, `,` esquerda, `/` direita.
+  - O estado do Fn **persiste ao trocar de tela e de app**: fixa uma vez para navegar e destrava para escrever.
+  - **Exceção:** nas listas do setup, `;` e `.` funcionam como ↑ e ↓ mesmo sem o Fn (seção 10, "Layout das telas do setup"). Na tela de bloqueio pós-login, `;` (ou `:`) funciona como ▲ mesmo sem o Fn (seção 5).
+- **Caps Lock**: alterna maiúsculas/minúsculas; com ele ligado a barra mostra **Aa**.
+- **Enter**: clique. **Segurar Enter (~0,6 s)** ou tecla **Opt**: "botão direito" (menu de opções do item). **Esc / Backspace**: voltar ou fechar menu. **Alt+Tab**: trocar de app.
+- **Atalhos do sistema** (decididos em 2026-12-17; duas teclas, porque as teclas são pequenas):
+
+  | Atalho | Ação |
+  |---|---|
+  | **Opt + H** | **Área de trabalho** (launcher). O app aberto é **suspenso** (estado em JSON, seção 7), não fechado, e continua na Visão de tarefas |
+  | **Opt + Espaço** | **Visão de tarefas**: mostra todos os apps abertos (suspensos), como o Win + Tab do Windows (ver abaixo) |
+  | **Opt + Q** | **Fecha o app atual** (de verdade, não suspende). Com dados não salvos, pergunta "Deseja salvar? Sim / Não" (seção 7) |
+  | **Opt + ← (Del)** | Gerenciador de tarefas |
+  | **Opt + T** | Terminal |
+  | **Opt + S** | Configurações (S de "Sistema") |
+  | **Opt + E** | App **Arquivos** (como o Win + E do Windows, que abre o Explorer) |
+  | **Opt + I** | **Ajuda do app atual**: manual de como o app funciona (ver abaixo) |
+  | **Opt + N** | Lista de notificações |
+  | **Opt + L** | Bloquear a tela |
+  | **Opt + Esc** | **Trocar de perfil**, na tela de bloqueio pós-login e na tela de senha do desbloqueio (seção 5) |
+
+  - **Opt + ←** é o Opt junto com a tecla **← / Del** (a de apagar, no canto superior direito), não a seta ← do Fn. Funciona igual em qualquer tela, inclusive nas de texto: o Opt não faz nada durante a digitação, então não há conflito. Del sozinho continua apagando ou voltando.
+  - Letras valem em maiúscula ou minúscula (Caps Lock ligado ou não).
+  - **Opt sozinho continua sendo o "botão direito"**, que só dispara ao **soltar** o Opt sem ter apertado outra tecla junto, como a tecla Windows no PC. Se outra tecla foi apertada, vale o atalho. **Exceção:** na área de trabalho, o toque no Opt abre a lista de todos os apps (ver "Área de trabalho").
+  - **Opt + qualquer tecla é reservado ao sistema**: os apps não recebem essas combinações. Assim um app travado não impede abrir o gerenciador para encerrá-lo, e sobra espaço para atalhos novos do sistema. A documentação da API deve dizer isso.
+- **Ajuda (Opt + I)** (decidido em 2026-12-17):
+  - **Quem mostra é o sistema**, num visor de ajuda próprio, igual para todos os apps. O app não precisa programar nada, só trazer o texto.
+  - O texto vem no pacote, em `ajuda/<idioma>.txt` (ver 12.2). Segue o idioma do app, cai para o inglês se faltar (9.6).
+  - Abre **por cima do app**, sem suspendê-lo. O texto é lido do SD aos poucos, uma tela por vez: as setas rolam e **Esc / Del** volta ao app.
+  - App sem arquivo de ajuda: o visor mostra nome, versão, autor e permissões (do manifesto) e o aviso "Este app não tem manual".
+  - Fora de um app (área de trabalho), Opt + I mostra a **ajuda do sistema**, com a lista de atalhos.
+  - **Layout** [proposta de 2026-12-19; ajustar se vier um protótipo]: no estilo da tela "Informação" das Configurações (9), com as cores do tema da conta e a barra superior. Título (o nome do app, ou "Ajuda do sistema") em Roboto 18, x = 10, topo em y = 20, cortado com "…". Texto em Roboto 12, x = 10, largura de 214 px, **6 linhas** de 14 px a partir de y = 46, quebrado por palavra. Barra de rolagem de 3 px em x = 230 (trilho `#C0C0C0` no tema claro, `#505050` no escuro; alça na cor do texto), só quando o texto não cabe numa tela.
+  - **Teclas:** ↑ / ↓ rolam uma linha; ← / → (e Espaço) rolam uma tela; **Esc**, **Del** ou **Opt + I** de novo fecham. Outro atalho com Opt (ex.: Opt + H) fecha a ajuda e vale na hora.
+  - **Leitura aos poucos:** ao abrir, o sistema passa pelo arquivo uma vez e guarda só onde cada linha começa (4 bytes por linha, até 1.500 linhas); cada tela relê do SD só as 6 linhas que aparecem.
+  - O manual usa só os caracteres da fonte do aparelho: setas como `←` não existem na Roboto gravada (ASCII e Latin-1, mais • … −).
+  - A ajuda do sistema lista também os atalhos que ainda não existem, marcados "(em breve)".
+- **Visão de tarefas (Opt + Espaço)**, inspirada no Win + Tab, mas com layout próprio para 240×135 (aprovado em 2026-12-17):
+  - **Sem miniatura da tela dos apps:** não há framebuffer (seção 6), então o sistema não tem uma "foto" da tela de cada app. Cada app aparece como um **cartão** com:
+    - o **ícone**;
+    - o **nome**;
+    - **uma linha de resumo** que o próprio app devolve no `on_suspend()` (ex.: "Editando notas.txt", "Rádio: Jovem Pan").
+  - Cartões em fila horizontal, o mais recente primeiro. As setas movem o foco (borda de seleção, 9.7).
+  - **Enter** abre o app escolhido; **Opt + Q** fecha o app selecionado, com a pergunta de salvar quando preciso; **Esc / Del** volta.
+  - Serviços em segundo plano (ex.: música tocando) aparecem numa linha no rodapé, sem cartão.
+  - **Alt+Tab** continua como **troca rápida**: segura o Alt e cada Tab passa para o próximo app; ao soltar o Alt, abre o escolhido. A Visão de tarefas fica aberta até a pessoa escolher.
+  - Testar no aparelho se o teclado lê bem as combinações com Opt. (Testado em 2026-12-18: Opt + Espaço e Alt + Tab funcionam.)
+  - **Layout** [proposta de 2026-12-18; ajustar se vier um protótipo]: sobre o wallpaper da área de trabalho, com a barra superior. **3 cartões por tela**, 72×90, 5 px entre eles e 7 px das bordas, topo em y = 22 (cartões em x 7, 84 e 161). Sem fundo no cartão: o foco é a borda de seleção (9.7). Dentro do cartão: ícone 42×42 centralizado (y + 5), nome em 10 px branco (y + 51) e o resumo em até **2 linhas** de 10 px, `#E6E6E6` (y + 64 e y + 76), quebrado por palavra e cortado com "…". Com mais de 3 apps, a fila rola. Rodapé (10 px, topo em y = 121): a dica "Enter abre · Opt+Q fecha · Esc volta"; na troca rápida, "Solte o Alt para abrir". Sem nenhum app aberto: "Nenhum app aberto" (Roboto 14) no meio.
+  - O **resumo** é o segundo valor devolvido pelo `on_suspend()`: `return estado, "Editando notas.txt"`. A ordem dos apps e os resumos ficam em `/tmp/tarefas.json` da conta.
+  - Na troca rápida chamada de dentro de um app, o foco começa no app seguinte ao de agora. Esc na Visão de tarefas volta para onde estava (o app de origem ou a área de trabalho); **Opt + H** vai para a área de trabalho.
+  - **Provisório:** o Opt + Q na Visão de tarefas apaga o estado do app sem rodar o `on_close()` dele e ainda sem a pergunta "Deseja salvar?". Só os apps em Lua aparecem: as Configurações, nativas, não ficam suspensas.
+- Launcher (área de trabalho) em **carrossel de 3 ícones**, com o do meio selecionado: ver "Área de trabalho (dashboard)" abaixo.
+- Esse comportamento vem **pronto na API**: os apps recebem navegação por foco sem reimplementar.
+
+### Notificações
+- API para apps publicarem notificações (pensado para apps de conversa no futuro).
+- Aparecem na barra e numa lista que se abre com **Opt + N**.
+
+### Aparência
+- Modo claro e modo escuro.
+- Pelo menos **5 wallpapers**, guardados no SD.
+- Barra superior mostra o Bluetooth em dois estados: pareado e conectado.
+
+#### Textos e fontes (decidido em 2026-12-17)
+- **Nenhum texto tem caixa de fundo**: rótulos, nomes e botões ("Selecionar", "Entrar") são desenhados direto sobre o wallpaper ou a barra. Botões e itens com foco são marcados pela borda de seleção (9.7), não por um fundo.
+- Como o Cardputer não lê de volta os pixels da tela, o texto suavizado (antialias) é montado num **buffer pequeno do tamanho do texto**: o sistema lê do SD o pedaço do wallpaper daquela área, desenha o texto por cima e manda para a tela. É o mesmo caminho dos dirty rectangles (seção 6) e custa poucos KB, liberados logo em seguida.
+- **Tamanhos de fonte:** o firmware não tem o limite do UIFlow2 (mínimo de 12). A fonte (Roboto) é convertida no PC para os tamanhos que forem usados e gravada no firmware.
+  - **10 px** na barra superior e nos nomes de apps da área de trabalho.
+  - Dá para ir a 8 px, mas a tela é pequena (240×135 em 1,14"): conferir no aparelho se continua legível antes de usar menos de 10.
+  - O tamanho do texto da acessibilidade (9.7) aumenta todos esses valores.
+
+### Tela de carregamento (boot) (definida em 2026-12-17)
+- Aparece ao ligar, do início do boot até o sistema estar pronto (depois vem a tela de bloqueio, abaixo, ou o setup, seção 10).
+- **Tempo mínimo de 3 s:** se o sistema carregar em menos de 3 s, a tela fica até completar 3 s. Se demorar mais, fica até o sistema ficar pronto.
+- Layout (protótipo feito no UIFlow2, coordenadas na tela 240×135; círculos dados pelo centro e raio):
+
+  | Elemento | Geometria | Cor (RGB888 → RGB565) |
+  |---|---|---|
+  | Fundo | tela inteira | `#008EB5` → `0x0476` |
+  | Logo "a": anel externo | círculo cheio, centro (120, 65), raio 24 | branco → `0xFFFF` |
+  | Logo "a": miolo | círculo cheio, centro (120, 65), raio 16 | `#008EB5` (cor do fundo) |
+  | Logo "a": haste | retângulo x 138, y 59, 5×30 | branco |
+  | Ponto 1 | centro (104, 116), raio 4 | `#056E8B` → `0x0371` (escuro) |
+  | Ponto 2 | centro (120, 116), raio 4 | `#07A9D6` → `0x055A` (médio) |
+  | Ponto 3 | centro (136, 116), raio 4 | `#AFE0ED` → `0xAF1D` (claro) |
+
+  Logo e pontos centralizados na horizontal (centro x = 120). Os pontos ficam a 16 px um do outro.
+
+- **Pontos animados** (decidido em 2026-12-17): as 3 cores giram entre os pontos, como um "carregando...". A cada passo (~300 ms, ajustar no aparelho) cada cor anda um ponto para a direita, e a do último volta para o primeiro. Só os 3 pontos são redesenhados; o logo e o fundo ficam parados.
+- Desenhada direto na GRAM com primitivas (círculos e retângulos), sem framebuffer nem imagem no SD: não depende do cartão e custa quase nada de RAM (seção 6).
+
+### Tela de bloqueio e tela de senha (definidas em 2026-12-17)
+Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Regras de contas em 9.13.
+
+- **Bloqueio com a conta já aberta é outra tela** (decidido em 2026-12-17): ao bloquear (Opt + L ou tempo sem uso, 9.9) aparece a **tela de bloqueio pós-login**, descrita mais abaixo, com **hora e data**. As duas telas desta subseção são só as do login.
+
+- **Wallpaper de bloqueio:** por padrão `img/locked.png` (degradê azul-lilás), convertido pela CLI para `/system/wallpapers/locked.raw` (RGB565, 240×135; a imagem original tem 239×135 e é esticada 1 px na conversão).
+  - Vem **embutido no firmware**, junto com o wallpaper padrão (seção 10), porque a tela de bloqueio aparece antes de qualquer download.
+  - **Cada conta tem o próprio wallpaper de bloqueio** (decidido em 2026-12-17), escolhido em Personalizar (9.3). Conta nova começa com o `locked.raw`. A escolha fica nas preferências da conta (`/usuarios/<usuario>/config/`), que o sistema lê antes do login só para isso.
+  - **Ao passar de uma conta para outra** na tela de escolha, o wallpaper muda para o de bloqueio daquela conta: a tela inteira é redesenhada do SD, em faixas (seção 6).
+  - A tela de senha usa o wallpaper da conta escolhida. Entre a escolha e a senha o wallpaper não muda, e só as áreas que mudam são redesenhadas (dirty rectangles, seção 6).
+  - Se o arquivo da conta faltar ou falhar na verificação, usa o `locked.raw` do firmware.
+- **Sem barra superior** (decidido em 2026-12-17): as duas telas usam a tela inteira, sem hora, bateria nem ícones.
+- Coordenadas na tela 240×135; círculos dados pelo centro e raio; triângulos pelos 3 vértices.
+
+**1. Tela de bloqueio (escolher a conta)**
+
+| Elemento | Geometria | Cor |
+|---|---|---|
+| Foto da conta | círculo, centro (120, 44), raio 33 | foto recortada no círculo; conta nova recebe um **desenho padrão sorteado** (abaixo) |
+| Seta esquerda | triângulo (5, 44), (19, 31), (19, 57) | branco |
+| Seta direita | triângulo (235, 44), (221, 31), (221, 57) | branco |
+| Nome da conta | texto centralizado em x = 120, topo em y = 86, Roboto 18 | branco, sem fundo |
+| "Selecionar" | canto inferior direito, a 5 px da borda direita e da de baixo (canto em 235, 130), Roboto 14 | branco, sem fundo |
+
+- As setas e o círculo ficam **alinhados na horizontal** (mesmo centro: y = 44). As setas ficam a 5 px das bordas laterais.
+- O círculo e o nome ficam **centralizados na vertical** (mesmo eixo: x = 120).
+- **Setas ← / →** (Fn + `,` / `/`): passam para a conta anterior ou a próxima, em círculo (da última volta para a primeira). Troca o wallpaper pelo de bloqueio da conta e redesenha foto, nome, setas e "Selecionar" por cima.
+- **Enter (OK):** escolhe a conta mostrada e abre a tela de senha dela. **Conta sem senha** (9.9): entra direto na área de trabalho.
+- Com **uma conta só**, esta tela é pulada e vai direto para a senha (9.13). Se essa conta não tem senha, o boot vai direto para a área de trabalho.
+
+**Desenhos padrão da foto da conta** (decidido em 2026-12-17)
+- Origem: `img/perfil.png` (800×800), **uma imagem só com 9 animais** em grade 3×3, cada um num círculo de raio ~104 px. Fica como **um arquivo só** (folha de sprites): o sistema lê só o pedaço do animal escolhido.
+- Posição de cada animal na imagem original (quadrado de 208×208 em volta do círculo, medido pelos pixels do fundo azul):
+
+  | Nº | Animal | Centro (x, y) | Recorte (x, y, 208×208) |
+  |---|---|---|---|
+  | 0 | Vaca | (154, 134) | (50, 30) |
+  | 1 | Raposa | (400, 134) | (296, 30) |
+  | 2 | Guaxinim | (647, 134) | (543, 30) |
+  | 3 | Porco | (154, 388) | (50, 284) |
+  | 4 | Coelho | (400, 388) | (296, 284) |
+  | 5 | Esquilo | (647, 388) | (543, 284) |
+  | 6 | Panda | (154, 640) | (50, 536) |
+  | 7 | Leão | (400, 640) | (296, 536) |
+  | 8 | Pombo | (647, 640) | (543, 536) |
+
+- **Conversão no PC (CLI):** recorta os 9 quadrados acima, reduz cada um para **66×66** (o diâmetro do círculo da tela de bloqueio) e monta de novo uma folha 3×3 de **198×198 em RGB565** (`/system/avatares.raw`, ~78 KB). O animal nº N fica em x = 66 × (N mod 3), y = 66 × (N div 3).
+- **Embutida no firmware**, porque a primeira conta é criada no setup, antes de qualquer download.
+- **Desenho:** o núcleo em C++ lê da folha só as 66 linhas do animal (132 bytes por linha) e desenha recortando no círculo (raio 33); fora do círculo fica o wallpaper. Custa poucas centenas de bytes de RAM, nada perto da imagem inteira. A API de imagens dos apps (seção 6) oferece o mesmo recorte de um pedaço de imagem, para quem quiser usar folhas de sprites em Lua.
+- As orelhas da vaca e do coelho saem do círculo na imagem original e ficam cortadas.
+- **Sorteio:** ao criar a conta, o sistema sorteia um dos 9, evitando os que outras contas já usam (com 10 contas, um se repete). Guarda só o número (0 a 8) nas preferências da conta (`/usuarios/<usuario>/config/`).
+
+**2. Tela de senha**
+
+| Elemento | Geometria | Cor |
+|---|---|---|
+| Foto da conta | igual à tela de bloqueio: centro (120, 44), raio 33 | igual |
+| Seta de voltar | triângulo (5, 13), (13, 5), (13, 21), no canto superior esquerdo, a 5 px das bordas | branco |
+| Campo de senha | retângulo x 38, y 85, 164×20 (centralizado em x = 120) | fundo branco, pontos `•` em `#222222` |
+| Botão "Entrar" | logo abaixo do campo, no canto inferior direito, mesma posição e estilo do "Selecionar" | branco, sem fundo |
+
+- A foto **fica no mesmo lugar** da tela anterior: ao entrar, só o nome, as setas e o "Selecionar" são trocados pelo campo, pela seta de voltar e pelo "Entrar".
+- O campo abre já com o cursor de digitação. Cada tecla vira um `•`; a senha nunca aparece na tela nem na serial.
+- **Enter:** confere a senha (o mesmo que o botão "Entrar"). Certa: abre o launcher da conta. Errada: limpa o campo e aplica a espera crescente (9.9).
+- **Seta ← (Fn + `,`):** volta para a tela de bloqueio, na mesma conta. **Esc** faz o mesmo. **Del** apaga o último caractere.
+- Com uma conta só não há para onde voltar: a seta de voltar não aparece.
+
+**3. Tela de bloqueio pós-login** (definida em 2026-12-18)
+- Aparece ao bloquear com uma conta aberta (Opt + L ou tempo sem uso, 9.9). Os apps da conta continuam suspensos (seção 7).
+- **Wallpaper de bloqueio da conta** aberta, ou o `locked.raw` padrão. **Sem barra superior.**
+- Layout (protótipo de 2026-12-18; textos brancos, sem fundo; margem de 10 px nas bordas):
+
+  | Elemento | Geometria |
+  |---|---|
+  | Hora ("10") | Roboto 40, alinhada à esquerda em x = 10, topo em y = 10 |
+  | Minutos ("06") | Roboto 40, embaixo da hora, x = 10, topo em y = 55 |
+  | Temperatura ("22°C") | Roboto 18, alinhada à direita (termina em x = 230), topo em y = 10 |
+  | Data ("sex, 18 de dez") | Roboto 18, x = 10, topo em y = 105 |
+  | Seta ▲ (dica de desbloqueio) | triângulo (219, 109), (208, 120), (230, 120), branco: 22×11, a 10 px da borda direita, centrado na altura da data |
+
+  - No protótipo a hora estava em x 15 e os minutos em x 10, e a temperatura e a seta não chegavam à mesma margem da direita; aqui tudo fica a **10 px** das bordas, e hora e temperatura começam na mesma altura.
+  - A **fonte de 40 px** só precisa dos algarismos 0 a 9: o firmware grava só esses caracteres nesse tamanho, para gastar pouca flash.
+  - No formato 12 h (9.5), a hora vai de 1 a 12.
+  - **Data** no formato curto do idioma da conta: "sex, 18 de dez" (pt), "Fri, Dec 18" (en), "vie, 18 dic" (es). Com a hora não acertada (9.5), a data não aparece.
+  - **Redesenho:** a cada minuto, só o pedaço dos minutos (e o da hora, quando ela muda) é redesenhado sobre o wallpaper (dirty rectangles, seção 6).
+- **Temperatura: só pela internet** (decidido em 2026-12-18). O celular não é usado para isso.
+  - Pede a temperatura a um serviço de clima pela **cidade do fuso horário** (9.5), para não mandar a localização da pessoa. **Serviço: Open-Meteo** (decidido em 2026-12-18; grátis, sem chave nem cadastro). A tabela de fusos do firmware guarda a latitude e a longitude de cada cidade, então não é preciso um pedido a mais para achar a cidade. O plano grátis do Open-Meteo é para uso não comercial: rever se o Aurium passar a ser vendido.
+  - Atualiza ao conectar no Wi-Fi e depois a cada **30 min**, guardando o último valor. É um pedido HTTPS pequeno: segue a regra de memória do TLS (seção 6) e, sem RAM livre, espera a próxima vez.
+  - **Sem Wi-Fi conectado**, mostra **`--°C`**.
+- **Desbloquear: seta ▲** (`;` com ou sem o Fn, ou `:`). As outras teclas não fazem nada, para o aparelho não desbloquear sem querer dentro de uma bolsa.
+  - **Conta sem senha:** vai direto para a área de trabalho.
+  - **Conta com senha:** abre a **tela de senha** (item 2 acima: wallpaper de bloqueio da conta, foto, campo de senha e "Entrar").
+    - **Senha certa:** abre a área de trabalho, com os apps suspensos como estavam.
+    - **Senha errada:** mostra o **pop-up de erro** "Senha incorreta" (seção 5, "Pop-up do sistema") e aplica a espera crescente (9.9).
+    - **Nada digitado até a tela apagar** (tempo de 9.9): volta para esta tela de bloqueio. A seta de voltar e o Esc também voltam para cá.
+- **Trocar de perfil: Opt + Esc** (decidido em 2026-12-18). Esc é a tecla `esc` / `` ` `` do canto superior esquerdo.
+  - Na **tela de senha do desbloqueio**, embaixo do campo, aparece o texto **"Trocar de perfil [Opt + Esc]"** ("Switch profile", "Cambiar de perfil"): 10 px, branco, sem fundo, alinhado à esquerda com o campo (x = 38), topo em y = 110. Fica à esquerda do "Entrar", sem encostar nele.
+  - **Antes de trocar, o sistema avisa** (decidido em 2026-12-18): "Tudo o que estiver aberto será salvo." **Enter** continua; **Esc** cancela e fica onde estava. O aviso é um pop-up de alerta (seção 5, "Pop-up do sistema"). Se a conta não tem nenhum app aberto, o aviso não aparece.
+  - Depois do aviso, abre a **tela de escolha de conta** (item 1 acima). Escolhida outra conta e digitada a senha dela, a troca segue a regra de 9.13: os apps da conta anterior ficam minimizados e voltam quando ela entrar de novo.
+  - Também funciona direto nesta tela de bloqueio, para contas sem senha (que não passam pela tela de senha).
+  - Com **uma conta só**, o texto não aparece e o atalho não faz nada.
+  - Esse texto só existe no desbloqueio. Na tela de senha do boot, a seta de voltar e o Esc já levam à escolha de conta.
+
+### Área de trabalho (dashboard) (definida em 2026-12-17)
+Abre depois do login e com **Opt + H**. Tem a barra superior (acima) e, embaixo dela, o carrossel de apps sobre o wallpaper da conta.
+
+- **Wallpaper:** por padrão `img/dashboard.png` (degradê azul-lilás claro), convertido pela CLI para `/system/wallpapers/dashboard.raw` (RGB565, 240×135; a imagem original tem 239×135 e é esticada 1 px na conversão).
+  - É o **wallpaper embutido no firmware** (seção 10) e o padrão de toda **conta nova**.
+  - Se a conta já escolheu outro fundo (9.3), **ao entrar** a área de trabalho usa o dela.
+  - A barra cobre as 15 linhas de cima; o wallpaper aparece da linha 15 para baixo.
+- **Carrossel de 3 ícones** (coordenadas na tela 240×135):
+
+  | Posição | Geometria | O que mostra |
+  |---|---|---|
+  | Esquerda | ícone 42×42 em x 23, y 47 | app anterior ao selecionado |
+  | **Meio (selecionado)** | ícone **52×52** em x 94, y 42 | app selecionado |
+  | Direita | ícone 42×42 em x 175, y 47 | app seguinte ao selecionado |
+  | Nome do app | texto centralizado em x = 120, topo em y = 100, 10 px | branco, sem fundo; **só do app do meio** |
+
+  - Os três ícones ficam centralizados na tela (meio em x = 120), com o mesmo centro na vertical (y = 68), 29 px entre eles e 23 px das bordas.
+  - O ícone maior no meio é o que mostra a seleção; com o efeito de acessibilidade (9.7), ele ganha também a borda grossa.
+  - Os nomes dos outros apps não aparecem, para não poluir a tela.
+- **Navegação:** o selecionado é **sempre o do meio**. As setas **← / →** giram o carrossel e a lista é **circular**:
+  - Exemplo com 5 apps (1 a 5), selecionando o 2: a tela mostra **1 · 2 · 3**; o 4 e o 5 ficam fora.
+  - **←** seleciona o 1: a tela mostra **5 · 1 · 2** (o último aparece ao lado do primeiro).
+  - **→** a partir do 2 seleciona o 3: a tela mostra **2 · 3 · 4** (o 1 sai da tela).
+  - Com **menos de 3 apps** o carrossel não repete apps: com 2, o outro aparece só do lado em que está na lista; com 1, só o do meio.
+  - A cada passo, as 3 posições e o nome são redesenhados sobre os pedaços do wallpaper (dirty rectangles, seção 6).
+- **Enter** abre o app do meio. **Segurar Enter (~0,6 s)** abre o menu de opções dele.
+- **☰ = todos os apps** (decidido em 2026-12-17): abre a lista com **todos os apps instalados**. Na área de trabalho ela abre com:
+  - a **seta ↓** (Fn + `.`);
+  - **um toque no Opt** (apertar e soltar sem outra tecla).
+  - **Exceção à regra do Opt:** em todo o sistema o toque no Opt é o "botão direito" (menu de opções do item). **Só na área de trabalho** ele abre a lista de apps, e o menu de opções do app fica só no **segurar Enter**.
+  - A lista é uma **grade de ícones** (decidido em 2026-12-17). As setas andam por linha e coluna, com a borda de seleção (9.7) no app em foco. **Enter** abre o app; **segurar Enter** abre o menu de opções dele; **Esc / Del** volta para a área de trabalho. Se não couber numa tela, a grade rola por linha.
+  - **Grade de 3 colunas × 3 linhas** (9 apps por tela) sobre o wallpaper da área de trabalho, com a barra superior em cima. **Só o app em foco mostra o nome** (decidido em 2026-12-17).
+
+    | Elemento | Geometria |
+    |---|---|
+    | **Botão de energia ⏻** (decidido em 2026-12-18) | ícone 14×14, centralizado acima da grade: x 113, y 18 |
+    | Ícones dos apps | **24×24**; colunas em x 48, 108 e 168 (centros em 60, 120 e 180); linhas em y 36, 65 e 94 (5 px entre linhas) |
+    | Nome do app em foco | linha fixa embaixo da grade: texto centralizado em x = 120, topo em y = 121, 10 px, branco, sem fundo |
+
+    - Os ícones da grade caíram de 30 para **24 px** para o botão de energia caber em cima sem tirar o nome do app embaixo.
+    - A grade e o botão ficam centralizados na tela (x = 120). A borda de seleção (9.7), fina ou grossa, cabe nos 4 a 5 px entre os itens.
+    - **↑** na primeira linha leva o foco ao botão ⏻ (com mais de 9 apps, antes sobe a grade até o começo). **↓** no botão volta para o app do meio da primeira linha.
+    - Com mais de 9 apps, ao passar da última linha a grade sobe uma linha (e desce ao voltar da primeira).
+  - **Menu de energia** (decidido em 2026-12-18): **Enter no ⏻** faz os ícones e o nome sumirem e, no lugar deles, aparece a lista:
+
+    | Item | O que faz |
+    |---|---|
+    | **Trocar de conta** | aviso "Tudo o que estiver aberto será salvo" e depois a escolha de conta (como o Opt + Esc, acima). Não aparece com uma conta só |
+    | **Dormir** | ver "Desligar e Dormir" abaixo |
+    | **Desligar** | ver "Desligar e Dormir" abaixo |
+    | **Voltar** | volta para a grade de apps (o mesmo que **Esc**) |
+
+    - Itens em Roboto 14, brancos, sem fundo, centralizados em x = 120, topos em y 36, 56, 76 e 96 (ajustado em 2026-12-18: com o primeiro em y 30, a borda de seleção cruzava o ⏻, que vai até y 31). O item em foco tem a borda de seleção (9.7); o ⏻ continua no alto.
+    - **↑ / ↓** andam pela lista, **Enter** escolhe, **Esc / Del** volta para a grade.
+    - [Medidas propostas; ajustar se vier um protótipo.]
+- **Ordem dos apps** (decidido em 2026-12-17): **alfabética** pelo nome que aparece na tela, no idioma da conta (9.6), sem diferenciar maiúsculas nem acentos ("Árvore" fica junto de "Arquivos"). Vale para o carrossel e para a grade. App instalado entra direto na posição dele.
+- **Ícones:** o pacote traz `icon.png` (12.2); o `aurium package` gera junto as versões em RGB565 de 52×52 e 42×42 (carrossel) e 24×24 (grade de todos os apps), que entram no pacote assinado. São quadrados opacos (cantos transparentes ficam para depois).
+
+### Desligar e Dormir (decidido em 2026-12-18)
+O Cardputer tem uma **chave física** que corta a bateria. O sistema oferece duas opções no menu de energia (acima):
+
+**Desligar** (como o "já pode desligar" do Windows 95)
+1. Aviso "Tudo o que estiver aberto será salvo" (pop-up do sistema; Enter continua, Esc cancela). Sem nada aberto, não aparece.
+2. Os apps abertos são suspensos e guardados em `/usuarios/<usuario>/sessao/` (como na troca de conta, 9.13), o que estava sendo gravado no SD é fechado, e o Wi-Fi e o Bluetooth desligam.
+3. Aparece a tela **"Você já pode desligar o seu equipamento."** ("You can now turn off your device.", "Ya puedes apagar tu equipo."), que fica parada até a pessoa usar a chave. O teclado não faz mais nada.
+4. Ao ligar de novo pela chave, começa tudo do zero (tela de carregamento, login), e os apps guardados voltam quando a conta entrar.
+- Se a pessoa desligar direto pela chave, sem passar por aqui: paciência. Ao ligar, começa tudo de novo; o que não estava salvo se perde e a hora fica não acertada (9.5).
+
+**Dormir** (sono profundo do ESP32-S3)
+1. Mesmo aviso e mesma gravação dos passos 1 e 2 acima.
+2. Aparece a tela **"Para ligar novamente, aperte o botão G0."** ("To turn on again, press the G0 button.", "Para encender de nuevo, pulsa el botón G0.") por **3 s**.
+3. A tela e a luz de fundo apagam e o chip entra em sono profundo.
+4. Apertar o **botão G0** (o físico, na lateral) acorda o aparelho. Ele começa como um boot normal (tela de carregamento, login), e os apps guardados voltam quando a conta entrar.
+- O teclado **não acorda** o aparelho: ele é lido por varredura, e com o chip dormindo ninguém está lendo as teclas.
+- **O relógio continua contando** durante o sono (relógio interno do chip), então a hora não se perde. Ela atrasa um pouco com o tempo; a internet corrige.
+- Dormindo, o aparelho **ainda gasta um pouco de bateria**. Se ficar dias assim, a bateria pode acabar. [ABERTO: medir o consumo no sono no Cardputer clássico e confirmar como o Cardputer-Adv dorme e acorda.]
+
+**Layout das duas telas** [proposta; ajustar se vier um protótipo]
+- Iguais à tela de carregamento (seção 5): fundo `#008EB5` e o logo "a" no mesmo lugar.
+- No lugar dos 3 pontos, a mensagem em **duas linhas**, Roboto 14, branca, sem fundo, centralizada em x = 120, topos em y 100 e 117 (ex.: "Você já pode desligar" / "o seu equipamento.").
+
+### Pop-up do sistema (definido em 2026-12-18)
+Um só desenho para todos os avisos do sistema e dos apps. O app (ou o sistema) escolhe só **a categoria, o título e a mensagem**; o ícone, o × e os botões vêm da categoria, sem como mudar.
+
+**API:** `ui.popup{ categoria = "alerta", titulo = "Atenção", mensagem = "..." }` devolve a escolha: `"sim"`, `"nao"`, `"cancelar"` ou `"ok"`.
+
+**Categorias**
+
+| Categoria | Ícone | × no canto | Botões (da esquerda para a direita) |
+|---|---|---|---|
+| **Alerta** (atenção) | triângulo amarelo com "!" | sim | [C]ancelar · [N]ão · [S]im |
+| **Decisão** | triângulo amarelo com "!" (o mesmo do Alerta) | **não** (não dá para sair sem escolher) | [N]ão · [S]im |
+| **Erro** | círculo cortado | sim | [O]k |
+| **Sucesso** | círculo verde com ✓ | sim | [O]k |
+
+- A **letra entre colchetes é o atalho**: S = Sim, N = Não, C = Cancelar, O = Ok. Em inglês: [Y]es, [N]o, [C]ancel, [O]k; em espanhol: [S]í, [N]o, [C]ancelar, [O]k.
+- **Esc** e a tecla **X** fazem o mesmo que o ×: em Alerta, valem "Cancelar"; em Erro e Sucesso, valem "Ok". Na Decisão não fazem nada.
+- **← / →** movem a borda de seleção (9.7) entre os botões e **Enter** aperta o botão em foco. O foco começa no botão da direita (Sim ou Ok).
+- Enquanto o pop-up está aberto, só as teclas dele funcionam (os atalhos com Opt continuam valendo, seção 5).
+
+**Layout** (protótipo de 2026-12-18, centralizado e com margens iguais)
+
+| Elemento | Geometria | Cor (RGB888 → RGB565) |
+|---|---|---|
+| Fundo atrás do pop-up | tela inteira | `#5E5E5E` → `0x5AEB` |
+| Caixa | x 6, y 6, 228×123 (6 px das bordas), borda de 1 px | fundo `#E6E6E6` → `0xE73C`; borda `#505050` → `0x528A` |
+| Ícone | 19×18, centro em (24, 22) | ver abaixo |
+| Título | Roboto 14, x = 38, topo em y = 15; termina antes do × (corta com "…") | `#333333` → `0x3186` |
+| × | duas linhas de 2 px cruzadas, 9×9, centro em (219, 22) | `#333333` |
+| Linha de cima | x 16 a 223, y = 37, 1 px | `#333333` |
+| Mensagem | Roboto 12, alinhada à esquerda em x = 16, largura de 208 px, **até 3 linhas** (topos em y 45, 61, 77), quebra por palavra | `#333333` |
+| Linha de baixo | x 16 a 223, y = 100, 1 px | `#333333` |
+| Botões | Roboto 12, topo em y = 108, **alinhados à direita** (o último termina em x = 223), 16 px entre eles | `#333333`, sem fundo |
+
+- A caixa do protótipo (x 6, 225×120) não estava centralizada: ficava 9 px da borda direita e 6 da esquerda. Agora fica a 6 px de todas as bordas.
+- Mensagem com mais de 3 linhas é cortada com "…" e o sistema grava um aviso no log, para o desenvolvedor encurtar o texto.
+- A **fonte de 12 px** entra no firmware junto com as de 10, 14, 18 e 40.
+
+**Ícones: desenhados com primitivas, sem emoji** (decidido em 2026-12-18)
+- O ⚠️ do protótipo é um **emoji**, e a Roboto não tem emojis: no aparelho ele sairia como um quadrado vazio. Os ícones são desenhados pelo núcleo com triângulos, círculos e linhas, como o logo da tela de carregamento. Não precisam de imagem no SD e custam quase nada.
+
+  | Ícone | Desenho | Cor |
+  |---|---|---|
+  | Alerta e Decisão | triângulo (24, 13), (15, 30), (33, 30); "!" com um retângulo x 23, y 18, 2×7 e um ponto x 23, y 27, 2×2 | triângulo `#FFC107` → `0xFE00`; "!" `#333333` |
+  | Erro (círculo cortado) | anel: círculo cheio raio 9 menos o miolo raio 7 (na cor da caixa); diagonal de 2 px de (18, 16) a (30, 28) | `#E53935` → `0xE1C6` |
+  | Sucesso | círculo cheio, centro (24, 22), raio 9; ✓ em duas linhas de 2 px: (20, 22) → (23, 25) → (29, 18) | círculo `#43A047` → `0x4508`; ✓ branco |
+
+**Desenho na tela**
+- Como não há framebuffer (seção 6), o sistema não guarda o que estava atrás. Ele pinta a tela de cinza, desenha a caixa e, ao fechar, **redesenha a tela de baixo** (o app recebe um pedido de redesenho; a área de trabalho e o bloqueio relêem o wallpaper do SD em faixas).
+- O fundo da caixa é liso, então o texto suavizado é montado sobre a cor da caixa, sem ler nada do SD.
+- **Tema escuro** (protótipo de 2026-12-18): as mesmas medidas, com as cores trocadas. As cores do layout acima são as do tema claro.
+
+  | Elemento | Tema claro | Tema escuro |
+  |---|---|---|
+  | Fundo atrás do pop-up | `#5E5E5E` → `0x5AEB` | igual |
+  | Borda da caixa | `#505050` → `0x528A` | igual |
+  | Fundo da caixa | `#E6E6E6` → `0xE73C` | `#333333` → `0x3186` |
+  | Título, mensagem, botões, linhas e × | `#333333` → `0x3186` | `#E6E6E6` → `0xE73C` |
+  | Ícones | iguais nos dois temas (o "!" continua escuro sobre o amarelo) | |
+
+  - No protótipo escuro o × estava na cor da caixa e sumia; ele segue a cor do texto, como o resto.
+  - O miolo do anel do Erro usa a cor da caixa do tema em uso.
+
+**Usos já definidos**
+- **Senha errada** (login e desbloqueio): Erro, "Senha incorreta", com a espera crescente na mensagem (9.9).
+- **"Tudo o que estiver aberto será salvo"** (trocar de conta, desligar, dormir): Alerta. Sim continua; Não, Cancelar, Esc ou × ficam onde estavam.
+- **"Deseja salvar?"** ao fechar um app (seção 7): Decisão, com Sim e Não.
+- **"Continuar sem senha?"** no setup (seção 10): Decisão.
+
+## 6. Orçamento de RAM (regra fixa)
+
+- Considerar **~200–300 KB livres** para SO + apps depois de Wi-Fi, BT e sistema.
+- **Nada de framebuffer da tela inteira** (custaria ~65 KB).
+- **Desenho direto**: a imagem vai do SD para a GRAM da tela em faixas e a memória é liberada. O wallpaper é desenhado uma vez e fica na tela.
+- **Dirty rectangles**: quando algo muda sobre o wallpaper, reler do SD só o pedaço do fundo daquela área e redesenhar só ela.
+- Bluetooth com **NimBLE**. Desligar o BT devolve a memória de verdade.
+- Regras do Bluetooth (detalhes em 9.1):
+  - começa desligado;
+  - com **"Receber mensagens do celular"** ligada, fica ligado direto (~50–55 KB de RAM ocupados enquanto isso);
+  - sem essa opção, desliga sozinho após 5 min de uso + 2 min sem tráfego, devolvendo a RAM.
+- Reservar um **bloco fixo de RAM para a pilha Bluetooth**, para que ligar e desligar o BT não fragmente a memória.
+- **Wallpapers em RGB565 cru** (`.raw`, 240×135×2 ≈ 65 KB cada no SD), nunca PNG/JPEG no aparelho: assim os dirty rectangles leem só as linhas/colunas necessárias, gastando poucas centenas de bytes de RAM. A CLI `aurium` converte imagens comuns para esse formato no PC.
+- **HTTPS/TLS custa ~40–50 KB por handshake (mbedTLS).** Regras:
+  - **Downloads grandes** (Loja, Aurium Update, pacotes pós-setup, Recuperação) **suspendem o app em primeiro plano** e mostram uma tela de progresso.
+  - **Um rádio nunca desliga o outro** (decisão do mantenedor, 2026-12-17): download grande pelo Wi-Fi não desliga o Bluetooth, e transferência pelo Bluetooth não desliga o Wi-Fi. A memória do TLS vem do app suspenso.
+  - Pedidos HTTPS pequenos de apps só são liberados se houver RAM livre suficiente para o TLS; senão a API devolve erro de memória (o app não trava).
+- **Limite de memória por app** no runtime Lua. App que estourar o limite é encerrado, e o sistema segue de pé.
+  - **Faixa provisória: 120–150 KB por app** (2026-12-17). Vem de ~206 KB livres com Wi-Fi + BT conectados (9.1), menos uma estimativa de 50–80 KB para o próprio sistema.
+  - O valor exato é **fixado quando o núcleo existir** e o consumo real do sistema for medido. Até lá, apps de exemplo e a documentação devem caber em **120 KB**.
+  - **O limite vale para o pico na RAM**, o que o app segura ao mesmo tempo, e **não para o tamanho do app no SD**. Um app pode ter vários MB de imagens e dados no cartão.
+  - Para isso, a API oferece funções que **leem do SD aos poucos**, sem passar o arquivo inteiro pela memória do app:
+    - desenhar uma imagem do SD direto na tela, em faixas;
+    - ler só as linhas N a M de um arquivo, para listas paginadas.
+
+    Carregar um arquivo grande inteiro (ex.: um JSON com milhares de itens) estoura o limite. O guia de design ensina a soltar referências para o coletor de lixo do Lua liberar a memória.
+  - O manifesto declara o **pico de memória estimado** do app (`memoria_kb`), medido no simulador. O sistema usa esse valor para saber se precisa liberar memória antes de abrir o app (ver 7).
+  - O app **não fecha em silêncio**: o sistema mostra uma **tela azul** com `:'(` no centro, o nome do app e a memória usada × o limite. Uma tecla (Enter ou Esc) volta ao launcher.
+  - A tela azul é desenhada direto na tela, sem alocar buffer (a RAM pode estar no limite).
+  - O ocorrido é gravado em `/logs/`.
+  - Vale igual no aparelho e no simulador (12.5).
+- O SD **não** é usado como memória virtual (lento e se desgasta). Ele serve para arquivos, cache e estados salvos.
+
+## 7. Multitarefa: suspensão em JSON (ilusão de vários apps abertos)
+
+- Só o app em primeiro plano fica na RAM.
+- Ao trocar de app, o sistema chama `on_suspend()`. O app devolve uma tabela com o seu estado (tela atual, textos, cursor, posição de rolagem), que é salva como JSON em `/tmp/<app_id>/state.json`, e o app é descarregado da RAM.
+- Ao voltar, o sistema limpa a tela, carrega o app, chama `on_resume(state)` e o app redesenha a partir do JSON.
+- **Alt+Tab** abre a lista de apps suspensos para alternar.
+- Gravar o estado **só na troca de app** (e não a cada tecla), para poupar o SD.
+- Exceção: o que precisa continuar rodando de verdade (rádio tocando, download, gravação) vira **serviço em segundo plano** e ocupa RAM enquanto estiver ativo.
+
+### Áudio em segundo plano (decidido em 2026-12-17)
+- A música **continua tocando de fundo** ao trocar de app. Quem toca é um **serviço de áudio do núcleo em C++** (transmissão + decodificador, estimado em 40–80 KB, a medir). Essa memória é **cobrada do sistema, não do limite do app**.
+- **Falta de memória ao abrir um app:**
+  1. Se o app a abrir (pelo `memoria_kb` do manifesto) não cabe junto com o áudio, o sistema **grava o estado da música em JSON** (`/tmp/<app_id>/state.json`: o que tocava, posição, volume), **para o áudio**, libera a memória e abre o app.
+  2. Depois que o app terminou de carregar, o sistema lê o JSON e **retoma a música em segundo plano**, se houver memória livre. Se não houver, ela fica pausada até liberar (o app fechar ou ser suspenso).
+  3. Enquanto a música estiver pausada por falta de memória, a barra superior mostra um **ícone de pause (⏸)**. Ele some quando a música volta a tocar.
+  - Rádio ao vivo não tem "posição": ao retomar, a transmissão recomeça do ponto atual. Arquivos do SD retomam de onde pararam.
+- **Só um app de música toca por vez.** Ao dar play num, o outro grava o estado em JSON, para a música e **espera o usuário dar play de novo**: não retoma sozinho.
+
+### Pasta temporária
+- `/tmp/` guarda os estados e rascunhos não salvos enquanto o aparelho está ligado.
+- É **apagada no boot**: desligou sem salvar, perdeu.
+- Ao fechar um app com dados não salvos: perguntar **"Deseja salvar? Sim / Não"**.
+  - Não → apaga o `/tmp/<app_id>/`.
+  - Sim → salva em `/documentos/` (ou subpasta escolhida pelo usuário).
+
+## 7.1 Estrutura de pastas no SD (estilo Linux)
+
+Tudo fica no microSD, com a raiz `/` sendo a raiz do cartão.
+
+```
+/
+├── system/        arquivos do sistema: wallpapers, fontes, ícones, sons
+│   └── lang/      pacotes de idioma do sistema (pt.json, en.json, es.json)
+├── config/        configurações do aparelho todo (settings.json: hora, fuso, nome do equipamento...)
+├── apps/          apps instalados (código assinado, somente leitura)
+│   └── <app_id>/  ex.: /apps/controle_remoto/ → manifest.json, main.lua, icon, assets, lang/, assinatura
+├── usuarios/      uma pasta por conta (ver 9.13)
+│   └── <usuario>/
+│       ├── config/       preferências da conta (tema, fundo, cor da barra, idioma)
+│       ├── data/         dados que cada app grava para esta conta
+│       │   └── <app_id>/ ex.: data/controle_remoto/ → códigos IR aprendidos
+│       ├── documentos/   "Meus Documentos" da conta
+│       │   ├── textos/
+│       │   └── gravacoes/
+│       ├── tmp/          estados suspensos e rascunhos não salvos (apagada no boot)
+│       └── sessao/       apps guardados ao trocar de conta, desligar ou dormir (não é apagada no boot; ver 9.13)
+├── instalar/      pacotes .aup copiados pelo usuário; o sistema oferece instalar ao detectar
+├── cache/         catálogo da loja e downloads em andamento
+└── logs/          logs do sistema
+```
+
+Regras:
+- **Caminhos vistos pelos apps:** neste documento e na API, `/data/<app_id>/`, `/documentos/` e `/tmp/<app_id>/` são **sempre da conta que está usando o aparelho**. O sistema traduz para `/usuarios/<usuario>/...`, e o app nunca vê nem escolhe a conta. Um app instalado é o mesmo para todos, mas cada conta tem os próprios dados nele.
+- `/config/` guarda só o que vale para o aparelho todo (hora, fuso, nome do equipamento). As preferências de cada conta ficam em `/usuarios/<usuario>/config/`. Redes Wi-Fi, senhas e pareamentos continuam na NVS (ver abaixo).
+- `<usuario>` é um identificador interno sem espaço nem acento, gerado ao criar a conta; o nome que aparece na tela pode ter acento e ser trocado.
+- `app_id` sem espaço nem acento, em minúsculas (`controle_remoto`, `gravador`).
+- **Código e dados separados:** o app nunca grava em `/apps/<app_id>/`, só em `/data/<app_id>/`. Assim, uma atualização troca o código sem apagar os dados, e a assinatura do pacote continua válida.
+- Desinstalar remove `/apps/<app_id>/` e pergunta se deve apagar `/data/<app_id>/` também.
+- A sandbox só deixa o app ler/gravar em `/data/<app_id>/`, `/tmp/<app_id>/` e, com a permissão `docs`, em `/documentos/`.
+
+Segurança (o SD sai do aparelho e pode ser alterado em outro computador):
+- A **chave pública da loja fica gravada no firmware (flash)**, nunca no SD. Se ficasse no SD, bastaria trocá-la para aceitar apps falsos.
+- **Verificação de integridade em camadas** (para pegar arquivos alterados no SD depois de instalados sem deixar a abertura lenta):
+  - **Na instalação:** confere a assinatura do pacote inteiro e grava o **hash SHA-256 de cada arquivo** numa lista protegida (dentro do pacote assinado).
+  - **Em toda abertura:** confere o hash do `manifest.json` e do `main.lua`.
+  - **Assets:** cada um é conferido **no momento em que é carregado** (hash calculado durante a leitura). Arquivo divergente = erro e o app é bloqueado.
+- **Redes Wi-Fi salvas (com senha), hash da senha do usuário e chaves de pareamento Bluetooth ficam na NVS (flash)**, nunca no SD, para não ficarem legíveis por quem tirar o cartão.
+
+## 8. Gerenciador de tarefas (nativo)
+
+- Lista os apps suspensos, o app ativo e os serviços.
+- Mostra a RAM de cada app (medida pelo alocador do Lua), a RAM livre total e a menor marca atingida.
+- Botão **Encerrar**: mata o app e libera a memória, passando pela pergunta de salvar quando houver dados não salvos.
+- Serviços do sistema aparecem na lista, mas não podem ser encerrados.
+
+## 9. Configurações (app nativo, coração do sistema)
+
+### Layout e controles (definidos em 2026-12-18)
+Protótipos de 2026-12-18. Tudo é navegado com o marcador de triângulo, como no setup.
+
+**Cores** (seguem o tema da conta, 9.3; as mesmas do pop-up, seção 5):
+
+| | Tema claro | Tema escuro |
+|---|---|---|
+| Fundo | `#E6E6E6` → `0xE73C` | `#333333` → `0x3186` |
+| Textos e marcador | `#333333` → `0x3186` | `#E6E6E6` → `0xE73C` |
+| Valor atual de um item (ex.: "3 min") | `#827E7E` → `0x83EF` | `#A1A1A1` → `0xA514` |
+
+- Com a **barra superior** normal em cima (seção 5). O retângulo preto do protótipo era só o lugar dela.
+
+**Menu principal**
+- Os 13 itens (9.1 a 9.13), **4 por tela**, em Roboto 18, alinhados à esquerda em x = 24, topos em y 22, 48, 74 e 100 (26 px entre linhas). Com mais itens, a lista rola de um em um.
+- **Marcador:** triângulo 7×9 apontando para o item, a 7 px da borda: na linha de topo t, vértices (7, t + 5), (7, t + 14), (14, t + 9).
+- No protótipo os itens estavam em x 30 e 32 e as linhas com espaços diferentes (24 px e 27 px); aqui ficam alinhados e com o mesmo espaço.
+- **↑ / ↓** movem o marcador, **Enter** entra no item, **Esc / Del** fecha as Configurações.
+
+**Tela de um item (submenu)**
+- **Título** (o nome do item, ex.: "Bluetooth") em Roboto 18, x = 10, topo em y = 20.
+- **Opções** em Roboto 14, x = 24, topos em y 45, 64, 83 e 102 (19 px entre linhas), **4 por tela**, rolando de uma em uma. Marcador igual ao do menu, centrado na linha: (7, t + 3), (7, t + 12), (14, t + 7).
+- O **controle ou o valor atual** fica à direita da opção, terminando em x = 230.
+- **Esc / Del** volta para a tela anterior.
+- Opções que dependem de outra (ex.: "Receber mensagens do celular" só existe com o Bluetooth ligado) **só aparecem quando fazem sentido**.
+
+**Tudo é salvo na hora** (decidido em 2026-12-18): não existe botão "Salvar". Cada mudança vale e é gravada assim que é feita.
+
+**Tipos de controle**
+
+| Tipo | Desenho | Teclas |
+|---|---|---|
+| **Chave** (liga/desliga) | à direita da opção: retângulo arredondado 22×12 (raio 6), x 208 a 230, centrado na linha. Ligada: fundo `#008EB5` → `0x0476`, bolinha branca (raio 4) à direita. Desligada: fundo `#A1A1A1` → `0xA514`, bolinha à esquerda | **Enter** alterna |
+| **Escolha** (uma entre várias) | o valor atual aparece à direita da opção; Enter abre uma tela com a lista. O item escolhido tem um ✓ à direita (duas linhas de 2 px, `#008EB5`) | **Enter** escolhe e grava; **Esc** volta |
+| **Barra** (volume, brilho) | tela própria: trilho x 20, y 70, 200×8 em `#A1A1A1`, carga em `#008EB5`; valor ("70%") em Roboto 18, centralizado em x = 120, topo em y = 88 | **↑ / →** aumentam e **↓ / ←** diminuem 10%; o efeito é na hora |
+| **Tela própria** | uma tela nova (lista, informação ou passos) | **Enter** abre; **Esc** volta |
+| **Informação** | texto em Roboto 12, uma linha embaixo da outra, como no Android | **↑ / ↓** rolam |
+| **Passos** | uma pergunta por tela, como no setup (seção 10), porque a tela é pequena | **Enter** avança; **Esc** volta um passo |
+
+**O que tem em cada item**
+
+| Item | Opções (tipo) |
+|---|---|
+| **Bluetooth** | Bluetooth (chave). Com ele ligado: Receber mensagens do celular (chave), Dispositivos lembrados (tela: lista; Enter no aparelho → Esquecer, pop-up de Decisão), Buscar dispositivos (tela) |
+| **Wi-Fi** | Wi-Fi (chave). Com ele ligado: Redes disponíveis (tela: lista → senha, como no setup), Redes salvas (tela: lista; Enter na rede → Esquecer, Subir, Descer) |
+| **Personalizar** | Fundo da área de trabalho (tela: wallpapers ou cor sólida), Wallpaper da tela de bloqueio (a mesma tela), Porcentagem da bateria (chave), Tema escuro (chave), Cor da barra superior [ABERTO: desenho da paleta] |
+| **Aplicativos** | lista dos apps instalados (em ordem alfabética); Enter no app → tela com Buscar atualização, Desinstalar e Idioma do app (escolha) |
+| **Data e hora** | Hora automática (chave). Com ela desligada: Acertar data e hora (tela, como o passo 5b do setup). Fuso horário (escolha, a lista do setup). Formato 24 h (chave; desligada = 12 h) |
+| **Região e idioma** | a própria lista de idiomas (escolha). Ao escolher, as Configurações já se redesenham no idioma novo |
+| **Acessibilidade** | Tamanho do texto (escolha: pequeno, médio, grande), Borda de seleção grossa (chave) |
+| **Som** | abre direto a barra de volume |
+| **Tela e bloqueio** | Brilho (barra; mínimo de 10%, para a tela não sumir), Apagar a tela (escolha), Bloquear após (escolha), Criar senha ou Alterar senha e Remover senha (passos) |
+| **Armazenamento** | tela própria com o gráfico (abaixo), Gerenciador de tarefas (abre o app, seção 8), Armazenamento USB (tela) |
+| **Aurium Update** | ver 9.11 |
+| **Sistema** | Sobre o dispositivo (informação, com Renomear no fim), Sobre o Aurium (informação), Saúde da bateria (chave, 9.12; só administrador), Modo desenvolvedor (chave, com pop-up de Alerta ao ligar; só administrador), Recuperação (passos, 9.12) |
+| **Usuários** | [ABERTO: layout fica para depois] |
+
+**Armazenamento** [proposta; ajustar se vier um protótipo]
+- Título "Armazenamento"; embaixo, uma **barra de 200×12** (x 20, y 44) dividida em retângulos, um por categoria, com a largura proporcional ao espaço: Sistema `#008EB5`, Apps `#FFC107`, Documentos `#43A047`, Outros `#A1A1A1`, Livre branco (tema escuro: `#505050`).
+- Abaixo, a legenda em Roboto 12 (um quadradinho 8×8 da cor + nome e tamanho), em duas colunas, topos em y 62 e 77, e a linha "Livre: 11,6 GB de 14,8 GB".
+- Depois, as opções Gerenciador de tarefas e Armazenamento USB, com o marcador.
+- **Armazenamento USB:** abre uma tela "Conectado ao computador como pendrive". Enquanto ela está aberta, o sistema não usa o SD. **Esc** desconecta com segurança e volta.
+
+Menu principal, nesta ordem:
+
+### 9.1 Bluetooth
+- Botão **ligar/desligar**. O BT começa **desligado** e só liga quando o usuário liga.
+- Opção **Receber mensagens do celular** (liga/desliga): repassa as notificações do celular para o Cardputer.
+- **Dispositivos lembrados**: lista dos aparelhos já pareados (inclusive o celular), com estado (conectado / pareado em espera) e opção **Esquecer**.
+- **Buscar dispositivos** para parear um novo.
+- Pareamento (*bonding*): chaves na NVS. Pareado ≠ conectado: o aparelho continua pareado com o rádio desligado.
+- **Regra de desligamento automático** (decidida em 2026-12-17; o BT desligado devolve a RAM):
+  - **"Receber mensagens do celular" ligada + BT ligado:** o BT **não desliga sozinho**. Fica conectado direto, com a conexão aberta econômica (abaixo).
+  - **"Receber mensagens do celular" desligada:** o BT serve para uso pontual (compartilhar algo).
+    1. O usuário liga o BT e pareia ou conecta o aparelho.
+    2. A partir da conexão, o BT fica ligado por pelo menos **5 min**, o tempo para compartilhar.
+    3. Passados os 5 min, o BT desliga depois de **2 min sem tráfego**. Qualquer tráfego zera a contagem dos 2 min.
+    - Se nada conectar, o BT desliga **5 min** depois de ligado, o mesmo tempo, para dar tempo de parear.
+  - O usuário pode desligar o BT a qualquer momento pelo botão.
+- **Estratégia de sincronização com o celular:**
+  - **Decidido (medido em 2026-12-17): conexão BLE aberta em modo econômico**, com a pilha NimBLE carregada no bloco fixo de RAM. Parâmetros: intervalo de 400–500 ms, latência 4, supervisão de 6 s, pedidos só depois da descoberta de serviços (≥ 15 s conectado e ≥ 3 s sem tráfego).
+  - **Duty cycling descartado** (ligar o BT a cada 15 s, reconectar, trocar dados, desligar): a conexão aberta passou no critério com folga, e o duty cycling fragmenta a RAM.
+  - **Medição feita no aparelho** (prova de conceito):
+    - **Quando:** logo no início, como **prova de conceito** (firmware de teste isolado), antes da base do sistema, porque o resultado pode mudar o desenho da RAM.
+    - **Com o quê:** um celular **Android**. A medição de RAM usou o **nRF Connect** (Play Store), porque o Gadgetbridge não instalou pela Play Store (ver "Lado do celular"). Sem medidor de corrente USB: a comparação é **só de RAM** (heap livre, maior bloco, menor marca) lida pela serial.
+    - **Critério:** fica a **conexão aberta** se, com Wi-Fi + BT ligados, sobrarem **≥ 150 KB livres** e o **maior bloco for ≥ 50 KB**. Abaixo disso, adota-se o duty cycling.
+    - Firmware e script da prova: `poc/ble_medicao/` (`medir.py COM5 5`).
+    - **Resultado (2026-12-17, Cardputer clássico, NimBLE-Arduino 1.4, celular Android com nRF Connect):**
+
+      | Situação | Livre | Maior bloco |
+      |---|---|---|
+      | Wi-Fi conectado, sem BT | 264 KB | 248 KB |
+      | **Wi-Fi conectado + conexão BLE aberta econômica (5 min)** | **menor: 206 KB** | **menor: 196 KB** |
+      | Sem Wi-Fi conectado + conexão BLE aberta (5 min) | menor: 210,6 KB | menor: 200 KB |
+      | Depois de ligar/desligar o BT | ~264 KB | ~196–205 KB |
+
+      - **Critério (≥ 150 KB e ≥ 50 KB): PASSA com folga**, ~56 KB acima do mínimo.
+      - **Ressalva:** o Wi-Fi estava conectado mas parado, sem HTTPS. Um handshake TLS (~40–50 KB, seção 6) com o BT conectado deixaria ~156–166 KB, ainda dentro do critério, mas com pouca margem. Como um rádio não desliga o outro (seção 6), é a suspensão do app durante downloads grandes que garante essa folga.
+      - O **BT custa ~50–55 KB**. O Wi-Fi conectado, parado, custa só ~2 KB a mais que o Wi-Fi ligado sem conexão.
+      - O Android **aceitou o modo econômico**: intervalo de 500 ms, latência 4, supervisão de 6 s. A conexão ficou estável por 5 min.
+      - **O modo econômico só pode ser pedido depois da descoberta de serviços.** Pedido logo na conexão, o celular desiste e desconecta. Hoje a prova pede depois de 15 s conectado e de 3 s sem tráfego.
+      - **Liga/desliga do BT fragmenta a RAM:** o primeiro ciclo tira ~53 KB do maior bloco, e eles não voltam. Os ciclos seguintes não pioram. Isso reforça o **bloco fixo de RAM para o BT** (seção 6).
+      - **O NimBLE-Arduino 1.4 não apaga os callbacks de característica no `deinit`:** usar objetos estáticos, senão vaza ~20 bytes por ciclo.
+      - **Não medido:**
+        - a reconexão no duty cycling: o nRF Connect não reconecta sozinho, e com a decisão acima não é mais necessária;
+        - o consumo de bateria: **não é prioridade** (decisão do mantenedor, 2026-12-17). O aparelho é carregado com frequência e o uso não é contínuo. **O recurso escasso é a RAM**, e ele decide entre as estratégias. Firmware para estimar pela tensão guardado em `poc/bateria_notif/`, se um dia precisar.
+      - Logs: `poc/ble_medicao/logs/` (rodada decisiva: `medicao-20261217-124959.log`).
+    - **Teste com o Gadgetbridge (2026-12-17, Android, Gadgetbridge da F-Droid, firmware `poc/bateria_notif/` modo 2):**
+      - O Cardputer se anuncia como **"Bangle.js Aurium"** (Nordic UART) e o Gadgetbridge o aceita como Bangle.js. **Funcionou sem app próprio.**
+      - **Hora:** sincronizada logo ao conectar (`setTime(...)`).
+      - **Notificação:** chegou e apareceu na tela (`{"t":"notify",...}`, com origem, título e texto). Testada com o envio de teste do Gadgetbridge (Depuração → Enviar notificação).
+      - **Reconexão:** depois de regravar o firmware, o Gadgetbridge reconectou sozinho em ~5 s. O modo econômico foi aceito.
+      - O Gadgetbridge também manda pedidos que o aparelho pode ignorar (`is_gps_active`, `actfetch` de atividade física).
+      - **RAM:** ~218–223 KB livres e maior bloco ~209 KB com o BT conectado e sem Wi-Fi. Cada mensagem tem poucas centenas de bytes.
+      - **Precisa, no celular:** liberar o **acesso às notificações** do Gadgetbridge no Android. Sem isso ele conecta e acerta a hora, mas não repassa nada.
+      - **Controle de música (parcial):** os comandos do Cardputer chegam ao celular e ele obedece. Confirmados pela serial e no celular: faixa anterior, próxima e volume +/-. Formato: `{"t":"music","n":"previous"}` (também `next`, `playpause`, `volumeup`, `volumedown`), mandado em pedaços do tamanho do MTU (o Android negociou 255).
+        - **A conferir:** o play/pause (tecla P) não apareceu na serial. O usuário viu o nome da música na tela, mas a serial não registrou nenhum `musicinfo`/`musicstate` vindo do celular; repetir com o log ligado.
+      - **Ainda não testado:** responder mensagens e envio de arquivos pelo protocolo do Gadgetbridge.
+      - Log: `poc/bateria_notif/logs/` (`notificacoes-*.log`; só a origem, nunca o conteúdo).
+- Barra superior mostra **pareado** (em espera) e **conectado** (transmitindo).
+- Lado do celular:
+  - **iPhone:** serviços nativos da Apple, sem app: **ANCS** (notificações), **AMS** (controle de música) e **CTS** (hora).
+  - **Android (v1): compatível com o Gadgetbridge** (app gratuito e de código aberto), falando o protocolo que ele já suporta (o do Bangle.js: JSON sobre serial BLE). Não haverá app Aurium próprio para Android na v1.
+    - **Atenção (visto em 2026-12-17):** o Gadgetbridge não está na Play Store. A versão "Bangle.js Gadgetbridge" que está lá não instala em Android recente ("criado para uma versão anterior"). Hoje o usuário de Android precisa instalar pela **F-Droid** ou pelo APK, o que é uma barreira para o público comum. Pesar isso ao decidir sobre o app companheiro próprio.
+- **O que o celular e o Cardputer trocam:** notificações, **sincronizar a hora**, **controlar música**, **responder mensagens** e **enviar arquivos**.
+  - Confirmar na prova de conceito o que cada lado cobre. O que se espera hoje:
+    - No **iPhone** sem app, responder mensagens com texto e enviar arquivos não são possíveis (o ANCS só oferece ações simples, como "dispensar").
+    - No **Android**, conferir quais desses o protocolo do Gadgetbridge já cobre.
+  - O que nenhum lado cobrir fica para um **app companheiro próprio** no futuro.
+  - Envio de arquivos por BLE é lento: serve para arquivos pequenos (textos, configurações).
+- Atraso de alguns segundos nas notificações é aceitável.
+
+### 9.2 Wi-Fi
+- Botão **ligar/desligar**.
+- **Redes disponíveis**: busca as redes em volta, escolher e digitar a senha.
+- **Redes salvas**: toda rede conectada é lembrada (nome + senha na NVS). Ao ligar o Wi-Fi, conecta sozinho na que estiver ao alcance. Opções **Esquecer rede** e **ordem de prioridade**.
+
+### 9.3 Personalizar
+- **Fundo**: escolher entre **cor sólida** ou **papel de parede** (5+ wallpapers no SD). Padrão de conta nova: `dashboard.raw` (seção 5, "Área de trabalho").
+- **Porcentagem da bateria** (chave; revisto em 2026-12-18): ligada, a barra mostra a **porcentagem + o desenho**; desligada, **só o desenho**. Padrão: ligada. (A opção "só a porcentagem" saiu.)
+- **Wallpaper da tela de bloqueio**: o que aparece quando esta conta é escolhida no login e no bloqueio pós-login (seção 5). Padrão: `locked.raw`.
+- **Tema**: claro ou escuro.
+- **Cor da barra superior**: paleta de cores pré-definidas.
+
+### 9.4 Aplicativos
+- **Aplicativos instalados**: lista dos apps no sistema.
+- Ao selecionar um app: **Buscar atualização**, **Desinstalar** (pergunta se apaga também `/data/<app_id>/`) e **idioma do app** (segue o sistema por padrão; ver 9.6).
+
+### 9.5 Data e hora
+- Hora automática pela internet (NTP) ou manual.
+- Fuso horário; formato 24 h / 12 h.
+- **Hora não acertada** (decidido em 2026-12-17): o Cardputer clássico perde a hora ao desligar pela chave (no **Dormir**, seção 5, a hora continua contando). Num boot sem Wi-Fi nem celular conectado, o sistema **não pede a hora de novo**:
+  - o relógio **começa em 00:00 e vai contando minuto a minuto** a partir do boot (como um relógio zerado). A barra superior e a tela de bloqueio pós-login mostram essa hora; a data não aparece, porque não se sabe o dia;
+  - assim que a hora chega (NTP pelo Wi-Fi, ou o celular pelo Bluetooth, 9.1), a hora aparece sozinha;
+  - a pessoa pode acertar à mão aqui, em Data e hora, a qualquer momento;
+  - a API avisa os apps que a hora não está acertada, para eles não confiarem nela (ex.: data de um arquivo salvo).
+
+### 9.6 Região e idioma
+- Idiomas da v1: **português, inglês e espanhol**, já instalados em `/system/lang/` (poucos KB cada; não depende de internet).
+- Idiomas novos no futuro: baixados como pacote **assinado**.
+- Apps trazem textos em `/apps/<app_id>/lang/<idioma>.json`; o manifesto lista os idiomas. Por padrão o app **segue o idioma do sistema**; pode ser forçado por app (9.4). Sem o idioma escolhido, cai para o **inglês**.
+
+### 9.7 Acessibilidade
+- **Tamanho do texto** (ex.: pequeno, médio, grande).
+- **Efeitos visuais de seleção**: o padrão é uma **borda fina** em volta do item selecionado (cor a definir; precisa ter contraste nos temas claro e escuro, então branca no escuro e escura no claro). Com o efeito de acessibilidade ligado, a borda fica **mais grossa**.
+
+### 9.8 Som
+- **Volume** do alto-falante.
+
+### 9.9 Tela e bloqueio
+- **Brilho** da tela.
+- **Apagar a tela** após: 1 min, 3 min, 5 min ou **nunca**.
+- **Bloquear com senha** após: **ao apagar a tela**, 30 s, 1 min, 2 min, 3 min ou 5 min. Conta o tempo sem nenhuma tecla, mesmo com a tela acesa.
+- **A senha da conta é opcional** (decidido em 2026-12-17): recomendada no setup (seção 10), mas a pessoa pode seguir sem ela.
+  - **Criar senha:** aparece quando a conta não tem senha.
+  - **Alterar senha** e **Remover senha:** aparecem quando a conta tem senha; as duas pedem a senha atual. Remover pede também a confirmação "Sim / Não", com o aviso de que qualquer pessoa poderá usar a conta.
+- Com senha, ela é pedida em **toda inicialização** (chave física ou reset) e ao desbloquear. Guardada só como **hash com salt** na NVS. Tentativas erradas geram **espera crescente**.
+- **Conta sem senha:** no login, o Enter na conta entra direto, sem a tela de senha (seção 5). No bloqueio, a seta ▲ desbloqueia direto (seção 5, "Tela de bloqueio pós-login"). O "Bloquear com senha após" vira só "Bloquear após".
+
+### 9.10 Armazenamento
+- Espaço total, usado e **livre** no SD (com divisão por categoria: apps, documentos, sistema).
+- Botão **Gerenciador de tarefas**: abre o gerenciador (seção 8) para encerrar ou abrir apps.
+- **Armazenamento USB**: expõe o SD ao PC como pendrive (USB MSC); enquanto ativo, o sistema não acessa o SD.
+
+### 9.11 Aurium Update
+- **Não procura atualização ao entrar nesta tela** (revisto em 2026-12-18). A procura é feita **uma vez a cada boot**, assim que o Wi-Fi conecta: um pedido pequeno ao índice assinado (12.1), sem baixar nada.
+  - Se houver versão nova, aparece uma **bolinha amarela** na barra superior, ao lado da hora (seção 5). Ela some depois de instalar.
+  - Opção **Procurar atualizações ao ligar** (chave; padrão: ligada). Desligada, só procura quando a pessoa pede.
+  - **Buscar agora**: procura na hora.
+  - Com versão nova, aparece **Baixar e instalar**, com a versão e as notas; o download segue a regra de memória dos downloads grandes (seção 6).
+- Baixa e instala a atualização do sistema (OTA, pacote assinado, com **rollback**: se a gravação falhar, volta para a versão anterior).
+- **Histórico de atualizações** (tela própria): lista das versões instaladas, com a data; Enter numa versão mostra as notas dela.
+
+### 9.12 Sistema
+- **Sobre o dispositivo**: especificações do aparelho (modelo, chip, RAM, flash, SD, bateria) e **renomear o dispositivo**.
+- **Saúde da bateria** (chave; decidido em 2026-12-18; padrão: **desligada**). Vale para o aparelho todo (`/config/`), não por conta.
+  - **Só administrador liga e desliga** (decidido em 2026-12-18). O usuário comum vê a chave e o estado dela, mas não consegue mudar; os avisos aparecem para todas as contas.
+  - Ligada, o sistema avisa:
+  - **Em 20% ou menos** (sem carregar): "Para manter a saúde da bateria, carregue o dispositivo." ("To keep your battery healthy, charge your device." / "Para cuidar de la batería, carga tu dispositivo.")
+  - **Em 80% ou mais, carregando:** "Para manter a saúde da bateria, desconecte o carregador." ("To keep your battery healthy, unplug the charger." / "Para cuidar de la batería, desconecta el cargador.")
+  - O aviso é uma **notificação do sistema** (aparece na barra e na lista do Opt + N), não um pop-up, para não interromper o que a pessoa está fazendo.
+  - **Cada aviso aparece uma vez** ao cruzar o limite, e não a cada leitura. O de 20% volta a valer depois que a bateria passa de 25% (ou o carregador é ligado); o de 80%, depois que o carregador é desligado.
+  - **O sistema só avisa, não corta a carga.** No Cardputer clássico o carregador da placa funciona sozinho e não tem ligação com o ESP32-S3: o firmware só lê a tensão. [ABERTO: confirmar no esquema do Cardputer-Adv se o carregador dele pode ser controlado; se puder, oferecer "Parar de carregar em 80%".]
+  - A porcentagem vem da tensão e, carregando, a tensão fica mais alta que a carga real: usar uma tabela própria para "carregando", senão o aviso de 80% sai cedo. [ABERTO: como o clássico detecta que está carregando (tensão subindo ou leitura do USB); medir.]
+- **Sobre o Aurium**: versão do sistema, data do build, RAM livre, licença.
+- **Modo desenvolvedor** (ver 12.3). Só aparece para **administrador** (9.13).
+- **Recuperação** (restaurar padrões de fábrica):
+  - Só **administrador**.
+  - **Confirmação em passos** (decidido em 2026-12-18), para ninguém apagar tudo sem querer:
+    1. pop-up de Alerta explicando que tudo será apagado;
+    2. a senha da conta;
+    3. a senha de novo;
+    4. um **código de 4 caracteres** (letras e números) sorteado e mostrado na tela, que a pessoa digita. Enter com o código certo começa a Recuperação.
+    - Conta sem senha: pula os passos 2 e 3.
+    - O código não usa caracteres fáceis de confundir (0 e O, 1, I e L).
+  - Apaga **tudo**: `/apps`, `/usuarios` (todas as contas), `/config`, `/cache`, `/logs` e, na NVS, redes Wi-Fi, contas e senhas, pareamentos e nome do dispositivo.
+  - Com internet: baixa o **pacote oficial do sistema** (assinado), confere e reinstala `/system`.
+  - Sem internet: mantém os arquivos de `/system` que passarem na verificação de hash e apaga só os dados do usuário.
+  - Termina reiniciando na **primeira inicialização** (seção 10).
+  - Local oficial do pacote: o mesmo servidor do Aurium Update e do catálogo (ver 12.1).
+
+### 9.13 Usuários (decidido em 2026-12-17)
+- O aparelho aceita **várias contas**: no máximo **10** (a conta criada no setup + até **9** criadas depois).
+- Dois tipos de conta: **administrador** e **usuário**.
+- **A conta criada no setup (seção 10) é administrador.**
+- **Só um administrador cria contas**, de qualquer um dos dois tipos.
+- **Excluir um administrador:** só **outro administrador** pode. Consequências:
+  - ninguém exclui a própria conta de administrador;
+  - **sempre sobra pelo menos um administrador**: o último não pode ser excluído.
+- Cada conta tem a **própria senha**, **opcional** (9.9), guardada como **hash com salt** na NVS.
+  - **Administrador sem senha:** onde o sistema pede a senha de um administrador (instalar app numa conta comum, `sudo`, Recuperação), pede só a confirmação "Sim / Não". Ao criar uma conta comum num aparelho com administrador sem senha, o sistema avisa que ela poderá fazer tudo o que um administrador faz e entrar na conta dele. Nomes e tipos das contas também ficam na NVS, nunca no SD.
+- **Cada conta tem só para si** (pastas em 7.1):
+  - **documentos**;
+  - **dados dos apps** (notas, códigos IR, rascunhos);
+  - **aparência e idioma** (tema, fundo, cor da barra, idioma);
+  - **pareamentos Bluetooth**, com a opção "Receber mensagens do celular": o celular de uma conta não entrega mensagens enquanto outra conta está usando o aparelho. As chaves ficam na NVS, separadas por conta.
+- Valem para o aparelho todo: os **apps instalados**, as **redes Wi-Fi salvas**, a hora e o fuso, o nome do equipamento.
+- **Acesso aos arquivos:** um usuário comum só vê os próprios arquivos. **Só um administrador acessa os arquivos das outras contas**, inclusive das de outros administradores (no app Arquivos e no Terminal).
+- **O que o usuário comum não faz sozinho:**
+  - **instalar, desinstalar e atualizar apps**, e **atualizar o sistema** (Aurium Update): pode pedir, e o sistema pede a **senha de um administrador** na hora, como o "Executar como administrador" do Windows. Vale só para aquela ação;
+  - **modo desenvolvedor:** a opção **nem aparece** na conta de usuário comum;
+  - **`sudo` no Terminal:** só numa conta de administrador;
+  - **Saúde da bateria** (9.12): vê a chave, mas não liga nem desliga;
+  - **Recuperação** (9.12) e **criar ou excluir contas:** só administrador.
+  - Wi-Fi e Bluetooth o usuário comum usa e configura normalmente.
+- **Entrar:** a tela de bloqueio e a de inicialização mostram a **lista de contas**. As setas escolhem e depois vem a senha (conta sem senha entra direto). Com uma conta só, vai direto para a senha. Layout e teclas das duas telas na seção 5 ("Tela de bloqueio e tela de senha").
+- **Trocar de conta sem desligar:** pela tela de bloqueio (Opt + L e depois **Opt + Esc**, seção 5) ou pelo **menu de energia** da grade de apps (seção 5, "Área de trabalho"). Só uma conta fica ativa por vez. A música em segundo plano também para.
+  - **Os apps da conta anterior ficam como minimizados** (decidido em 2026-12-18): não são fechados e ninguém pergunta "Deseja salvar?". Antes da troca, o sistema avisa que "tudo o que estiver aberto será salvo".
+  - Cada app aberto é suspenso (`on_suspend()`, seção 7), com o estado e os rascunhos não salvos em JSON, e sai da RAM.
+  - Esses estados vão para `/usuarios/<usuario>/sessao/`, que **não é apagada no boot** (ao contrário de `/tmp/`), porque o aviso promete que nada se perde. Quando a conta entrar de novo, mesmo depois de desligar o aparelho, os apps voltam do jeito que estavam (na Visão de tarefas) e a pasta é esvaziada.
+- **Excluir uma conta** apaga `/usuarios/<usuario>/` e os pareamentos dela, com confirmação.
+- **Item "Usuários" no menu de Configurações** (decidido em 2026-12-18): é o **último item** do menu, depois de Sistema.
+  - **Minha conta** (todas as contas):
+    - **Nome** que aparece na tela (o `<usuario>` interno não muda);
+    - **Foto da conta**: escolher um dos 9 desenhos padrão [ABERTO: usar uma foto própria];
+    - atalho para a senha da conta (Criar, Alterar ou Remover senha, 9.9).
+  - **Contas do aparelho** (só administrador):
+    - lista das contas, com o tipo (administrador ou usuário);
+    - **Criar conta** (até 10 no total): nome, tipo e senha opcional, com as mesmas telas do setup (seção 10), e o desenho padrão sorteado;
+    - em cada conta: **trocar o tipo** e **Excluir** (pop-up de Decisão, seção 5). Seguem as regras acima: ninguém exclui a própria conta de administrador e o último administrador não pode ser excluído nem virar usuário.
+  - Para um usuário comum, a parte "Contas do aparelho" não aparece.
+- **Limite honesto:** a separação vale **dentro do aparelho**. O SD pode ser lido em outro computador (7.1), e quem tirar o cartão vê os arquivos de todas as contas. Criptografar os arquivos de cada conta fica para depois.
+
+## 10. Primeira inicialização (setup)
+
+1. **Idioma** (as telas seguintes já aparecem no idioma escolhido; layout abaixo)
+2. **Wi-Fi**, com opção **Pular** (o setup funciona offline; layout abaixo)
+3. **Nome do usuário** (esta primeira conta é **administrador**; ver 9.13)
+4. **Criar a senha** (**opcional**, recomendada; digitada duas vezes; layout abaixo)
+5. **Fuso horário** (hora pela internet se houver Wi-Fi; **sem Wi-Fi, a pessoa digita a data e a hora** numa tela a mais)
+6. **Nome do equipamento**: é o **último passo em que a pessoa digita algo** (decidido em 2026-12-17)
+7. **Baixando atualizações e pacotes**: tela com barra de progresso antes de abrir o sistema; baixa os demais wallpapers, atualizações e pacotes. Mostra o item atual e o total (ex.: "Wallpapers 2/4"). **Pulada sem Wi-Fi** (fica para quando houver conexão), **retoma de onde parou** se a conexão cair, e **tudo é assinado e conferido**.
+8. Pronto: abre **pela primeira vez a área de trabalho** (seção 5), já na conta criada, sem pedir a senha
+
+Notas:
+- O firmware traz embutido o mínimo para funcionar offline: os 3 idiomas, **1 wallpaper** (o da área de trabalho, `dashboard.raw`) e o **wallpaper da tela de bloqueio** (`locked.raw`; ambos na seção 5). No primeiro boot ele cria a estrutura de pastas no SD e copia esses arquivos.
+- No setup o aparelho gera um **par de chaves próprio** (identidade do aparelho), guardado na NVS. Serve para licenças de apps pagos no futuro.
+
+### Layout das telas do setup (definido em 2026-12-17)
+Regras comuns:
+- **Fundo branco** liso (`0xFFFF`), sem wallpaper e **sem barra superior**. Textos em `#222222` → `0x2104`, sem caixa de fundo (seção 5, "Textos e fontes").
+- **Ícone da tela:** 30×30, centralizado no alto (x 105, y 17). Os ícones vêm de `img/` e são convertidos pela CLI para RGB565 30×30, **achatados sobre o branco** (a transparência do PNG vira branco), e ficam **embutidos no firmware**, porque o setup roda antes de qualquer download.
+- **Lista com marcador:** até 3 itens por tela, em Roboto 18, alinhados à esquerda entre si. O item em foco é marcado por um **triângulo** à esquerda dele (no lugar da borda de seleção de 9.7).
+  - Topo dos textos em y = 59, 82 e 105 (23 px entre linhas).
+  - Triângulo de 15×30 apontando para o texto, 9 px antes dele, centrado na linha (na 1ª linha: (54, 54), (54, 84), (69, 69); desce 23 px por linha). Cor: preenchimento `#E2E2E2`.
+  - O bloco (triângulo + textos) fica **centralizado em x = 120**, calculado pela largura do maior texto da lista.
+  - **↑ / ↓** movem o triângulo. Com mais de 3 itens, a lista rola de um em um.
+  - **Exceção à regra do Fn** (decidido em 2026-12-17): nas listas do setup, **`;` sobe e `.` desce com ou sem o Fn**. No primeiro boot a pessoa ainda não conhece o Fn, e essas telas não têm campo de texto, então não há conflito com a digitação.
+- **Não há botão "OK" na tela:** o **Enter** confirma o item em foco e passa para a próxima tela.
+
+**Tela 1: Idioma**
+- Ícone: `img/language.png` (512×512, "文A" num quadrado azul arredondado).
+- Itens, cada um escrito no próprio idioma: **English**, **Português**, **Español** (espanhol da Espanha, `es-ES`).
+- Abre com o foco em **English**. O idioma pode ser trocado depois em Configurações (9.6).
+
+**Tela 2: Wi-Fi (escolher a rede)**
+- Ícone: `img/wifi.png` (700×700, ondas azuis). A imagem tem muita margem branca: cortar a margem antes de reduzir para 30×30, senão as ondas ficam pequenas demais.
+- Ao abrir, busca as redes em volta e mostra a lista com os nomes, da mais forte para a mais fraca.
+- **Enter** escolhe a rede: com senha, vai para a tela de senha; aberta, conecta direto.
+- **Pular** (decidido em 2026-12-17): é sempre o **último item da lista**, depois das redes, e aparece já durante a busca. Enter nele segue o setup sem Wi-Fi (o passo 7 fica para quando houver conexão).
+
+**Tela 3: Wi-Fi (senha)**
+- **O ícone do Wi-Fi fica igual e no mesmo lugar** da tela anterior.
+- Abaixo do ícone, numa mesma linha (protótipo de 2026-12-17):
+
+  | Elemento | Geometria | Cor |
+  |---|---|---|
+  | Rótulo "Senha" | Roboto 18, centrado na altura do campo (topo em y ≈ 74) | `#222222`, sem fundo |
+  | Campo de senha | retângulo **138×30**, y 69 a 99, 10 px depois do rótulo | fundo branco, borda de 1 px `#827E7E` → `0x83EF`; pontos `•` em `#222222` |
+
+  - O conjunto (rótulo + 10 px + campo) fica **centralizado em x = 120**, calculado pela largura do texto "Senha" no idioma escolhido ("Password", "Contraseña").
+  - Abre com o cursor de digitação; cada tecla vira `•`. **O último caractere digitado fica visível por 2 s ou até a próxima tecla** e depois vira `•`, como no celular (decidido em 2026-12-18: a senha do Wi-Fi costuma ser longa). A senha da conta (login, desbloqueio, criar senha) continua sempre em `•`.
+- **Enter** conecta. Certo: grava a rede (nome + senha na NVS, 9.2) e segue para o nome do usuário. Errado: avisa e limpa o campo.
+- **Esc** (ou ←) volta para a lista de redes. **Del** apaga o último caractere.
+
+**Tela 4: Nome do usuário** (decidida em 2026-12-17)
+- **Mesmo layout da tela de senha do Wi-Fi**, trocando só o ícone e o rótulo:
+  - ícone: `img/user.png` (512×512, silhueta branca num círculo azul em degradê), em 30×30 no mesmo lugar (x 105, y 17);
+  - rótulo **"Nome"** ("Name", "Nombre") + campo 138×30 com borda `#827E7E`, o conjunto centralizado em x = 120.
+- O nome **aparece como é digitado** (não vira `•`), com cursor de digitação. Aceita acentos e espaço.
+- Se o nome não couber no campo, o texto rola para a esquerda e mostra o fim.
+- **Enter** confirma e segue para o nome do equipamento. Com o campo vazio, o Enter não faz nada.
+- **Esc** volta para o passo do Wi-Fi. **Del** apaga o último caractere.
+- Esse nome é o que aparece na tela de bloqueio (seção 5). O identificador interno da conta (`<usuario>`, 7.1) é gerado a partir dele, sem espaço nem acento.
+
+**Criar a senha (passo 4)** (decidida em 2026-12-17)
+- **Mesmo layout da senha do Wi-Fi**, trocando o ícone: `img/key.png` (512×512, chave azul) em 30×30, no mesmo lugar (x 105, y 17). Rótulo **"Senha"** + campo 138×30 com borda `#827E7E`, o conjunto centralizado em x = 120. Cada tecla vira `•`.
+- **A senha é opcional, mas recomendada.** Embaixo do campo, uma linha de aviso em 10 px, `#222222`, centralizada: "Recomendado. Deixe vazio para continuar sem senha."
+- **A senha é digitada duas vezes** (decidido em 2026-12-17), na mesma tela:
+  1. Enter com a senha digitada: o campo limpa e o rótulo vira **"Repetir"** ("Repeat", "Repetir"); o conjunto é centralizado de novo pela largura do rótulo.
+  2. Enter de novo: se as duas conferem, grava a senha da conta (hash com salt na NVS, 9.9) e segue. Se não conferem, avisa "As senhas não conferem", limpa e volta para a primeira vez.
+  - Esc na segunda vez volta para a primeira, com o campo vazio.
+- Vale também ao criar ou alterar a senha depois, em Configurações (9.9).
+- **Enter com o campo vazio:** pergunta "Continuar sem senha? Qualquer pessoa poderá usar o aparelho. Sim / Não". Sim segue sem senha; Não volta ao campo.
+- **Esc** (na primeira vez) volta para o nome do usuário. **Del** apaga o último caractere.
+- A senha pode ser criada, trocada ou removida depois em Configurações (9.9).
+
+**Fuso horário (passo 5)** (decidida em 2026-12-17)
+- **Mesmo layout das telas de lista** (idioma, Wi-Fi): ícone `img/planet.png` (554×554, globo verde e azul) em 30×30 no alto, e a lista com o triângulo marcando o item em foco, 3 itens por tela.
+- Cada item mostra **o deslocamento e uma cidade**, no idioma escolhido: "UTC−03:00 Brasília", "UTC+01:00 Madrid". A lista vai do menor deslocamento para o maior.
+- Cada item guarda o **fuso de verdade** (ex.: `America/Sao_Paulo`), não só o número, para o horário de verão mudar sozinho onde existir.
+- **Abre com o foco num fuso sugerido pelo idioma:** Português → Brasília (UTC−03:00), Español → Madrid, English → Londres (UTC+00:00).
+- **↑ / ↓** (ou `;` / `.`, sem Fn) andam pela lista. **Digitar uma letra** pula para a primeira cidade com essa letra, porque a lista é longa.
+- **Enter** confirma e segue para o nome do equipamento. **Esc** volta para a senha.
+- Com Wi-Fi, a hora vem da internet (NTP) logo depois desta tela.
+- Pode ser trocado depois em Configurações → Data e hora (9.5).
+- **Sem Wi-Fi, a pessoa digita a data e a hora** (decidido em 2026-12-17), numa tela logo depois desta (abaixo). O Cardputer clássico não tem relógio com bateria própria, então sem internet não há outro jeito de saber a hora no setup.
+
+**Data e hora (passo 5b, só sem Wi-Fi)** (decidida em 2026-12-17)
+- Aparece depois do fuso horário **só quando o Wi-Fi foi pulado** (ou não conectou).
+- Layout das telas de digitação, com o mesmo ícone do globo no alto e **duas linhas** de rótulo + campo, centralizadas em x = 120:
+  - **"Data"** ("Date", "Fecha"), no formato do idioma: DD/MM/AAAA em português e espanhol, MM/DD/YYYY em inglês;
+  - **"Hora"** ("Time", "Hora"), HH:MM em 24 h.
+- Os campos **aceitam só números**; as barras e os dois-pontos entram sozinhos. Começam preenchidos com a data e a hora de compilação do firmware, para a pessoa só corrigir.
+- **Enter** passa da data para a hora e, na hora, confere (data existe, hora entre 00:00 e 23:59) e segue para o nome do equipamento. Valor inválido: avisa e deixa o cursor no campo errado.
+- **Esc** volta para o fuso horário.
+- Quando houver internet (Wi-Fi) ou o celular conectar pelo Bluetooth, a hora certa substitui a digitada.
+
+**Nome do equipamento (passo 6)** (decidida em 2026-12-17)
+- **Mesmo layout das outras telas de digitação** (senha do Wi-Fi, nome do usuário), com o ícone `img/device.png` e o rótulo **"Nome"** ("Name", "Nombre"); o ícone mostra que é o nome do aparelho.
+- O ícone (desenho do Cardputer, 683×440) **não é quadrado**: reduzido mantendo a proporção, fica **30×19**, centralizado no espaço de 30×30 do ícone (x 105, y 22).
+- O nome aparece como é digitado, com cursor. **Até 20 caracteres**, para caber nas telas. No Bluetooth o aparelho continua se anunciando como "Bangle.js Aurium", porque o Gadgetbridge só o reconhece com esse começo (9.1).
+- **Enter** confirma e segue para os downloads (passo 7) ou, sem Wi-Fi, abre o sistema. Com o campo vazio, o Enter não faz nada.
+- **Esc** volta para o fuso horário (ou para a data e hora, se ela apareceu). **Del** apaga o último caractere.
+- Pode ser trocado depois em Configurações → Sistema → Sobre o dispositivo (9.12).
+
+**Downloads (passo 7)** (decidida em 2026-12-17)
+- **Mesma tela da tela de carregamento** (seção 5): fundo `#008EB5` e o **logo "a"** no mesmo lugar. **No lugar dos 3 pontos, uma barra de progresso:**
+
+  | Elemento | Geometria | Cor |
+  |---|---|---|
+  | Trilho da barra | x 60, y 110, 120×6 (centralizado em x = 120) | `#056E8B` → `0x0371` |
+  | Carga | dentro do trilho, da esquerda, largura = 120 × progresso | branco |
+  | Item atual | texto 10 px centralizado em x = 120, topo em y = 121 (ex.: "Wallpapers 2/4") | branco, sem fundo |
+
+- A barra mostra o **progresso total** (todos os itens), não o de cada arquivo. Só a carga é redesenhada.
+- **Ao terminar**, abre pela primeira vez a área de trabalho (passo 8).
+- Pulada sem Wi-Fi: o setup vai direto para a área de trabalho.
+- [ABERTO: **o que se baixa** nesse passo (wallpapers, mais idiomas, atualizações...), a ordem e o que acontece se um item falhar. A definir depois.]
+
+## 11. Apps nativos da versão 1
+
+1. **Launcher** (tela inicial com ícones)
+2. **Configurações** (seção 9)
+3. **Microfone / gravador**: grava em WAV no SD e toca
+4. **Editor de texto (.txt)**
+5. **Loja**
+6. **Gerenciador de tarefas** (seção 8)
+7. **Arquivos** (gerenciador de arquivos, estilo Explorer do Windows)
+8. **Instalador de Pacotes** (abre arquivos `.aup`; ver 12.2)
+9. **Terminal** (shell de linha de comando)
+
+### App Terminal
+- Shell de texto com comandos **estilo Linux**:
+  - Arquivos: `ls`, `cd`, `pwd`, `cat`, `mkdir`, `cp`, `mv`, `rm`, `touch`
+  - Sistema: `free` (RAM), `df` (SD), `ps` (apps e serviços), `kill <app>`, `uptime`, `reboot`, `log` (ver `/logs`)
+  - Rede: `wifi` (status/conectar/listar), `bt` (status/ligar/desligar), `ping`
+  - Apps: `install <arquivo.aup>`, `uninstall <app_id>`, `apps` (listar)
+  - `lua`: REPL para testar código Lua no aparelho
+  - `help`, `clear`, `echo`, `history`
+- **Aliases do Windows**, por diversão e familiaridade: `dir` → `ls`, `cls` → `clear`, `type` → `cat`, `copy` → `cp`, `move` → `mv`, `del` → `rm`, `Get-Process` → `ps`, `Stop-Process` → `kill`. Não é PowerShell de verdade (o .NET não roda no ESP32).
+- Scripts simples executáveis (`.sh` com os comandos do shell, ou Lua).
+- **O mesmo shell atende pela serial USB**: plugado no PC, dá para digitar comandos no Cardputer a partir do computador. O Claude Code deve usar isso para consultar RAM, logs, processos e arquivos durante o desenvolvimento.
+- **Permissões**: comandos que alteram o sistema (mexer em `/system`, `/apps`, `/config`; instalar app não assinado) exigem **modo desenvolvedor** ou `sudo` com a senha do usuário. O `sudo` só existe numa conta de **administrador** (9.13).
+- Custo de RAM baixo (só texto); segue as regras da seção 6.
+
+### App Arquivos
+- Navega pelas pastas do SD; abre em `/documentos/` por padrão.
+- Operações: abrir, copiar, mover, renomear, excluir (com confirmação), nova pasta, propriedades (tamanho, data).
+- Abre cada tipo no app associado: `.txt` → Editor, `.wav` → Gravador, `.aup` → Instalador.
+- Pastas do sistema (`/system`, `/apps`, `/config`) ficam **ocultas ou somente leitura** para o usuário comum; aparecem no modo desenvolvedor. A NVS nunca aparece.
+
+O primeiro app publicado na loja serve de teste de ponta a ponta para download, assinatura e instalação.
+
+## 12. Loja, pacotes e plataforma de desenvolvedores
+
+### 12.1 Assinatura de código (code signing)
+- Catálogo: um JSON estático com nome, versão, hash e URL de cada app.
+- **Hospedagem (catálogo, Aurium Update e pacote de Recuperação), num só lugar:**
+  - **Na v1:** os arquivos ficam no **GitHub Releases** (grátis). Bucket na GCP só quando vier a loja paga (12.6).
+  - **Endereço gravado no firmware: `https://aurium.roothub.com.br/`**, um subdomínio do domínio que o mantenedor já tem (`roothub.com.br`). Trocar de hospedagem depois não exige atualizar os aparelhos.
+  - Como funciona:
+    - O subdomínio aponta (registro **CNAME** no DNS do `roothub.com.br`) para o **GitHub Pages** do projeto. O Pages aceita domínio próprio com HTTPS grátis.
+    - O Pages serve só os arquivos pequenos: o **índice assinado** (`index.json`) e o **catálogo**.
+    - O índice diz qual pacote baixar para cada modelo (clássico ou Adv). Os pacotes grandes (Update, Recuperação, apps) ficam no **GitHub Releases**, com o endereço listado no índice.
+    - O firmware precisa **seguir redirecionamentos HTTP**, porque o GitHub Releases redireciona os downloads.
+  - O firmware guarda também um **endereço reserva** (o `github.io` do projeto, sem o domínio próprio), usado se o domínio falhar.
+  - Como o índice é assinado, quem controlar o DNS consegue no máximo tirar o serviço do ar, nunca entregar um pacote falso.
+- Cada pacote é assinado com **Ed25519**. O SO traz só a **chave pública** e recusa qualquer pacote com assinatura inválida, porque basta mudar um byte para a assinatura deixar de valer.
+- A **chave privada nunca entra no repositório nem no aparelho**. Fica offline (de preferência numa chave física, tipo YubiKey).
+- Fora do modo desenvolvedor, o sistema **só executa código assinado**.
+
+### 12.2 Pacote `.aup` (Aurium Package) e Instalador
+Um `.aup` é um zip com extensão própria (como o APK):
+```
+controle_remoto.aup
+├── manifest.json    nome, id, versão, autor, permissões, idiomas, versão mínima do SO
+├── main.lua
+├── icon.png
+├── lang/            pt.json, en.json, es.json
+├── ajuda/           pt.txt, en.txt, es.txt (opcional; aberto com Opt + I)
+├── assets/
+└── SIGNATURE        assinatura Ed25519 de todo o resto
+```
+Fluxo do Instalador de Pacotes:
+1. O usuário copia o `.aup` para o SD (ex.: `/instalar/`) ou baixa pela Loja. Ao detectar um `.aup` em `/instalar/`, o sistema pergunta se quer instalar.
+2. Tela de confirmação: nome, versão, autor, **permissões pedidas** ("Este app quer usar: Wi-Fi, Microfone") e **origem**:
+   - **Oficial** (assinado pela loja): instala direto.
+   - **Developer ID** (assinado por desenvolvedor certificado, ver 12.4): instala com aviso informativo.
+   - **Não assinado**: só com o modo desenvolvedor ligado, com aviso em vermelho.
+3. Descompacta em `/apps/<app_id>/`; o ícone aparece no launcher.
+4. Se o app já existe, a tela vira **"Atualizar"** e os dados em `/data/<app_id>/` são mantidos.
+
+### 12.3 Modo desenvolvedor
+- Ligado em Configurações, com aviso. Permite instalar e rodar apps não assinados **naquele aparelho**.
+- Mostra as pastas do sistema no app Arquivos e logs extras.
+- Aparelhos comuns continuam aceitando só apps assinados.
+
+### 12.4 Developer ID
+- O mantenedor assina a **chave pública de um desenvolvedor confiável**, gerando um certificado.
+- Apps assinados com a chave desse desenvolvedor + certificado válido instalam em qualquer aparelho, mesmo fora da loja.
+- O sistema deve suportar **revogar** um certificado (lista de revogação baixada com o catálogo).
+
+### 12.5 Ferramentas e documentação para desenvolvedores
+- CLI `aurium` no PC, escrita em **Python**, **só para Windows** por enquanto:
+  - `aurium new` → cria um app de modelo
+  - `aurium run` → roda no **simulador** no PC
+  - `aurium push` → manda o app para o Cardputer pela **serial USB** (o mesmo canal do Terminal; requer modo desenvolvedor)
+  - `aurium package` → gera o `.aup`
+  - `aurium publish` → envia para revisão da loja (fluxo abaixo, em "Publicação")
+  - `aurium keygen` → gera o par de chaves Ed25519 do desenvolvedor (Developer ID, ver 12.4)
+  - `aurium sign` → assina um `.aup` com a chave do desenvolvedor + certificado
+- **Simulador:** o **núcleo C++ compilado para o PC** (HAL "desktop" com SDL2), rodando o mesmo código do aparelho. Não haverá simulador só de Lua nem versão web por enquanto.
+  - Imita o **limite real de RAM** do aparelho (~200–300 KB para SO + apps).
+  - App que estourar o limite mostra a mesma **tela azul** com `:'(` do aparelho (seção 6).
+- Documentação pública: primeiros passos, estrutura do app, referência do manifesto, referência da API (tela, teclado, arquivos, rede, notificações, idiomas), ciclo de vida (`on_start`, `on_suspend`, `on_resume`, `on_close`), permissões e **guia de design**.
+- **Publicação** (entrar na loja = ter um pull request aceito no repositório de catálogo):
+  - **Padrão: `aurium publish` automático.**
+    1. Valida o app: manifesto, permissões e tamanho.
+    2. Faz login no GitHub pelo **fluxo de dispositivo** (OAuth device flow): mostra um código, o desenvolvedor o digita em `github.com/login/device`. A CLI nunca pede a senha. O token fica guardado no Gerenciador de Credenciais do Windows e o login vale para as próximas vezes.
+    3. Cria o fork do catálogo, grava a ficha do app e abre o pull request sozinha.
+  - **Alternativa (se o login ou a API do GitHub falhar): semiautomático.** A CLI valida, gera a ficha (`<app_id>.json`) e abre no navegador a página de criar o pull request; o desenvolvedor só confere e confirma.
+  - O pull request leva o **link do código-fonte** (repositório do desenvolvedor + commit exato), **nunca o `.aup` pronto**. Assim o que o mantenedor revisa é exatamente o que vai para a loja.
+  - Depois do pull request:
+    1. Um **robô do catálogo** (GitHub Actions) baixa o código naquele commit, gera o `.aup` e o testa (manifesto, permissões coerentes, tamanho, abre no simulador).
+    2. O **mantenedor revisa** o código e aprova.
+    3. O mantenedor **assina com a chave da loja**, que fica offline (12.1), e o app é publicado no catálogo.
+
+### 12.6 Monetização
+- **v1:** apps gratuitos + doações (GitHub Sponsors / Apoia.se / Pix na tela Sobre).
+- **Futuro – loja paga:**
+  - A Loja mostra um **QR code**; o pagamento é feito no celular (Pix ou cartão via Mercado Pago/Stripe).
+  - Backend próprio (GCP) confirma o pagamento e emite uma **licença assinada** ligando `app_id` à identidade do aparelho.
+  - Apps pagos ficam num bucket privado; o download só é liberado com licença.
+  - O SO confere a licença ao instalar e ao abrir. Conta do usuário para recuperar compras após troca de aparelho ou reset.
+  - Modelo freemium possível (app grátis + pacote pago).
+  - Limite honesto: num SO aberto, pirataria não é 100% evitável; o objetivo é tornar comprar mais fácil que piratear.
+  - Receita entra no CNPJ do mantenedor.
+
+### 12.7 Distribuição e instalação do sistema
+- Repositório **público** no GitHub; só o mantenedor faz push. Contribuições por fork + pull request. Branch `main` protegida.
+- Primeira instalação, sem programa da M5:
+  - **ESP Web Tools**: página no GitHub Pages com botão "Instalar Aurium OS" (Chrome/Edge no computador, via Web Serial).
+  - **M5Burner**: publicar lá também, o que faz o Aurium aparecer no catálogo do Launcher (bmorcelli).
+  - **esptool**: para usuários técnicos.
+- Se o aparelho não entrar em modo de gravação: segurar o botão **G0** ao plugar o USB.
+
+### 12.8 Licença e marca
+- Sistema: **GPLv3 ou posterior**, com **exceção para apps** (apps que só usam a API do Aurium podem ter qualquer licença).
+  - A exceção vale **só para apps em Lua** que usam a API pública. Módulos nativos em C++ não estão cobertos.
+  - Texto aprovado pelo mantenedor: `docs/licenca/EXCEPTION-APPS.md` (inglês, versão de referência) e `docs/licenca/EXCECAO-APPS.md` (tradução).
+- **Titular do copyright:** o mantenedor, como **pessoa física**.
+- SDK, exemplos e modelos de app: **MIT**.
+- "Aurium OS" como **marca**; o README diz que forks devem usar outro nome.
+- `CONTRIBUTING.md` com as regras de contribuição.
+- Contribuições exigem um **CLA** (acordo de licença do contribuidor): quem contribui permite que o mantenedor relicencie o código, inclusive com licença comercial no futuro. Usar um robô de CLA no GitHub (ex.: CLA Assistant) para coletar a assinatura no pull request. Texto: `docs/licenca/CLA.md` (inglês, referência) e `docs/licenca/CLA-pt.md` (tradução).
+- Os textos de licença ainda têm campos a preencher: `<NOME DO TITULAR>` / `<COPYRIGHT HOLDER NAME>`, o ano e a cidade do foro no CLA.
+
+## 13. Roadmap (depois da v1)
+
+- Cofre de senhas offline que digita a senha via USB HID (com todos os rádios desligados enquanto o cofre está aberto)
+- Deck de atalhos para o PC (USB HID)
+- Controle remoto IR universal
+- Comunicador LoRa / Meshtastic (Unit LoRaWAN 915)
+- Apps de conversa com notificações
+- Loja paga com QR code e licenças (ver 12.6)
+- Acesso remoto ao terminal pela rede (estilo SSH), com autenticação forte — só depois de uma revisão de segurança
+- **Criar apps sem programar** (ideia inspirada no UIFlow2; caminho a escolher):
+  - **Editor de blocos próprio:** site do Aurium feito com o **Blockly**, que já gera Lua. Inclui o simulador web e um botão "Baixar app" que entrega um `.aup`.
+  - **Conversor de projetos do UIFlow2:** `aurium import` traduz os blocos para Lua e gera o `.aup`. Cobre só o básico e depende do formato de arquivo da M5.
+  - **Descartado:** rodar MicroPython no aparelho (gasta RAM demais e seria um segundo motor de apps).
+  - Apps feitos assim saem **sem assinatura**: instalam só no modo desenvolvedor ou depois de passar pelo `aurium publish`.
+
+## 14. Em aberto
+
+- Criar no DNS do `roothub.com.br` o **CNAME `aurium` → GitHub Pages** do projeto, quando o repositório público existir (ver 12.1)
+- Preencher nome do titular, ano e cidade do foro nos textos de `docs/licenca/`
+- **Saúde da bateria** (9.12): confirmar se o carregador do Cardputer-Adv pode ser controlado pelo firmware (no clássico não pode) e medir como o clássico detecta que está carregando.
+- Tela de bloqueio (seção 5): **foto da conta**. Os 9 desenhos padrão estão definidos (`img/perfil.png`). A troca é em Configurações → Usuários → Minha conta (9.13), entre os 9 desenhos. Falta: se a pessoa pode usar uma foto própria (e como ela chega ao aparelho).
+- **Dormir** (seção 5): medir quanto de bateria o Cardputer clássico gasta dormindo e confirmar como o Cardputer-Adv dorme e acorda.
+- Confirmar se o **Cardputer-Adv tem relógio com bateria** (9.5). Se tiver, a "hora não acertada" só acontece no clássico.
+- **Licença de `img/perfil.png`:** a imagem tem a marca-d'água do **Dreamstime** (banco de imagens pago) e veio de um arquivo com o número de catálogo dele. Antes de gravá-la no firmware ou de pôr no repositório público, **comprar uma licença que permita distribuir dentro de software** ou trocar por desenhos próprios ou de licença livre.
+- Testar pelo Gadgetbridge o play/pause e a chegada do nome da música, a resposta a mensagens e o envio de arquivos (as notificações, a hora e os comandos de música já funcionam; ver 9.1).

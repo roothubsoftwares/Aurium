@@ -1,0 +1,11 @@
+# PlatformIO e editores
+.pio/
+.vscode/
+__pycache__/
+
+# Credenciais de teste (nunca no repositório)
+firmware/tools/contas_teste.txt
+
+# Imagens com marca-d'água do Dreamstime, sem licença para distribuir (CLAUDE.md, seção 14)
+img/perfil.png
+img/avatar-aves-*.webp

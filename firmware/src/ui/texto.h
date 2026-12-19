@@ -1,0 +1,37 @@
+#pragma once
+// Texto suavizado sem caixa de fundo (CLAUDE.md, seção 5, "Textos e fontes").
+//
+// A tela não devolve os pixels, então o texto é montado num buffer pequeno do tamanho
+// dele: o pedaço do fundo daquela área vai para o buffer, o texto é desenhado por cima
+// com antialias e o buffer vai para a tela. O buffer é liberado logo em seguida.
+
+#include <stdint.h>
+#include "fundo.h"
+
+namespace lgfx { inline namespace v1 { struct IFont; } }
+
+namespace texto {
+
+enum class Fonte : uint8_t { R10, R12, R14, R18, R40 };
+enum class Alinha : uint8_t { Esquerda, Centro, Direita };
+
+struct Caixa {
+    int x = 0, y = 0, w = 0, h = 0;
+};
+
+// A fonte carregada, para quem desenha num buffer próprio (ex.: a barra superior).
+const lgfx::IFont* fonte(Fonte f);
+
+int largura(Fonte f, const char* utf8);
+int altura(Fonte f);
+
+// Desenha o texto com o topo em y. Em Centro, x é o centro; em Direita, x é onde termina.
+// Devolve a área ocupada (para apagar depois com fundo::restaurar).
+Caixa desenhar(const Fundo& fundo, Fonte f, const char* utf8, int x, int y, uint16_t cor,
+               Alinha alinha = Alinha::Esquerda);
+
+// O mesmo, mas apagando antes a área antiga (quando o texto muda de tamanho).
+Caixa trocar(const Fundo& fundo, const Caixa& antiga, Fonte f, const char* utf8, int x, int y,
+             uint16_t cor, Alinha alinha = Alinha::Esquerda);
+
+}  // namespace texto

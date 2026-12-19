@@ -1,0 +1,150 @@
+#include "apps.h"
+
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <SD.h>
+#include <ctype.h>
+#include <string.h>
+#include "../hal/hal.h"
+#include "config.h"
+#include "idioma.h"
+
+namespace apps {
+
+namespace {
+
+// Apps nativos da v1 (seção 11). Cores provisórias até haver ícones de verdade.
+const App NATIVOS[] = {
+    {"configuracoes", {"Configurações", "Settings", "Ajustes"}, 0x6B6D, false},
+    {"gravador", {"Gravador", "Recorder", "Grabadora"}, 0xE1C6, false},
+    {"editor", {"Editor de texto", "Text editor", "Editor de texto"}, 0x0476, false},
+    {"loja", {"Loja", "Store", "Tienda"}, 0xFD20, false},
+    {"tarefas", {"Gerenciador de tarefas", "Task manager", "Administrador de tareas"}, 0x4508, false},
+    {"arquivos", {"Arquivos", "Files", "Archivos"}, 0xFE00, false},
+    {"instalador", {"Instalador de pacotes", "Package installer", "Instalador de paquetes"}, 0x8010, false},
+    {"terminal", {"Terminal", "Terminal", "Terminal"}, 0x2104, false},
+};
+constexpr int N_NATIVOS = sizeof(NATIVOS) / sizeof(NATIVOS[0]);
+constexpr int MAX_LUA = 24;
+
+// Apps do SD: os textos ficam guardados aqui e o App aponta para eles.
+struct Guardado {
+    char id[24];
+    char nome[3][28];
+};
+Guardado g_guardados[MAX_LUA];
+App g_lua[MAX_LUA];
+int g_nLua = 0;
+
+constexpr int MAX = N_NATIVOS + MAX_LUA;
+int g_ordem[MAX];
+int g_n = N_NATIVOS;
+bool g_ordenado = false;
+
+const App& bruto(int k) { return k < N_NATIVOS ? NATIVOS[k] : g_lua[k - N_NATIVOS]; }
+
+uint16_t corDeTexto(const char* c, uint16_t padrao) {
+    if (!c || c[0] != '#' || strlen(c) != 7) return padrao;
+    long v = strtol(c + 1, nullptr, 16);
+    return ((v >> 8) & 0xF800) | ((v >> 5) & 0x07E0) | ((v >> 3) & 0x001F);
+}
+
+// id do app: minúsculas, números e _ (7.1).
+bool idValido(const char* id) {
+    if (!*id) return false;
+    for (const char* p = id; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_')) return false;
+    return true;
+}
+
+// Próximo caractere "de comparação": minúsculo e sem acento (Latin-1 em UTF-8).
+char proximo(const unsigned char*& p) {
+    if (!*p) return 0;
+    unsigned c = *p++;
+    if (c >= 0xC0 && (*p & 0xC0) == 0x80) {
+        c = ((c & 0x1F) << 6) | (*p++ & 0x3F);
+        static const char* const MAPA = "aaaaaaaceeeeiiiidnooooo_ouuuuyts"
+                                        "aaaaaaaceeeeiiiidnooooo_ouuuuyty";
+        return (c >= 0xC0 && c <= 0xFF) ? MAPA[c - 0xC0] : '~';
+    }
+    if (c >= 0x80) {
+        while ((*p & 0xC0) == 0x80) p++;
+        return '~';
+    }
+    return (char)tolower(c);
+}
+
+int comparar(const char* a, const char* b) {
+    const unsigned char* pa = (const unsigned char*)a;
+    const unsigned char* pb = (const unsigned char*)b;
+    for (;;) {
+        char ca = proximo(pa), cb = proximo(pb);
+        if (ca != cb || !ca) return (int)(unsigned char)ca - (int)(unsigned char)cb;
+    }
+}
+
+}  // namespace
+
+void recarregar() {
+    g_nLua = 0;
+    if (hal::sdMontado() && config::aparelho().modoDesenvolvedor) {
+        File raiz = SD.open("/apps");
+        for (File d = raiz ? raiz.openNextFile() : File(); d && g_nLua < MAX_LUA; d = raiz.openNextFile()) {
+            if (!d.isDirectory()) { d.close(); continue; }
+            String dir = d.path();
+            const char* id = d.name();
+            Guardado& gd = g_guardados[g_nLua];
+            strlcpy(gd.id, id, sizeof(gd.id));
+            d.close();
+            if (!idValido(gd.id)) continue;
+            File m = SD.open(dir + "/manifest.json");
+            if (!m || !SD.exists(dir + "/main.lua")) { if (m) m.close(); continue; }
+            JsonDocument doc;
+            DeserializationError erro = deserializeJson(doc, m);
+            m.close();
+            if (erro) { Serial.printf("[apps] %s: manifest invalido (%s)\n", gd.id, erro.c_str()); continue; }
+            static const char* const COD[3] = {"pt", "en", "es"};
+            for (int l = 0; l < 3; l++) {
+                // Sem o idioma, cai para o inglês (9.6) e depois para o id.
+                const char* n = doc["nome"][COD[l]] | (doc["nome"]["en"] | (doc["nome"] | gd.id));
+                strlcpy(gd.nome[l], n, sizeof(gd.nome[l]));
+            }
+            App& a = g_lua[g_nLua];
+            a.id = gd.id;
+            for (int l = 0; l < 3; l++) a.nome[l] = gd.nome[l];
+            a.cor = corDeTexto(doc["cor"] | "", 0x528A);
+            a.lua = true;
+            g_nLua++;
+        }
+        if (raiz) raiz.close();
+    }
+    g_n = N_NATIVOS + g_nLua;
+    Serial.printf("[apps] %d nativo(s) + %d em Lua\n", N_NATIVOS, g_nLua);
+    ordenar();
+}
+
+void ordenar() {
+    const int l = (int)idioma::atual();
+    for (int i = 0; i < g_n; i++) g_ordem[i] = i;
+    // Inserção: a lista é pequena.
+    for (int i = 1; i < g_n; i++) {
+        int v = g_ordem[i], j = i - 1;
+        while (j >= 0 && comparar(bruto(g_ordem[j]).nome[l], bruto(v).nome[l]) > 0) {
+            g_ordem[j + 1] = g_ordem[j];
+            j--;
+        }
+        g_ordem[j + 1] = v;
+    }
+    g_ordenado = true;
+}
+
+int quantidade() { return g_n; }
+
+const App& app(int i) {
+    if (!g_ordenado) ordenar();
+    return bruto(g_ordem[i]);
+}
+
+const char* nome(int i) { return app(i).nome[(int)idioma::atual()]; }
+
+}  // namespace apps

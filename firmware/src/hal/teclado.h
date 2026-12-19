@@ -1,0 +1,74 @@
+#pragma once
+// Teclado do Aurium (CLAUDE.md, seção 5, "Teclado e navegação").
+//
+// Lê a matriz crua do Cardputer (posição de cada tecla) e transforma em eventos:
+//   - Fn fixado: um toque no Fn trava, outro destrava. Fn segurado junto com outra tecla
+//     também vale, sem mudar o estado fixado.
+//   - Opt + tecla = atalho do sistema. Opt sozinho (soltar sem outra tecla) = ToqueOpt.
+//   - Enter: solto antes de 0,6 s = Enter; segurado 0,6 s = MenuOpcoes ("botão direito").
+//   - Caps Lock: Shift apertado com o Fn segurado (proposta; o documento não diz a tecla).
+//   - Repetição: segurar uma tecla repete depois de 400 ms, a cada 80 ms (menos o Enter).
+
+#include <stdint.h>
+
+namespace teclado {
+
+enum class Tecla : uint8_t {
+    Nenhuma,
+    Caractere,  // ver Evento::c
+    Enter,
+    Del,        // ← / Del (apagar / voltar)
+    Tab,
+    Espaco,
+    Esc,        // tecla ` com o Fn
+    Cima,       // Fn + ;
+    Baixo,      // Fn + .
+    Esquerda,   // Fn + ,
+    Direita,    // Fn + /
+};
+
+enum class Tipo : uint8_t {
+    Tecla,        // uma tecla normal (ou com Fn)
+    Atalho,       // Opt + tecla (reservado ao sistema)
+    ToqueOpt,     // Opt apertado e solto sozinho
+    MenuOpcoes,   // Enter segurado ~0,6 s
+};
+
+struct Evento {
+    Tipo tipo = Tipo::Tecla;
+    Tecla tecla = Tecla::Nenhuma;
+    char c = 0;          // caractere já com Shift/Caps (para Tecla::Caractere e Atalho)
+    bool shift = false;
+    bool ctrl = false;
+    bool alt = false;
+    bool repeticao = false;
+
+    // A tecla esc/` vale como Esc nas telas de navegação mesmo sem o Fn.
+    bool ehEsc() const { return tecla == Tecla::Esc || (tecla == Tecla::Caractere && c == '`'); }
+};
+
+void iniciar();
+
+// Varre o teclado. Chamar a cada volta do loop (a cada ~10 ms).
+void atualizar();
+
+// Tira o próximo evento da fila. Devolve false se não houver.
+bool proximo(Evento& ev);
+
+// millis() da última vez em que alguma tecla foi apertada, segurada ou solta.
+uint32_t ultimaAtividade();
+
+// Descarta os eventos pendentes e ignora o teclado até todas as teclas serem soltas
+// (usado ao acordar a tela: a tecla que acorda não faz mais nada).
+void ignorarAteSoltar();
+
+bool fnFixado();
+bool capsLock();
+
+// O Alt está apertado agora? (troca rápida: Alt + Tab abre o app escolhido ao soltar o Alt)
+bool altApertado();
+
+// Nome curto do evento, para o log da serial.
+const char* nomeTecla(Tecla t);
+
+}  // namespace teclado

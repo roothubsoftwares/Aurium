@@ -1,0 +1,109 @@
+#include "texto.h"
+
+#include <Arduino.h>
+#include <M5GFX.h>
+#include "../hal/hal.h"
+#include "../recursos/gerado/recursos.h"
+
+namespace texto {
+
+namespace {
+
+struct FonteCarregada {
+    explicit FonteCarregada(const uint8_t* d) : dados(d) {}
+    const uint8_t* dados;
+    lgfx::PointerWrapper wrapper;
+    lgfx::VLWfont vlw;
+    bool pronta = false;
+};
+
+// As tabelas de cada fonte (~1,7 KB de RAM cada) são carregadas no primeiro uso.
+FonteCarregada g_fontes[] = {
+    FonteCarregada(fonte_roboto_10), FonteCarregada(fonte_roboto_12), FonteCarregada(fonte_roboto_14),
+    FonteCarregada(fonte_roboto_18), FonteCarregada(fonte_roboto_40),
+};
+
+const lgfx::IFont* obter(Fonte f) {
+    FonteCarregada& fc = g_fontes[(int)f];
+    if (!fc.pronta) {
+        fc.wrapper.set(fc.dados);
+        fc.pronta = fc.vlw.loadFont(&fc.wrapper);
+        if (!fc.pronta) {
+            Serial.printf("[texto] falha ao carregar a fonte %d\n", (int)f);
+            return &fonts::Font0;
+        }
+    }
+    return &fc.vlw;
+}
+
+// Sprite sem buffer, só para medir; o buffer é criado na hora de desenhar.
+LGFX_Sprite& medidor() {
+    static LGFX_Sprite s(&hal::tela());
+    return s;
+}
+
+}  // namespace
+
+const lgfx::IFont* fonte(Fonte f) { return obter(f); }
+
+int largura(Fonte f, const char* utf8) {
+    auto& s = medidor();
+    s.setFont(obter(f));
+    return s.textWidth(utf8);
+}
+
+int altura(Fonte f) {
+    auto& s = medidor();
+    s.setFont(obter(f));
+    return s.fontHeight();
+}
+
+Caixa desenhar(const Fundo& fundo, Fonte f, const char* utf8, int x, int y, uint16_t cor,
+               Alinha alinha) {
+    Caixa c;
+    c.w = largura(f, utf8);
+    c.h = altura(f);
+    c.x = alinha == Alinha::Centro ? x - c.w / 2 : alinha == Alinha::Direita ? x - c.w : x;
+    c.y = y;
+    // Recorta na tela.
+    int x0 = c.x < 0 ? 0 : c.x, y0 = c.y < 0 ? 0 : c.y;
+    int x1 = c.x + c.w > fundo::LARGURA ? fundo::LARGURA : c.x + c.w;
+    int y1 = c.y + c.h > fundo::ALTURA ? fundo::ALTURA : c.y + c.h;
+    if (x1 <= x0 || y1 <= y0) return c;
+
+    LGFX_Sprite s(&hal::tela());
+    s.setColorDepth(16);
+    if (!s.createSprite(x1 - x0, y1 - y0)) {
+        Serial.printf("[texto] sem RAM para %dx%d\n", x1 - x0, y1 - y0);
+        return c;
+    }
+    // O buffer de um sprite de 16 bits já está em RGB565 big-endian, igual ao fundo.
+    fundo::ler(fundo, x0, y0, x1 - x0, y1 - y0, (uint16_t*)s.getBuffer());
+    s.setFont(obter(f));
+    s.setTextColor(cor);  // sem cor de fundo: o antialias mistura com o fundo do buffer
+    s.setTextDatum(top_left);
+    s.drawString(utf8, c.x - x0, c.y - y0);
+    s.pushSprite(x0, y0);
+    s.deleteSprite();
+    return c;
+}
+
+Caixa trocar(const Fundo& fundo, const Caixa& antiga, Fonte f, const char* utf8, int x, int y,
+             uint16_t cor, Alinha alinha) {
+    Caixa nova;
+    nova.w = largura(f, utf8);
+    nova.h = altura(f);
+    nova.x = alinha == Alinha::Centro ? x - nova.w / 2 : alinha == Alinha::Direita ? x - nova.w : x;
+    nova.y = y;
+    // Apaga só as sobras da caixa antiga que a nova não cobre (evita piscar).
+    if (antiga.w > 0) {
+        if (antiga.x < nova.x) fundo::restaurar(fundo, antiga.x, antiga.y, nova.x - antiga.x, antiga.h);
+        int fimA = antiga.x + antiga.w, fimN = nova.x + nova.w;
+        if (fimA > fimN) fundo::restaurar(fundo, fimN, antiga.y, fimA - fimN, antiga.h);
+        if (antiga.y != nova.y || antiga.h != nova.h)
+            fundo::restaurar(fundo, antiga.x, antiga.y, antiga.w, antiga.h);
+    }
+    return desenhar(fundo, f, utf8, x, y, cor, alinha);
+}
+
+}  // namespace texto

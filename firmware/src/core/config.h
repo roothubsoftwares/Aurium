@@ -1,0 +1,59 @@
+#pragma once
+// Configurações gravadas no SD (CLAUDE.md, seção 7.1):
+//   /config/settings.json                    o que vale para o aparelho todo
+//   /usuarios/<id>/config/preferencias.json  as preferências de cada conta (9.13)
+// Redes Wi-Fi, senhas e pareamentos ficam na NVS, nunca aqui.
+// Tudo é salvo na hora (seção 9): quem muda um valor chama salvar() / salvarConta().
+
+#include <stdint.h>
+#include "idioma.h"
+
+namespace config {
+
+struct Aparelho {
+    idioma::Lingua idioma = idioma::Lingua::En;  // usado antes do login (setup, bloqueio)
+    char fuso[40] = "Europe/London";
+    char nome[24] = "Cardputer";               // nome do equipamento (até 20 caracteres)
+    bool horaAutomatica = true;                // 9.5
+    bool formato24h = true;
+    uint8_t brilho = 30;                       // 9.9, em %, mínimo 10
+    uint16_t apagarTelaSeg = 60;               // 0 = nunca
+    uint16_t bloquearSeg = 0;                  // 0 = ao apagar a tela
+    uint8_t volume = 70;                       // 9.8, em %
+    bool wifiLigado = true;                    // 9.2
+    bool procurarAtualizacoes = true;          // 9.11
+    bool modoDesenvolvedor = false;            // 12.3
+};
+
+// Preferências de uma conta. COR_PADRAO = usar o wallpaper padrão.
+constexpr int32_t COR_PADRAO = -1;
+struct Conta {
+    idioma::Lingua idioma = idioma::Lingua::En;
+    bool temaEscuro = false;
+    bool porcentagem = true;                   // 9.3: porcentagem + desenho da bateria
+    int32_t fundoArea = COR_PADRAO;            // ou uma cor sólida RGB565
+    int32_t fundoBloqueio = COR_PADRAO;
+    uint16_t corBarra = 0xFFFF;
+    bool bordaGrossa = false;                  // 9.7
+    uint8_t tamanhoTexto = 1;                  // 0 pequeno, 1 médio, 2 grande
+};
+
+// --- Aparelho ----------------------------------------------------------------------------
+void carregar();       // lê o settings.json e aplica fuso, idioma e brilho
+void salvar();
+Aparelho& aparelho();
+
+// --- Conta que está usando o aparelho -----------------------------------------------------
+// Carrega as preferências e aplica idioma e tema. nullptr = nenhuma (telas antes do login).
+void entrarNaConta(const char* idConta);
+Conta& conta();
+void salvarConta();
+
+// Lê as preferências de outra conta sem trocar a atual (ex.: wallpaper de bloqueio no login).
+Conta lerConta(const char* idConta);
+// Grava as preferências de uma conta (usado pelo setup, antes de entrar nela).
+void gravarConta(const char* idConta, const Conta& c);
+
+const char* codigo(idioma::Lingua l);  // "pt", "en", "es"
+
+}  // namespace config

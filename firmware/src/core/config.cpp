@@ -1,0 +1,167 @@
+#include "config.h"
+
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <SD.h>
+#include "../hal/hal.h"
+#include "../ui/popup.h"
+#include "apps.h"
+#include "fusos.h"
+#include "sistema.h"
+
+namespace config {
+
+namespace {
+
+const char* const ARQ_APARELHO = "/config/settings.json";
+Aparelho g_aparelho;
+Conta g_conta;
+char g_idConta[24] = "";
+
+idioma::Lingua deCodigo(const char* c, idioma::Lingua padrao) {
+    if (!c) return padrao;
+    if (!strcmp(c, "pt")) return idioma::Lingua::Pt;
+    if (!strcmp(c, "en")) return idioma::Lingua::En;
+    if (!strcmp(c, "es")) return idioma::Lingua::Es;
+    return padrao;
+}
+
+bool lerJson(const char* caminho, JsonDocument& doc) {
+    if (!hal::sdMontado() || !SD.exists(caminho)) return false;
+    File f = SD.open(caminho, FILE_READ);
+    if (!f) return false;
+    DeserializationError erro = deserializeJson(doc, f);
+    f.close();
+    if (erro) Serial.printf("[config] %s invalido: %s\n", caminho, erro.c_str());
+    return !erro;
+}
+
+bool gravarJson(const char* caminho, const JsonDocument& doc) {
+    if (!hal::sdMontado()) return false;
+    // Grava num temporário e troca, para um desligamento no meio não estragar o arquivo.
+    String tmp = String(caminho) + ".novo";
+    File f = SD.open(tmp, FILE_WRITE);
+    if (!f) return false;
+    serializeJsonPretty(doc, f);
+    f.close();
+    if (SD.exists(caminho)) SD.remove(caminho);
+    return SD.rename(tmp, caminho);
+}
+
+void caminhoConta(const char* id, char* out, size_t tam) {
+    snprintf(out, tam, "/usuarios/%s/config/preferencias.json", id);
+}
+
+void aplicarIdioma(idioma::Lingua l) {
+    if (l != idioma::atual()) {
+        idioma::definir(l);
+        apps::ordenar();  // a ordem alfabética depende do idioma
+    }
+}
+
+}  // namespace
+
+const char* codigo(idioma::Lingua l) {
+    switch (l) {
+        case idioma::Lingua::Pt: return "pt";
+        case idioma::Lingua::Es: return "es";
+        default: return "en";
+    }
+}
+
+void carregar() {
+    JsonDocument doc;
+    Aparelho& a = g_aparelho;
+    if (lerJson(ARQ_APARELHO, doc)) {
+        a.idioma = deCodigo(doc["idioma"], a.idioma);
+        strlcpy(a.fuso, doc["fuso"] | a.fuso, sizeof(a.fuso));
+        strlcpy(a.nome, doc["nome"] | a.nome, sizeof(a.nome));
+        a.horaAutomatica = doc["hora_automatica"] | a.horaAutomatica;
+        a.formato24h = doc["formato_24h"] | a.formato24h;
+        a.brilho = constrain((int)(doc["brilho"] | (int)a.brilho), 10, 100);
+        a.apagarTelaSeg = doc["apagar_tela_s"] | a.apagarTelaSeg;
+        a.bloquearSeg = doc["bloquear_s"] | a.bloquearSeg;
+        a.volume = constrain((int)(doc["volume"] | (int)a.volume), 0, 100);
+        a.wifiLigado = doc["wifi"] | a.wifiLigado;
+        a.procurarAtualizacoes = doc["procurar_atualizacoes"] | a.procurarAtualizacoes;
+        a.modoDesenvolvedor = doc["modo_desenvolvedor"] | a.modoDesenvolvedor;
+    }
+    fusos::aplicar(fusos::procurar(a.fuso));
+    aplicarIdioma(a.idioma);
+    sistema::definirBrilho(a.brilho * 255 / 100);
+    hal::volume(a.volume);
+    Serial.printf("[config] idioma %s, fuso %s, nome \"%s\"\n", codigo(a.idioma), a.fuso, a.nome);
+}
+
+void salvar() {
+    JsonDocument doc;
+    const Aparelho& a = g_aparelho;
+    doc["idioma"] = codigo(a.idioma);
+    doc["fuso"] = a.fuso;
+    doc["nome"] = a.nome;
+    doc["hora_automatica"] = a.horaAutomatica;
+    doc["formato_24h"] = a.formato24h;
+    doc["brilho"] = a.brilho;
+    doc["apagar_tela_s"] = a.apagarTelaSeg;
+    doc["bloquear_s"] = a.bloquearSeg;
+    doc["volume"] = a.volume;
+    doc["wifi"] = a.wifiLigado;
+    doc["procurar_atualizacoes"] = a.procurarAtualizacoes;
+    doc["modo_desenvolvedor"] = a.modoDesenvolvedor;
+    if (!gravarJson(ARQ_APARELHO, doc)) Serial.println("[config] falha ao gravar settings.json");
+}
+
+Aparelho& aparelho() { return g_aparelho; }
+
+Conta lerConta(const char* id) {
+    Conta c;
+    c.idioma = g_aparelho.idioma;
+    if (!id) return c;
+    char caminho[64];
+    caminhoConta(id, caminho, sizeof(caminho));
+    JsonDocument doc;
+    if (!lerJson(caminho, doc)) return c;
+    c.idioma = deCodigo(doc["idioma"], c.idioma);
+    c.temaEscuro = doc["tema_escuro"] | c.temaEscuro;
+    c.porcentagem = doc["porcentagem_bateria"] | c.porcentagem;
+    c.fundoArea = doc["fundo_area"] | c.fundoArea;
+    c.fundoBloqueio = doc["fundo_bloqueio"] | c.fundoBloqueio;
+    c.corBarra = doc["cor_barra"] | c.corBarra;
+    c.bordaGrossa = doc["borda_grossa"] | c.bordaGrossa;
+    c.tamanhoTexto = doc["tamanho_texto"] | c.tamanhoTexto;
+    return c;
+}
+
+void gravarConta(const char* id, const Conta& c) {
+    char caminho[64];
+    caminhoConta(id, caminho, sizeof(caminho));
+    JsonDocument doc;
+    doc["idioma"] = codigo(c.idioma);
+    doc["tema_escuro"] = c.temaEscuro;
+    doc["porcentagem_bateria"] = c.porcentagem;
+    doc["fundo_area"] = c.fundoArea;
+    doc["fundo_bloqueio"] = c.fundoBloqueio;
+    doc["cor_barra"] = c.corBarra;
+    doc["borda_grossa"] = c.bordaGrossa;
+    doc["tamanho_texto"] = c.tamanhoTexto;
+    if (!gravarJson(caminho, doc)) Serial.printf("[config] falha ao gravar %s\n", caminho);
+}
+
+void entrarNaConta(const char* id) {
+    strlcpy(g_idConta, id ? id : "", sizeof(g_idConta));
+    g_conta = id ? lerConta(id) : Conta();
+    if (!id) g_conta.idioma = g_aparelho.idioma;
+    aplicarIdioma(g_conta.idioma);
+    popup::temaEscuro(g_conta.temaEscuro);
+}
+
+Conta& conta() { return g_conta; }
+
+void salvarConta() {
+    if (!g_idConta[0]) return;
+    gravarConta(g_idConta, g_conta);
+    aplicarIdioma(g_conta.idioma);
+    popup::temaEscuro(g_conta.temaEscuro);
+}
+
+}  // namespace config
