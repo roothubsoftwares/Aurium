@@ -65,6 +65,7 @@ ICONES_ALFA = [
     ("ic_lixeira_cheia", "TrashFull.png"), ("ic_lixeira_cheia_p", "TrashFull9.png"),
     ("ic_arquivos", "folderfull.png"), ("ic_arquivos_p", "folder9.png"),
     ("ic_mais_apps", "MoreAppDashboard.png"),
+    ("ic_remote", "AuriumRemote.png"), ("ic_remote_p", "AuriumRemote9.png"),
 ]
 
 

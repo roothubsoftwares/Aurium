@@ -17,6 +17,7 @@ const Par PARES[] = {
     {"terminal", ic_terminal, ic_terminal_p},
     {"lixeira", ic_lixeira, ic_lixeira_p},
     {"arquivos", ic_arquivos, ic_arquivos_p},
+    {"remote", ic_remote, ic_remote_p},
 };
 const Par* achar(const char* id) {
     for (const Par& p : PARES)
