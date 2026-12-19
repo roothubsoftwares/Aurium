@@ -45,4 +45,14 @@ void desenharEm(int xObjeto, int cy, bool ativo, uint16_t corFundo) {
     t.endWrite();
 }
 
+void triangulo(int xObjeto, int cy) {
+    const int x = xObjeto - RECUO;
+    const int y = cy - ALTURA / 2;
+    static const uint8_t larg[ALTURA] = {1, 3, 5, 5, 3, 1};
+    auto& t = hal::tela();
+    t.startWrite();
+    for (int i = 0; i < ALTURA; i++) t.drawFastHLine(x, y + i, larg[i], g_cor);
+    t.endWrite();
+}
+
 }  // namespace seletor

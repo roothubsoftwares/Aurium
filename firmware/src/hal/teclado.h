@@ -68,6 +68,13 @@ bool capsLock();
 // O Alt está apertado agora? (troca rápida: Alt + Tab abre o app escolhido ao soltar o Alt)
 bool altApertado();
 
+// Teclas apertadas pelo PC (M5Remote, core/m5remote.cpp): entram na matriz como se fossem
+// apertadas no aparelho, então o Fn fixado, o toque no Opt, o Enter segurado e a repetição
+// funcionam iguais. x = coluna (0 a 13), y = linha (0 a 3). Uma tecla apertada e solta
+// antes de uma varredura ainda é vista uma vez.
+void remota(int x, int y, bool apertada);
+void soltarRemotas();  // o PC desconectou: solta tudo
+
 // Nome curto do evento, para o log da serial.
 const char* nomeTecla(Tecla t);
 

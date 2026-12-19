@@ -556,9 +556,9 @@ const OpcaoCor FUNDOS[] = {
     {{"Preto", "Black", "Negro"}, 0x0000},
 };
 const OpcaoCor BARRAS[] = {
+    {{"Azul (padrão)", "Blue (default)", "Azul (predeterminado)"}, 0x0476},
     {{"Branco", "White", "Blanco"}, 0xFFFF},
     {{"Cinza claro", "Light gray", "Gris claro"}, 0xE73C},
-    {{"Azul", "Blue", "Azul"}, 0x0476},
     {{"Grafite", "Graphite", "Grafito"}, 0x3186},
     {{"Preto", "Black", "Negro"}, 0x0000},
 };
@@ -1313,17 +1313,22 @@ const char* nomeItem(int i) {
 
 }  // namespace
 
-Saida executar(int& conta) {
+static_assert(WIFI == ITEM_WIFI && UPDATE == ITEM_UPDATE, "itens de abertura direta");
+
+Saida executar(int& conta, int direto) {
     g_conta = conta;
     g_sair = false;
     g_saida = Saida::Fechar;
     Serial.println("[config] Configuracoes abertas");
     Rolagem r;
     for (;;) {
-        novaLista();
-        for (int i = 0; i < N_ITENS; i++) add(nomeItem(i));
-        int e = lista(nullptr, r, true);
-        if (e < 0) break;
+        int e = direto;
+        if (e < 0) {
+            novaLista();
+            for (int i = 0; i < N_ITENS; i++) add(nomeItem(i));
+            e = lista(nullptr, r, true);
+            if (e < 0) break;
+        }
         const char* tit = nomeItem(e);
         switch (e) {
             case BT: itemBluetooth(tit); break;
@@ -1340,7 +1345,7 @@ Saida executar(int& conta) {
             case SISTEMA: itemSistema(tit); break;
             case USUARIOS: itemUsuarios(tit); break;
         }
-        if (g_sair) break;
+        if (g_sair || direto >= 0) break;
     }
     conta = g_conta;
     Serial.printf("[config] Configuracoes fechadas (%s)\n", g_saida == Saida::Bloquear ? "bloquear" : "fechar");

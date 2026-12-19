@@ -27,5 +27,6 @@ void ordenar();
 int quantidade();
 const App& app(int i);
 const char* nome(int i);  // no idioma atual
+int procurar(const char* id);  // índice na lista, ou -1
 
 }  // namespace apps

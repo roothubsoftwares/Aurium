@@ -1,0 +1,13 @@
+#pragma once
+// Ícones de img/Icon/ (2026-12-19) por app: o grande (25 a 27 px) da área de trabalho e o
+// pequeno (9 a 13 px) da barra superior. nullptr = o app não tem; quem desenha usa o
+// ícone provisório (icone.h).
+
+#include <stdint.h>
+
+namespace icones_apps {
+
+const uint8_t* grande(const char* id);
+const uint8_t* pequeno(const char* id);
+
+}  // namespace icones_apps

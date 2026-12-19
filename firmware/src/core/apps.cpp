@@ -16,6 +16,8 @@ namespace {
 // Apps nativos da v1 (seção 11). Cores provisórias até haver ícones de verdade.
 const App NATIVOS[] = {
     {"configuracoes", {"Configurações", "Settings", "Ajustes"}, 0x6B6D, false},
+    {"meu_m5", {"Meu M5", "My M5", "Mi M5"}, 0x0476, false},
+    {"lixeira", {"Lixeira", "Trash", "Papelera"}, 0x8410, false},
     {"gravador", {"Gravador", "Recorder", "Grabadora"}, 0xE1C6, false},
     {"editor", {"Editor de texto", "Text editor", "Editor de texto"}, 0x0476, false},
     {"loja", {"Loja", "Store", "Tienda"}, 0xFD20, false},
@@ -146,5 +148,11 @@ const App& app(int i) {
 }
 
 const char* nome(int i) { return app(i).nome[idioma::indice()]; }
+
+int procurar(const char* id) {
+    for (int i = 0; i < g_n; i++)
+        if (!strcmp(app(i).id, id)) return i;
+    return -1;
+}
 
 }  // namespace apps

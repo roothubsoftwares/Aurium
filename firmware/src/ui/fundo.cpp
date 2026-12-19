@@ -42,8 +42,15 @@ bool limitar(int& x, int& y, int& w, int& h) {
 
 void instalar(const char* caminho, const uint8_t* dados, size_t tam) {
     if (SD.exists(caminho)) {
+        // Confere o conteúdo, não só o tamanho: quando o wallpaper padrão muda num firmware
+        // novo, a cópia do SD é trocada.
         File f = SD.open(caminho, FILE_READ);
         bool ok = f && f.size() == tam;
+        uint8_t buf[512];
+        for (size_t p = 0; ok && p < tam; p += sizeof(buf)) {
+            const size_t n = tam - p < sizeof(buf) ? tam - p : sizeof(buf);
+            ok = f.read(buf, n) == n && !memcmp(buf, dados + p, n);
+        }
         f.close();
         if (ok) return;
     }
@@ -76,7 +83,31 @@ void instalarPadroes() {
     instalar(DASHBOARD_SD, wallpaper_dashboard, wallpaper_dashboard_tam);
 }
 
+// Escurece as linhas que caem no gradiente (big-endian, como na tela).
+void aplicarGradiente(int y, int w, int h, uint16_t* buf) {
+    for (int l = 0; l < h; l++) {
+        const int yy = y + l - GRADIENTE_Y;
+        if (yy < 0) continue;
+        // 0 em cima, 20% em baixo: fator de 256 (nada) a 205 (80%).
+        const int k = 256 - (51 * (yy + 1)) / GRADIENTE_ALTURA;
+        uint16_t* p = buf + (size_t)l * w;
+        for (int i = 0; i < w; i++) {
+            const uint16_t v = (uint16_t)(p[i] << 8 | p[i] >> 8);
+            const int r = ((v >> 11) * k) >> 8, g = (((v >> 5) & 63) * k) >> 8, b = ((v & 31) * k) >> 8;
+            const uint16_t n = (uint16_t)(r << 11 | g << 5 | b);
+            p[i] = (uint16_t)(n << 8 | n >> 8);
+        }
+    }
+}
+
+void lerSemGradiente(const Fundo& f, int x, int y, int w, int h, uint16_t* destino);
+
 void ler(const Fundo& f, int x, int y, int w, int h, uint16_t* destino) {
+    lerSemGradiente(f, x, y, w, h, destino);
+    if (f.gradiente && y + h > GRADIENTE_Y) aplicarGradiente(y, w, h, destino);
+}
+
+void lerSemGradiente(const Fundo& f, int x, int y, int w, int h, uint16_t* destino) {
     if (f.solido) { preencherCor(destino, (size_t)w * h, f.corSolida); return; }
     File arq = abrirRaw(f);
     for (int l = 0; l < h; l++) {
@@ -95,10 +126,11 @@ void ler(const Fundo& f, int x, int y, int w, int h, uint16_t* destino) {
 void restaurar(const Fundo& f, int x, int y, int w, int h) {
     if (!limitar(x, y, w, h)) return;
     auto& t = hal::tela();
-    if (f.solido) { t.fillRect(x, y, w, h, f.corSolida); return; }
+    const bool comGradiente = f.gradiente && y + h > GRADIENTE_Y;
+    if (f.solido && !comGradiente) { t.fillRect(x, y, w, h, f.corSolida); return; }
 
-    File arq = abrirRaw(f);
-    if (!arq && f.flash) {
+    File arq = f.solido ? File() : abrirRaw(f);
+    if (!arq && f.flash && !comGradiente) {
         // Direto da flash, linha a linha: não precisa de buffer.
         t.startWrite();
         for (int l = 0; l < h; l++) {

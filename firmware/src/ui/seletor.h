@@ -22,4 +22,8 @@ void desenhar(int xTexto, int yTexto, texto::Fonte f, bool ativo, uint16_t corFu
 // O mesmo para um ícone ou objeto que começa em x, centrado na altura cy.
 void desenharEm(int x, int cy, bool ativo, uint16_t corFundo);
 
+// Só o triângulo, sem pintar o quadro em volta: sobre wallpaper (quem chama apaga relendo
+// o fundo). O quadro ocupa x - RECUO a x - RECUO + LARGURA, cy - 3 a cy + 2.
+void triangulo(int xObjeto, int cy);
+
 }  // namespace seletor

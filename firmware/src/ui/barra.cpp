@@ -2,34 +2,73 @@
 
 #include <Arduino.h>
 #include <M5GFX.h>
+#include "../core/apps.h"
 #include "../core/config.h"
 #include "../core/relogio.h"
+#include "../core/tarefas.h"
+#include "../core/wifi.h"
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
+#include "../recursos/gerado/recursos.h"
 #include "cores.h"
+#include "icone_alfa.h"
+#include "icones_apps.h"
 #include "texto.h"
 
 namespace barra {
 
 namespace {
 
-constexpr int ALTURA = 15, MARGEM = 5, ESPACO = 4;
+constexpr int ALTURA = 15, ESPACO = 4;
+constexpr int LAUNCHER_X = 3, ICONE_Y = 2;
+constexpr int APPS_X = 20, APPS_ESPACO = 6, MAX_ABERTOS = 6;
+constexpr int BAT_W = 24, BAT_H = 11, BAT_Y = 2;  // corpo; o pino fica à direita (2x5)
+constexpr int HORA_FIM = 236;
+constexpr uint16_t VERDE_NOTIF = 0x9FE0;  // #99FF00
 
+// Cores da bateria pela carga.
+uint16_t corBateria(int pct) {
+    if (pct <= 20) return 0xF9E7;  // #FF3B3B
+    if (pct <= 50) return 0xFE00;  // #FFC107
+    return 0x3FE0;                 // #39FF02
+}
+
+char g_abertos[MAX_ABERTOS][24];
+int g_nAbertos = 0;
+char g_naTela[24] = "";
+bool g_notif = false, g_atualizacao = false;
+Foco g_foco;
 
 struct Estado {
     int hora = -1, minuto = -1, bateria = -2;
-    bool fn = false, caps = false;
+    bool fn = false, caps = false, wifi = false, notif = false, atualizacao = false;
     uint16_t corBarra = 0;
     bool porcentagem = true, h24 = true;
+    Foco foco;
     bool operator!=(const Estado& o) const {
         return hora != o.hora || minuto != o.minuto || bateria != o.bateria || fn != o.fn || caps != o.caps ||
-               corBarra != o.corBarra || porcentagem != o.porcentagem || h24 != o.h24;
+               wifi != o.wifi || notif != o.notif || atualizacao != o.atualizacao || corBarra != o.corBarra ||
+               porcentagem != o.porcentagem || h24 != o.h24 || foco.item != o.foco.item ||
+               foco.indice != o.foco.indice;
     }
 };
 
 Estado g_desenhado;
 uint32_t g_ultimaLeitura = 0;
 int g_bateria = -1;
+
+void lerAbertos() {
+    g_nAbertos = 0;
+    if (g_naTela[0]) strlcpy(g_abertos[g_nAbertos++], g_naTela, sizeof(g_abertos[0]));
+    const char* conta = config::idConta();
+    if (!conta[0]) return;
+    tarefas::Tarefa t[MAX_ABERTOS];
+    const int n = tarefas::listar(conta, t, MAX_ABERTOS);
+    for (int i = 0; i < n && g_nAbertos < MAX_ABERTOS; i++) {
+        if (!strcmp(t[i].id, g_naTela)) continue;
+        strlcpy(g_abertos[g_nAbertos++], t[i].id, sizeof(g_abertos[0]));
+    }
+}
 
 Estado lerEstado() {
     Estado e;
@@ -42,9 +81,13 @@ Estado lerEstado() {
     e.bateria = g_bateria;
     e.fn = teclado::fnFixado();
     e.caps = teclado::capsLock();
+    e.wifi = wifi::estado() == wifi::Estado::Conectado;
+    e.notif = g_notif;
+    e.atualizacao = g_atualizacao;
     e.corBarra = config::conta().corBarra;           // 9.3
     e.porcentagem = config::conta().porcentagem;
     e.h24 = config::aparelho().formato24h;           // 9.5
+    e.foco = g_foco;
     return e;
 }
 
@@ -54,13 +97,33 @@ bool corEscura(uint16_t c) {
 }
 
 // Escreve o texto terminando em xFim, centrado na altura. Devolve onde ele começa.
-int textoDireita(LGFX_Sprite& s, const char* str, int xFim, uint16_t corT) {
-    s.setFont(texto::fonte(texto::Fonte::R12));
+int textoDireita(LGFX_Sprite& s, texto::Fonte f, const char* str, int xFim, uint16_t corT) {
+    s.setFont(texto::fonte(f));
     int w = s.textWidth(str);
     int y = (ALTURA - s.fontHeight()) / 2;
     s.setTextColor(corT);
     s.drawString(str, xFim - w, y);
     return xFim - w;
+}
+
+void contorno(LGFX_Sprite& s, int x, int y, int w, int h, uint16_t cor) {
+    s.drawRect(x - 2, y - 2, w + 4, h + 4 > ALTURA ? ALTURA : h + 4, cor);
+}
+
+// Ícone pequeno de um app aberto: o de img/Icon/ ou, sem ele, um quadrado na cor do app.
+int iconeAberto(LGFX_Sprite& s, const char* id, int x, uint16_t corBarra, int& w, int& h) {
+    const uint8_t* d = icones_apps::pequeno(id);
+    if (d) {
+        w = icone_alfa::largura(d);
+        h = icone_alfa::altura(d);
+        const int y = ICONE_Y + (10 - h) / 2;
+        icone_alfa::desenhar(s, d, x, y, corBarra);
+        return y;
+    }
+    const int i = apps::procurar(id);
+    w = h = 9;
+    s.fillRoundRect(x, ICONE_Y, 9, 9, 2, i >= 0 ? apps::app(i).cor : 0x8410);
+    return ICONE_Y;
 }
 
 void desenharEstado(const Estado& e) {
@@ -70,36 +133,75 @@ void desenharEstado(const Estado& e) {
         Serial.println("[barra] sem RAM para o buffer");
         return;
     }
-    const uint16_t corT = corEscura(e.corBarra) ? cor::BRANCO : cor::PRETO;
-    s.fillScreen(e.corBarra);
+    const uint16_t fundo = e.corBarra;
+    const uint16_t corT = corEscura(fundo) ? cor::BRANCO : cor::PRETO;
+    s.fillScreen(fundo);
     s.setTextDatum(top_left);
 
-    // ☰ à esquerda: três traços de 10x2, centrados na altura.
-    for (int i = 0; i < 3; i++) s.fillRect(MARGEM, 3 + i * 4, 10, 2, corT);
+    // Launcher.
+    icone_alfa::desenhar(s, ic_launcher, LAUNCHER_X, ICONE_Y, fundo);
+    if (e.foco.item == Item::Launcher) contorno(s, LAUNCHER_X, ICONE_Y, 11, 11, corT);
 
-    // Da direita para a esquerda: porcentagem, bateria, hora, indicadores.
-    int x = 240 - MARGEM;
-    int pct = e.bateria < 0 ? 0 : (e.bateria > 100 ? 100 : e.bateria);
+    // Apps abertos; o que está na tela tem a bolinha de 2 px embaixo.
+    int x = APPS_X;
+    for (int i = 0; i < g_nAbertos; i++) {
+        int w, h;
+        const int y = iconeAberto(s, g_abertos[i], x, fundo, w, h);
+        if (g_naTela[0] && !strcmp(g_abertos[i], g_naTela)) s.fillRect(x + w / 2 - 1, 12, 2, 2, corT);
+        if (e.foco.item == Item::App && e.foco.indice == i) contorno(s, x, y, w, h, corT);
+        x += w + APPS_ESPACO;
+    }
+
+    // Da direita para a esquerda: hora, bateria, caixa de status, Aa e Fn.
+    char hora[8];
+    int hh = e.hora;
+    if (!e.h24) hh = hh % 12 == 0 ? 12 : hh % 12;  // 12 h: de 1 a 12
+    snprintf(hora, sizeof(hora), e.h24 ? "%02d:%02d" : "%d:%02d", hh, e.minuto);
+    x = textoDireita(s, texto::Fonte::M12, hora, HORA_FIM, corT) - ESPACO;
+
+    // Bateria: corpo com contorno na cor da carga, a carga proporcional e a porcentagem
+    // dentro (9.3: desligada, só o desenho).
+    const int pct = e.bateria < 0 ? 0 : (e.bateria > 100 ? 100 : e.bateria);
+    const uint16_t cb = corBateria(pct);
+    const int bx = x - 2 - BAT_W;
+    s.fillRect(bx + BAT_W, BAT_Y + 3, 2, 5, cb);  // pino
+    s.drawRect(bx, BAT_Y, BAT_W, BAT_H, cb);
+    s.fillRect(bx + 1, BAT_Y + 1, BAT_W - 2, BAT_H - 2, cor::BRANCO);
+    const int carga = ((BAT_W - 4) * pct + 50) / 100;
+    if (carga > 0) s.fillRect(bx + 2, BAT_Y + 2, carga, BAT_H - 4, cb);
     if (e.porcentagem) {
-        char t[8];
+        char t[6];
         if (e.bateria < 0) snprintf(t, sizeof(t), "--%%");
         else snprintf(t, sizeof(t), "%d%%", pct);
-        x = textoDireita(s, t, x, corT) - ESPACO;
+        s.setFont(texto::fonte(texto::Fonte::M8));
+        s.setTextColor(cor::PRETO);
+        const int tw = s.textWidth(t);
+        s.drawString(t, bx + (BAT_W - tw) / 2, BAT_Y + (BAT_H - s.fontHeight()) / 2);
     }
-    int bx = x - 20;
-    s.fillRect(bx, 3, 20, 8, cor::BATERIA_CORPO);
-    int carga = (18 * pct + 50) / 100;
-    if (carga > 0) s.fillRect(bx + 1, 4, carga, 6, cor::BATERIA_CARGA);
-    x = bx - ESPACO;
+    x = bx - ESPACO - 1;
 
-    char hora[8];
-    int h = e.hora;
-    if (!e.h24) h = h % 12 == 0 ? 12 : h % 12;  // 12 h: de 1 a 12
-    snprintf(hora, sizeof(hora), e.h24 ? "%02d:%02d" : "%d:%02d", h, e.minuto);
-    x = textoDireita(s, hora, x, corT) - ESPACO;
+    // Caixa de status (da direita para a esquerda: Wi-Fi, download, bolinha verde).
+    if (e.wifi) {
+        x -= 11;
+        icone_alfa::mascara(s, ic_wifi, 11, 11, x, ICONE_Y, corT, fundo);
+        if (e.foco.item == Item::Wifi) contorno(s, x, ICONE_Y, 11, 11, corT);
+        x -= ESPACO;
+    }
+    if (e.atualizacao) {
+        x -= 11;
+        icone_alfa::mascara(s, ic_download, 11, 11, x, ICONE_Y, corT, fundo);
+        if (e.foco.item == Item::Atualizacao) contorno(s, x, ICONE_Y, 11, 11, corT);
+        x -= ESPACO;
+    }
+    if (e.notif) {
+        x -= 5;
+        s.fillCircle(x + 2, 7, 2, VERDE_NOTIF);
+        if (e.foco.item == Item::Notificacao) contorno(s, x, 5, 5, 5, corT);
+        x -= ESPACO;
+    }
 
-    if (e.caps) x = textoDireita(s, "Aa", x, corT) - ESPACO;
-    if (e.fn) x = textoDireita(s, "Fn", x, corT) - ESPACO;
+    if (e.caps) x = textoDireita(s, texto::Fonte::R12, "Aa", x, corT) - ESPACO;
+    if (e.fn) x = textoDireita(s, texto::Fonte::R12, "Fn", x, corT) - ESPACO;
 
     s.pushSprite(0, 0);
     s.deleteSprite();
@@ -108,11 +210,35 @@ void desenharEstado(const Estado& e) {
 
 }  // namespace
 
-void desenhar() { desenharEstado(lerEstado()); }
+void desenhar() {
+    lerAbertos();
+    desenharEstado(lerEstado());
+}
 
 void atualizar() {
     Estado e = lerEstado();
     if (e != g_desenhado) desenharEstado(e);
+}
+
+void definirFoco(Foco f) {
+    g_foco = f;
+    atualizar();
+}
+
+void definirAppNaTela(const char* id) { strlcpy(g_naTela, id ? id : "", sizeof(g_naTela)); }
+
+int quantidadeAbertos() { return g_nAbertos; }
+const char* aberto(int i) { return i >= 0 && i < g_nAbertos ? g_abertos[i] : ""; }
+
+void definirNotificacao(bool sim) { g_notif = sim; }
+void definirAtualizacao(bool sim) { g_atualizacao = sim; }
+
+int itensStatus(Item* out, int max) {
+    int n = 0;
+    if (g_notif && n < max) out[n++] = Item::Notificacao;
+    if (g_atualizacao && n < max) out[n++] = Item::Atualizacao;
+    if (wifi::estado() == wifi::Estado::Conectado && n < max) out[n++] = Item::Wifi;
+    return n;
 }
 
 }  // namespace barra

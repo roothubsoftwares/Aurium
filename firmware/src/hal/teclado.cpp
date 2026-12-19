@@ -38,6 +38,12 @@ uint32_t g_ultimaAtividade = 0;
 // Depois de acordar a tela, a tecla que acordou não vale: ignora tudo até soltar.
 bool g_ignorar = false;
 
+// Teclas do PC (M5Remote). g_remotaVista: já passou por uma varredura; g_soltarRemota: o PC
+// soltou antes disso, então solta na próxima.
+bool g_remota[TOTAL];
+bool g_remotaVista[TOTAL];
+bool g_soltarRemota[TOTAL];
+
 int g_repetirTecla = -1;
 uint32_t g_repetirProxima = 0;
 
@@ -122,6 +128,10 @@ void atualizar() {
     memset(g_agora, 0, sizeof(g_agora));
     for (const auto& p : M5Cardputer.Keyboard.keyList()) {
         if (p.x >= 0 && p.x < COLUNAS && p.y >= 0 && p.y < LINHAS) g_agora[id(p.x, p.y)] = true;
+    }
+    for (int k = 0; k < TOTAL; k++) {
+        if (g_soltarRemota[k] && g_remotaVista[k]) g_remota[k] = g_soltarRemota[k] = false;
+        if (g_remota[k]) { g_agora[k] = true; g_remotaVista[k] = true; }
     }
     const uint32_t agora = millis();
 
@@ -223,6 +233,24 @@ void ignorarAteSoltar() {
     // Fn e Opt seguros agora não devem virar "toque" ao soltar.
     g_fnUsado = true;
     g_optUsado = true;
+}
+
+void remota(int x, int y, bool apertada) {
+    if (x < 0 || x >= COLUNAS || y < 0 || y >= LINHAS) return;
+    const int k = id(x, y);
+    if (apertada) {
+        g_remota[k] = true;
+        g_remotaVista[k] = false;
+        g_soltarRemota[k] = false;
+    } else if (g_remota[k]) {
+        if (g_remotaVista[k]) g_remota[k] = false;
+        else g_soltarRemota[k] = true;
+    }
+}
+
+void soltarRemotas() {
+    for (int k = 0; k < TOTAL; k++)
+        if (g_remota[k]) { if (g_remotaVista[k]) g_remota[k] = false; else g_soltarRemota[k] = true; }
 }
 
 bool fnFixado() { return g_fnFixado; }

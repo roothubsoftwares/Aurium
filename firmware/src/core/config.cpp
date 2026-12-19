@@ -109,6 +109,7 @@ void salvar() {
     if (!gravarJson(ARQ_APARELHO, doc)) Serial.println("[config] falha ao gravar settings.json");
 }
 
+const char* idConta() { return g_idConta; }
 Aparelho& aparelho() { return g_aparelho; }
 
 Conta lerConta(const char* id) {
@@ -124,7 +125,16 @@ Conta lerConta(const char* id) {
     c.porcentagem = doc["porcentagem_bateria"] | c.porcentagem;
     c.fundoArea = doc["fundo_area"] | c.fundoArea;
     c.fundoBloqueio = doc["fundo_bloqueio"] | c.fundoBloqueio;
-    c.corBarra = doc["cor_barra"] | c.corBarra;
+    // "barra_cor" (2026-12-19): a chave antiga "cor_barra" guardava o branco de antes como
+    // padrão; ela é ignorada para todas as contas começarem na cor padrão nova.
+    c.corBarra = doc["barra_cor"] | c.corBarra;
+    if (doc["area_trabalho"].is<JsonArrayConst>()) {
+        c.nArea = 0;
+        for (const char* id : doc["area_trabalho"].as<JsonArrayConst>()) {
+            if (!id || c.nArea >= Conta::MAX_AREA) continue;
+            strlcpy(c.area[c.nArea++], id, sizeof(c.area[0]));
+        }
+    }
     c.bordaGrossa = doc["borda_grossa"] | c.bordaGrossa;
     c.tamanhoTexto = doc["tamanho_texto"] | c.tamanhoTexto;
     return c;
@@ -139,7 +149,9 @@ void gravarConta(const char* id, const Conta& c) {
     doc["porcentagem_bateria"] = c.porcentagem;
     doc["fundo_area"] = c.fundoArea;
     doc["fundo_bloqueio"] = c.fundoBloqueio;
-    doc["cor_barra"] = c.corBarra;
+    doc["barra_cor"] = c.corBarra;
+    JsonArray area = doc["area_trabalho"].to<JsonArray>();
+    for (int i = 0; i < c.nArea; i++) area.add(c.area[i]);
     doc["borda_grossa"] = c.bordaGrossa;
     doc["tamanho_texto"] = c.tamanhoTexto;
     if (!gravarJson(caminho, doc)) Serial.printf("[config] falha ao gravar %s\n", caminho);

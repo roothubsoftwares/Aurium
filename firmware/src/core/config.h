@@ -33,9 +33,14 @@ struct Conta {
     bool porcentagem = true;                   // 9.3: porcentagem + desenho da bateria
     int32_t fundoArea = COR_PADRAO;            // ou uma cor sólida RGB565
     int32_t fundoBloqueio = COR_PADRAO;
-    uint16_t corBarra = 0xFFFF;
+    uint16_t corBarra = 0x0476;                // cor padrão #008EB5 (revisto em 2026-12-19)
     bool bordaGrossa = false;                  // 9.7
     uint8_t tamanhoTexto = 1;                  // 0 pequeno, 1 médio, 2 grande
+    // Apps da área de trabalho (2026-12-19), na ordem da grade (de cima para baixo, coluna
+    // por coluna). Cabem 17; a última casa é a do "+" (MoreAppDashboard).
+    static constexpr int MAX_AREA = 17;
+    char area[MAX_AREA][24] = {"meu_m5", "lixeira", "arquivos", "terminal"};
+    int nArea = 4;
 };
 
 // --- Aparelho ----------------------------------------------------------------------------
@@ -47,6 +52,7 @@ Aparelho& aparelho();
 // Carrega as preferências e aplica idioma e tema. nullptr = nenhuma (telas antes do login).
 void entrarNaConta(const char* idConta);
 Conta& conta();
+const char* idConta();  // "" antes do login
 void salvarConta();
 
 // Lê as preferências de outra conta sem trocar a atual (ex.: wallpaper de bloqueio no login).

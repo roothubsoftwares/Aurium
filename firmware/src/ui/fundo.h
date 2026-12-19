@@ -13,6 +13,10 @@ struct Fundo {
     const uint8_t* flash = nullptr;   // reserva embutida (ou nullptr)
     uint16_t corSolida = 0;           // usada se não houver imagem
     bool solido = false;
+    // Área de trabalho (2026-12-19): gradiente escuro nas últimas 25 linhas, de 0% (y = 110)
+    // a 20% de preto (y = 134), por trás do nome do item em foco. Vale para tudo o que é
+    // lido deste fundo (textos, ícones, apagar), então nada precisa saber dele.
+    bool gradiente = false;
 
     static Fundo cor(uint16_t c) {
         Fundo f;
@@ -25,6 +29,7 @@ struct Fundo {
 namespace fundo {
 
 constexpr int LARGURA = 240, ALTURA = 135;
+constexpr int GRADIENTE_ALTURA = 25, GRADIENTE_Y = ALTURA - GRADIENTE_ALTURA;
 
 // Wallpapers padrão do sistema (SD com reserva na flash).
 Fundo bloqueioPadrao();

@@ -5,6 +5,7 @@
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
 #include "config.h"
+#include "m5remote.h"
 #include "memoria.h"
 #include "shell_serial.h"
 #include "wifi.h"
@@ -34,6 +35,7 @@ void tick() {
     teclado::atualizar();
     shell_serial::atualizar();
     wifi::atualizar();
+    m5remote::atualizar();
 
     const uint32_t agora = millis();
     const config::Aparelho& cfg = config::aparelho();

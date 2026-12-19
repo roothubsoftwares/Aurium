@@ -10,8 +10,10 @@
 #include "mbedtls/base64.h"
 #include "relogio.h"
 #include "memoria.h"
+#include "m5remote.h"
 #include "../ui/tela_setup.h"
 #include "../ui/popup.h"
+#include "../ui/barra.h"
 
 namespace shell_serial {
 
@@ -142,7 +144,7 @@ void executar(char* linha) {
     if (!*linha) return;
 
     if (!strcmp(linha, "help")) {
-        Serial.println("comandos: help ver free uptime df ls [pasta] cat <arquivo> data contas conta-criar conta-apagar fabrica arq-abrir arq-b64 arq-fechar rm reboot");
+        Serial.println("comandos: help ver free uptime df ls [pasta] cat <arquivo> data contas conta-criar conta-apagar fabrica arq-abrir arq-b64 arq-fechar rm m5remote [on|off] reboot");
     } else if (!strcmp(linha, "ver")) {
         Serial.printf("Aurium OS %s (build %s %s) em %s\n", AURIUM_VERSAO, __DATE__, __TIME__,
                       hal::nomeModelo());
@@ -186,6 +188,21 @@ void executar(char* linha) {
     } else if (!strcmp(linha, "arq-abrir") || !strcmp(linha, "arq-b64") || !strcmp(linha, "arq-fechar") ||
                !strcmp(linha, "rm")) {
         cmdArquivo(linha, arg);
+    } else if (!strcmp(linha, "barra")) {
+        // Teste de desenvolvimento: liga os itens da caixa de status que ainda não têm quem
+        // os ligue (notificações e Aurium Update). "barra notif on|off", "barra update on|off".
+        char o[12] = "";
+        const char* v = "";
+        if (arg) {
+            const char* sp = strchr(arg, ' ');
+            strlcpy(o, arg, sp && (size_t)(sp - arg) < sizeof(o) ? (size_t)(sp - arg) + 1 : sizeof(o));
+            v = sp ? sp + 1 : "";
+        }
+        const bool on = !strcmp(v, "on");
+        if (!strcmp(o, "notif")) barra::definirNotificacao(on);
+        else if (!strcmp(o, "update")) barra::definirAtualizacao(on);
+        else { Serial.println("uso: barra notif|update on|off"); return; }
+        Serial.printf("barra: %s %s\n", o, on ? "on" : "off");
     } else if (!strcmp(linha, "popup")) {
         // Teste de desenvolvimento: mostra um pop-up por cima da tela atual (seção 5).
         // Ao fechar, a tela de baixo não é redesenhada: é só um teste.
@@ -233,6 +250,10 @@ void executar(char* linha) {
         Serial.flush();
         delay(200);
         ESP.restart();
+    } else if (!strcmp(linha, "m5remote")) {
+        if (arg && !strcmp(arg, "on")) m5remote::ligar(true);
+        else if (arg && !strcmp(arg, "off")) m5remote::ligar(false);
+        m5remote::imprimirEstado();
     } else if (!strcmp(linha, "reboot")) {
         Serial.println("reiniciando...");
         Serial.flush();

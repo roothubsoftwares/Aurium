@@ -26,6 +26,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 - Loop autônomo: compilar → gravar → ler o log da serial → corrigir → repetir.
 - O Claude Code **não enxerga a tela nem aperta teclas**. Quando o resultado depender disso, pedir ao usuário para olhar e descrever, com uma pergunta objetiva.
 - Todo build deve imprimir na serial: heap livre, maior bloco livre e a menor marca de heap (ver seção 6).
+- **M5Remote: espelho da tela e controle pela Wi-Fi** (2026-12-19; estilo TeamViewer; só para desenvolvimento, **sem senha nem criptografia**, exceção às regras de segurança aceita pelo mantenedor para acelerar o trabalho): `firmware/src/core/m5remote.cpp` lê a tela pela SPI em faixas de 8 linhas e manda só as que mudaram (TCP 5151; anúncio UDP 5150). No PC (programa num repositório próprio, fora do Aurium; a pasta `firmware/tools/m5remote/` fica no `.gitignore`): `python firmware/tools/m5remote/m5remote.py [ip]` mostra o Cardputer desenhado com a tela ao vivo (~2" de diagonal; a roda do mouse muda o tamanho). Liga com `-DAURIUM_M5REMOTE=1` e `m5remote on|off` na serial. **Controle pelo PC** (2026-12-19): as teclas do PC e os cliques nas teclas da imagem entram na matriz do teclado como se fossem apertadas no aparelho (`teclado::remota`), então o Fn fixado, o toque no Opt e o Enter segurado funcionam iguais. Setas = Fn + ; . , /, Esc = Fn + `, F1 = Fn, Alt esquerdo ou F2 = Opt, F3 = Alt. **Tirar ou pôr autenticação antes de qualquer versão pública.**
 
 ## 4. Arquitetura
 
@@ -36,26 +37,29 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 
 ## 5. Interface do sistema
 
-### Barra superior (estilo Android/iPhone)
-- **☰ (lançador de apps)**, hora, **bateria** (porcentagem e/ou desenho, à escolha da conta em 9.3), status do Wi-Fi, status do Bluetooth.
-- Ícone/indicador de notificações novas.
-- **Layout** (protótipo de 2026-12-17; tela 240×135; Roboto 12, ver "Textos e fontes" em Aparência):
+### Barra superior (estilo Android/iPhone) (layout novo de 2026-12-19, aprovado no aparelho)
+- Faixa de **240×15** em cima, na **cor da barra** da conta: por padrão a **cor padrão** `#008EB5` (9.3; antes era branca). Texto e ícones ficam **brancos** sobre cor escura e pretos sobre cor clara.
+- Da esquerda para a direita:
 
-  | Elemento | Posição | Cor |
+  | Elemento | Geometria | Observação |
   |---|---|---|
-  | Faixa da barra | x 0, y 0, 240×15 (a tela toda de largura) | branca por padrão (`0xFFFF`); a conta pode trocar (9.3) |
-  | ☰ | à esquerda, a 5 px da borda (x = 5), centrado na altura da barra | preto |
-  | Porcentagem ("92%") | à direita, a 5 px da borda (termina em x = 235), centrada na altura | preto |
-  | Desenho da bateria | 4 px à esquerda da porcentagem; corpo 20×8 em y = 3 | corpo `#A1A1A1` → `0xA514`; carga `#39FF02` → `0x3FE0` |
-  | Hora ("16:52") | 4 px à esquerda da bateria, centrada na altura | preto |
-  | Wi-Fi, Bluetooth, notificações, ⏸, Fn, Aa | à esquerda da hora, 4 px entre cada um, só quando ativos | preto |
-  | Bolinha de atualização (decidido em 2026-12-18) | círculo de raio 3, logo à esquerda da hora (4 px), centrado na altura; só quando há atualização do sistema (9.11) | `#FFC107` → `0xFE00` |
+  | **Launcher** | `img/Icon/launcher11.png` (11×11) em x 3, y 2 | Enter abre a grade de todos os apps |
+  | **Apps abertos** | a partir de x = 20, 6 px entre eles; ícones pequenos de `img/Icon/` (`...9.png`, 9 a 13 px), centrados na altura | o app que está na tela tem uma **bolinha de 2×2** embaixo (y = 12). App sem ícone pequeno: quadrado 9×9 na cor dele |
+  | Fn, Aa | Roboto 12, à esquerda da caixa de status | só quando ativos |
+  | **Caixa de status** | da esquerda para a direita: bolinha verde, download, Wi-Fi; 4 px entre eles | só os ativos (abaixo) |
+  | **Bateria** | corpo 24×11 em y = 2 com pino 2×5 à direita; contorno e carga na cor da faixa; dentro, branco | 0 a 20% `#FF3B3B`, até 50% `#FFC107`, acima `#39FF02` |
+  | Porcentagem | **dentro** da bateria, Roboto Medium 8, preta | 9.3: desligada, só o desenho |
+  | **Hora** | Roboto Medium 12, termina em x = 236, centrada na altura | segue 9.5 (24 h / 12 h, rede ou manual) |
 
-  - Os itens da direita são **alinhados pela direita**: sem a porcentagem (9.3), a hora e os ícones andam para a direita e não sobra buraco.
-  - **Desenho da bateria:** a carga fica dentro do corpo com 1 px de margem (área de 18×6) e a largura é proporcional à porcentagem (`18 × % / 100`, arredondado). O resto da área fica na cor do corpo.
-  - Texto e ícones da barra ficam pretos sobre a cor clara padrão. Se a conta escolher uma cor escura (9.3), passam a branco, para manter o contraste.
-- **Ícone de pause (⏸)** quando a música em segundo plano está pausada por falta de memória (ver 7, "Áudio em segundo plano"). Some quando a música volta.
-- **Fn** quando o Fn está fixado; **Aa** quando o Caps Lock está ligado. Sem indicador quando destravados.
+- **Caixa de status:**
+  - **Bolinha verde** `#99FF00` (5×5): aparece quando chega uma notificação; some quando as notificações são lidas ou limpas.
+  - **Download** (`img/Icon/download.svg`, 11×11): só com atualização do sistema (9.11). Enter abre o **Aurium Update**. Substitui a bolinha amarela de antes.
+  - **Wi-Fi** (`img/Icon/wifiBar.svg`, 11×11): só com o Wi-Fi conectado. Enter abre a tela **Wi-Fi** das Configurações.
+  - Os SVGs viram máscaras de cobertura e são pintados na cor do texto da barra.
+- **Foco:** o Launcher, os apps abertos e os itens da caixa de status **não usam o seletor ▶**: o item em foco ganha um **contorno de 1 px** na cor do texto da barra.
+- Os ícones de `img/Icon/` têm transparência: a CLI grava RGB565 + alfa e o núcleo mistura com a cor da barra (ou o wallpaper) na hora.
+- **Ícone de pause (⏸)** quando a música em segundo plano está pausada por falta de memória (ver 7, "Áudio em segundo plano"). Some quando a música volta. [ABERTO: lugar dele na barra nova.]
+- **Teste:** `barra notif on|off` e `barra update on|off` no shell da serial ligam a bolinha e o download (as notificações e a procura de atualização ainda não existem).
 - Tem um buffer próprio pequeno (só a faixa da barra).
 
 ### Teclado e navegação (sem mouse)
@@ -113,7 +117,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
   - O **resumo** é o segundo valor devolvido pelo `on_suspend()`: `return estado, "Editando notas.txt"`. A ordem dos apps e os resumos ficam em `/tmp/tarefas.json` da conta.
   - Na troca rápida chamada de dentro de um app, o foco começa no app seguinte ao de agora. Esc na Visão de tarefas volta para onde estava (o app de origem ou a área de trabalho); **Opt + H** vai para a área de trabalho.
   - **Provisório:** o Opt + Q na Visão de tarefas apaga o estado do app sem rodar o `on_close()` dele e ainda sem a pergunta "Deseja salvar?". Só os apps em Lua aparecem: as Configurações, nativas, não ficam suspensas.
-- Launcher (área de trabalho) em **carrossel de 3 ícones**, com o do meio selecionado: ver "Área de trabalho (dashboard)" abaixo.
+- Área de trabalho com uma **grade de ícones** (6 × 3) e o foco no seletor padrão: ver "Área de trabalho (dashboard)" abaixo.
 - Esse comportamento vem **pronto na API**: os apps recebem navegação por foco sem reimplementar.
 
 ### Caixas de texto e senhas (decidido em 2026-12-19)
@@ -165,12 +169,13 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
 
 - **Bloqueio com a conta já aberta é outra tela** (decidido em 2026-12-17): ao bloquear (Opt + L ou tempo sem uso, 9.9) aparece a **tela de bloqueio pós-login**, descrita mais abaixo, com **hora e data**. As duas telas desta subseção são só as do login.
 
-- **Wallpaper de bloqueio:** por padrão `img/locked.png` (degradê azul-lilás), convertido pela CLI para `/system/wallpapers/locked.raw` (RGB565, 240×135; a imagem original tem 239×135 e é esticada 1 px na conversão).
+- **Wallpaper de bloqueio:** por padrão `img/locked.png` (tábuas de madeira com "aurium", desde 2026-12-19), convertido pela CLI para `/system/wallpapers/locked.raw` (RGB565, 240×135; a imagem original tem 239×135 e é esticada 1 px na conversão).
   - Vem **embutido no firmware**, junto com o wallpaper padrão (seção 10), porque a tela de bloqueio aparece antes de qualquer download.
   - **Cada conta tem o próprio wallpaper de bloqueio** (decidido em 2026-12-17), escolhido em Personalizar (9.3). Conta nova começa com o `locked.raw`. A escolha fica nas preferências da conta (`/usuarios/<usuario>/config/`), que o sistema lê antes do login só para isso.
   - **Ao passar de uma conta para outra** na tela de escolha, o wallpaper muda para o de bloqueio daquela conta: a tela inteira é redesenhada do SD, em faixas (seção 6).
   - A tela de senha usa o wallpaper da conta escolhida. Entre a escolha e a senha o wallpaper não muda, e só as áreas que mudam são redesenhadas (dirty rectangles, seção 6).
   - Se o arquivo da conta faltar ou falhar na verificação, usa o `locked.raw` do firmware.
+  - **No boot, o sistema compara o conteúdo** dos wallpapers padrão do SD com os embutidos e regrava os que mudaram (antes conferia só o tamanho, e um firmware com wallpaper novo continuava mostrando o antigo).
 - **Sem barra superior** (decidido em 2026-12-17): as duas telas usam a tela inteira, sem hora, bateria nem ícones.
 - Coordenadas na tela 240×135; círculos dados pelo centro e raio; triângulos pelos 3 vértices.
 
@@ -263,34 +268,25 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
   - Com **uma conta só**, o texto não aparece e o atalho não faz nada.
   - Esse texto só existe no desbloqueio. Na tela de senha do boot, a seta de voltar e o Esc já levam à escolha de conta.
 
-### Área de trabalho (dashboard) (definida em 2026-12-17)
-Abre depois do login e com **Opt + H**. Tem a barra superior (acima) e, embaixo dela, o carrossel de apps sobre o wallpaper da conta.
+### Área de trabalho (dashboard) (layout novo de 2026-12-19, aprovado no aparelho)
+Abre depois do login e com **Opt + H**. Tem **três faixas**: a barra superior (15 px, acima), a **área dos ícones** (100 px, y 15 a 114) e a **faixa do nome** (20 px, y 115 a 134).
 
-- **Wallpaper:** por padrão `img/dashboard.png` (degradê azul-lilás claro), convertido pela CLI para `/system/wallpapers/dashboard.raw` (RGB565, 240×135; a imagem original tem 239×135 e é esticada 1 px na conversão).
-  - É o **wallpaper embutido no firmware** (seção 10) e o padrão de toda **conta nova**.
-  - Se a conta já escolheu outro fundo (9.3), **ao entrar** a área de trabalho usa o dela.
-  - A barra cobre as 15 linhas de cima; o wallpaper aparece da linha 15 para baixo.
-- **Carrossel de 3 ícones** (coordenadas na tela 240×135):
-
-  | Posição | Geometria | O que mostra |
-  |---|---|---|
-  | Esquerda | ícone 42×42 em x 23, y 47 | app anterior ao selecionado |
-  | **Meio (selecionado)** | ícone **52×52** em x 94, y 42 | app selecionado |
-  | Direita | ícone 42×42 em x 175, y 47 | app seguinte ao selecionado |
-  | Nome do app | texto centralizado em x = 120, topo em y = 100, Roboto 12 | branco, sem fundo; **só do app do meio** |
-
-  - Os três ícones ficam centralizados na tela (meio em x = 120), com o mesmo centro na vertical (y = 68), 29 px entre eles e 23 px das bordas.
-  - O ícone maior no meio é o que mostra a seleção; com o efeito de acessibilidade (9.7), ele ganha também a borda grossa.
-  - Os nomes dos outros apps não aparecem, para não poluir a tela.
-- **Navegação:** o selecionado é **sempre o do meio**. As setas **← / →** giram o carrossel e a lista é **circular**:
-  - Exemplo com 5 apps (1 a 5), selecionando o 2: a tela mostra **1 · 2 · 3**; o 4 e o 5 ficam fora.
-  - **←** seleciona o 1: a tela mostra **5 · 1 · 2** (o último aparece ao lado do primeiro).
-  - **→** a partir do 2 seleciona o 3: a tela mostra **2 · 3 · 4** (o 1 sai da tela).
-  - Com **menos de 3 apps** o carrossel não repete apps: com 2, o outro aparece só do lado em que está na lista; com 1, só o do meio.
-  - A cada passo, as 3 posições e o nome são redesenhados sobre os pedaços do wallpaper (dirty rectangles, seção 6).
-- **Enter** abre o app do meio. **Segurar Enter (~0,6 s)** abre o menu de opções dele.
-- **☰ = todos os apps** (decidido em 2026-12-17): abre a lista com **todos os apps instalados**. Na área de trabalho ela abre com:
-  - a **seta ↓** (Fn + `.`);
+- **Wallpaper:** o padrão, `img/dashboard.png` (madeira com "aurium", desde 2026-12-19), convertido pela CLI para `/system/wallpapers/dashboard.raw` (RGB565, 240×135; a imagem original tem 239×135 e é esticada 1 px na conversão).
+  - É o **wallpaper embutido no firmware** (seção 10) e o padrão de toda **conta nova**. Se a conta escolheu outro fundo (9.3), a área de trabalho usa o dela.
+  - **Gradiente:** nas últimas **25 linhas** (y 110 a 134), por cima do wallpaper e por baixo do nome, um escurecimento que vai de **0% (em cima) a 20% de preto (embaixo)**. Ele é aplicado na leitura do fundo (`Fundo::gradiente`), então tudo o que é desenhado e apagado ali já sai com ele.
+- **Área dos ícones:** grade de **6 colunas × 3 linhas**, centros das colunas em x 28, 66, 104, 142, 180 e 218 e das linhas em y 32, 65 e 98.
+  - Os apps ficam **de cima para baixo, coluna por coluna**. Conta nova: Meu M5, Lixeira, Arquivos (1ª coluna) e Terminal (2ª).
+  - Os ícones são os de **25 a 27 px** de `img/Icon/` (MyPC, TrashClean, folderfull, Terminal), com transparência sobre o wallpaper. App sem ícone ali: o ícone provisório de 24 px.
+  - **A última casa (embaixo à direita) é sempre o "+"** (`MoreAppDashboard.png`). Enter nele abre a **grade de todos os apps**, e o Enter num app ali **o põe na área de trabalho** (na próxima casa livre) em vez de abrir. Cabem 17 apps.
+  - A lista fica nas preferências da conta (`area_trabalho` em `/usuarios/<usuario>/config/`).
+- **Faixa do nome:** o nome do item em foco (app, "Adicionar app", "Lançador", "Notificações", "Atualização do sistema", "Wi-Fi: <rede>"), Roboto Medium 12, branco, centralizado em x = 120, topo em y = 119.
+- **Navegação** (sem caixa de texto na tela, então **as setas funcionam com ou sem o Fn**: `;` ↑, `.` ↓, `,` ←, `/` →):
+  - **Toda vez que se chega na área de trabalho, o foco está nos ícones**, com o **seletor padrão** (▶, seção 5) 4 px antes do ícone. Sobre o wallpaper o ▶ é desenhado sem o quadro de fundo (`seletor::triangulo`) e apagado relendo o fundo. As setas passam por todos os apps (vão para a casa ocupada mais perto naquela direção). **Enter** abre o app.
+  - **Tab** passa pelos grupos: ícones → **Launcher** → **apps abertos** → **caixa de status** → ícones. Grupos vazios são pulados. Na barra, **← / →** andam dentro do grupo; **Enter** abre (Launcher: grade de todos os apps; app aberto: volta para ele, maximizado; download e Wi-Fi: as telas acima); **Esc**, **Del** ou **↓** voltam aos ícones.
+  - **Segurar Enter (~0,6 s)** abre o menu de opções do app [ainda não existe].
+  - O carrossel de 3 ícones de 2026-12-17 saiu.
+- **Launcher = todos os apps** (decidido em 2026-12-17): abre a lista com **todos os apps instalados**. Na área de trabalho ela abre com:
+  - **Enter no Launcher** da barra (ou no "+", para adicionar);
   - **um toque no Opt** (apertar e soltar sem outra tecla).
   - **Exceção à regra do Opt:** em todo o sistema o toque no Opt é o "botão direito" (menu de opções do item). **Só na área de trabalho** ele abre a lista de apps, e o menu de opções do app fica só no **segurar Enter**.
   - A lista é uma **grade de ícones** (decidido em 2026-12-17). As setas andam por linha e coluna, com a borda de seleção (9.7) no app em foco. **Enter** abre o app; **segurar Enter** abre o menu de opções dele; **Esc / Del** volta para a área de trabalho. Se não couber numa tela, a grade rola por linha.
@@ -318,8 +314,8 @@ Abre depois do login e com **Opt + H**. Tem a barra superior (acima) e, embaixo 
     - Itens em Roboto 14, brancos, sem fundo, centralizados em x = 120, topos em y 36, 56, 76 e 96 (ajustado em 2026-12-18: com o primeiro em y 30, a borda de seleção cruzava o ⏻, que vai até y 31). O item em foco tem a borda de seleção (9.7); o ⏻ continua no alto.
     - **↑ / ↓** andam pela lista, **Enter** escolhe, **Esc / Del** volta para a grade.
     - [Medidas propostas; ajustar se vier um protótipo.]
-- **Ordem dos apps** (decidido em 2026-12-17): **alfabética** pelo nome que aparece na tela, no idioma da conta (9.6), sem diferenciar maiúsculas nem acentos ("Árvore" fica junto de "Arquivos"). Vale para o carrossel e para a grade. App instalado entra direto na posição dele.
-- **Ícones:** o pacote traz `icon.png` (12.2); o `aurium package` gera junto as versões em RGB565 de 52×52 e 42×42 (carrossel) e 24×24 (grade de todos os apps), que entram no pacote assinado. São quadrados opacos (cantos transparentes ficam para depois).
+- **Ordem dos apps** (decidido em 2026-12-17): **alfabética** pelo nome que aparece na tela, no idioma da conta (9.6), sem diferenciar maiúsculas nem acentos ("Árvore" fica junto de "Arquivos"). Vale para a grade de todos os apps. App instalado entra direto na posição dele. Na área de trabalho, a ordem é a que a pessoa montou.
+- **Ícones:** o pacote traz `icon.png` (12.2); o `aurium package` gera junto as versões de ~25 px (área de trabalho) e ~11 px (barra) em RGB565 + alfa, e a de 24×24 (grade de todos os apps), que entram no pacote assinado. [ABERTO: o `aurium package` ainda não existe; hoje só os ícones de `img/Icon/` estão no firmware.]
 
 ### Desligar e Dormir (decidido em 2026-12-18)
 O Cardputer tem uma **chave física** que corta a bateria. O sistema oferece duas opções no menu de energia (acima):
@@ -657,10 +653,10 @@ Menu principal, nesta ordem:
 
 ### 9.3 Personalizar
 - **Fundo**: escolher entre **cor sólida** ou **papel de parede** (5+ wallpapers no SD). Padrão de conta nova: `dashboard.raw` (seção 5, "Área de trabalho").
-- **Porcentagem da bateria** (chave; revisto em 2026-12-18): ligada, a barra mostra a **porcentagem + o desenho**; desligada, **só o desenho**. Padrão: ligada. (A opção "só a porcentagem" saiu.)
+- **Porcentagem da bateria** (chave; revisto em 2026-12-18): ligada, a barra mostra o desenho com a **porcentagem dentro** (2026-12-19); desligada, **só o desenho**. Padrão: ligada. (A opção "só a porcentagem" saiu.)
 - **Wallpaper da tela de bloqueio**: o que aparece quando esta conta é escolhida no login e no bloqueio pós-login (seção 5). Padrão: `locked.raw`.
 - **Tema**: claro ou escuro.
-- **Cor da barra superior**: paleta de cores pré-definidas.
+- **Cor da barra superior**: paleta de cores pré-definidas. Padrão: a cor padrão `#008EB5` (2026-12-19; a preferência passou a se chamar `barra_cor`, e a antiga `cor_barra`, que guardava o branco, é ignorada).
 
 ### 9.4 Aplicativos
 - **Aplicativos instalados**: lista dos apps no sistema.
@@ -706,7 +702,7 @@ Menu principal, nesta ordem:
 
 ### 9.11 Aurium Update
 - **Não procura atualização ao entrar nesta tela** (revisto em 2026-12-18). A procura é feita **uma vez a cada boot**, assim que o Wi-Fi conecta: um pedido pequeno ao índice assinado (12.1), sem baixar nada.
-  - Se houver versão nova, aparece uma **bolinha amarela** na barra superior, ao lado da hora (seção 5). Ela some depois de instalar.
+  - Se houver versão nova, aparece o **ícone de download** na caixa de status da barra superior (seção 5); Enter nele abre esta tela. Ele some depois de instalar.
   - Opção **Procurar atualizações ao ligar** (chave; padrão: ligada). Desligada, só procura quando a pessoa pede.
   - **Buscar agora**: procura na hora.
   - Com versão nova, aparece **Baixar e instalar**, com a versão e as notas; o download segue a regra de memória dos downloads grandes (seção 6).
@@ -955,6 +951,7 @@ Regras comuns:
 - **Como baixa** (provisório, 2026-12-19): HTTPS direto do repositório público do projeto (`raw.githubusercontent.com/roothubsoftwares/Aurium/main/pacotes/...`). O firmware só confia na raiz **ISRG Root X1** (Let's Encrypt; a mesma do GitHub Pages, 12.1) e confere o **SHA-256** de cada arquivo, gravado no firmware (`firmware/src/core/pacotes.cpp`). Arquivo diferente ou incompleto é apagado. O arquivo baixa em `/cache/pacote.part` e só vai para o destino depois de conferido. [ABERTO: trocar pelo índice assinado (Ed25519) do `aurium.roothub.com.br`.]
   - Mudar um pacote exige mudar o hash no firmware. O `.gitattributes` impede o git de trocar as quebras de linha em `pacotes/`.
   - O TLS custa ~45 KB: medido 165 KB livres durante o download.
+  - **Com o repositório privado, o download falha** (o `raw.githubusercontent.com` só serve repositórios públicos): a tela mostra "Não foi possível baixar Français" e segue. Volta a funcionar com o repositório público ou com o `aurium.roothub.com.br`.
 - **Teste:** `previa atualizacao` no shell da serial espera o Wi-Fi das redes salvas e roda esta tela de novo (baixa e reinstala os itens).
 
 ## 11. Apps nativos da versão 1
@@ -1077,7 +1074,7 @@ Fluxo do Instalador de Pacotes:
   - Receita entra no CNPJ do mantenedor.
 
 ### 12.7 Distribuição e instalação do sistema
-- Repositório **público** no GitHub (público desde 2026-12-19, para o teste do passo 7 do setup); só o mantenedor faz push. Contribuições por fork + pull request. Branch `main` protegida.
+- Repositório **público** no GitHub (hoje **privado**: ficou público em 2026-12-19 só para o teste do passo 7 do setup e voltou a privado no mesmo dia); só o mantenedor faz push. Contribuições por fork + pull request. Branch `main` protegida.
 - Primeira instalação, sem programa da M5:
   - **ESP Web Tools**: página no GitHub Pages com botão "Instalar Aurium OS" (Chrome/Edge no computador, via Web Serial).
   - **M5Burner**: publicar lá também, o que faz o Aurium aparecer no catálogo do Launcher (bmorcelli).

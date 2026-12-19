@@ -35,7 +35,7 @@ FONTES = [
     ("roboto_22", 22, b"Regular", TEXTO),   # boas-vindas do setup (2026-12-19)
     ("poppins_12", 12, None, TEXTO),        # "auriumOS" das boas-vindas (Poppins Medium)
     ("roboto_m12", 12, b"Medium", TEXTO),   # títulos do setup e botões (Ok, Não, Pular...)
-    ("roboto_m8", 8, b"Medium", [ord(c) for c in "Fn"]),  # só o indicador "Fn" (6 px de altura)
+    ("roboto_m8", 8, b"Medium", [ord(c) for c in "Fn0123456789%-"]),  # só o indicador "Fn" (6 px de altura)
 ]
 
 WALLPAPERS = [
@@ -51,6 +51,20 @@ ICONES = [
     ("icone_idioma", "language.png", (50, 50), False),  # tela de idioma (2026-12-19)
     ("icone_aparelho", "M5 Cardputer.png", (51, 33), False),
     ("logo_a", "logo_a.png", (36, 36), False),  # tela de atualização do setup (2026-12-19)  # nome do equipamento (2026-12-19)
+]
+
+
+# Ícones com transparência da área de trabalho e da barra (img/Icon/, 2026-12-19): 4 bytes
+# de cabeçalho (largura, altura, 0, 0) e, por pixel, RGB565 big-endian + alfa (3 bytes). O
+# firmware mistura com o wallpaper (ou a cor da barra) na hora. nome, arquivo
+ICONES_ALFA = [
+    ("ic_launcher", "launcher11.png"),
+    ("ic_meu_m5", "MyPC.png"), ("ic_meu_m5_p", "MyPC9.png"),
+    ("ic_terminal", "Terminal.png"), ("ic_terminal_p", "Terminal9.png"),
+    ("ic_lixeira", "TrashClean.png"), ("ic_lixeira_p", "TrashClean9.png"),
+    ("ic_lixeira_cheia", "TrashFull.png"), ("ic_lixeira_cheia_p", "TrashFull9.png"),
+    ("ic_arquivos", "folderfull.png"), ("ic_arquivos_p", "folder9.png"),
+    ("ic_mais_apps", "MoreAppDashboard.png"),
 ]
 
 
@@ -73,7 +87,9 @@ MASCARAS = [
     ("pop_bloqueio", "block.svg", (32, 32)),
     ("pop_sucesso", "priority.svg", (32, 32)),
     ("pop_info", "info.svg", (33, 33)),
-    ("pop_fechar", "close_small.svg", (14, 14)),  # o X fica com ~6 px, como na referência
+    ("pop_fechar", "close_small.svg", (14, 14)),
+    ("ic_download", "Icon/download.svg", (11, 11)),  # barra: atualização disponível
+    ("ic_wifi", "Icon/wifiBar.svg", (11, 11)),       # barra: Wi-Fi conectado  # o X fica com ~6 px, como na referência
 ]
 
 
@@ -274,6 +290,16 @@ def gerar_icone(caminho: Path, tamanho: tuple[int, int], cortar: bool) -> bytes:
     return para_rgb565(img)
 
 
+def gerar_icone_alfa(caminho: Path) -> bytes:
+    img = Image.open(caminho).convert("RGBA")
+    w, h = img.size
+    saida = bytearray([w, h, 0, 0])
+    for r, g, b, a in img.getdata():
+        v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+        saida += bytes([v >> 8, v & 0xFF, a])
+    return bytes(saida)
+
+
 def escrever_cpp(nome: str, dados: bytes, origem: str) -> None:
     linhas = [
         f"// Gerado por tools/gerar_recursos.py a partir de {origem}. Não editar.",
@@ -310,6 +336,12 @@ def main() -> None:
         escrever_cpp(nome, dados, f"img/{arquivo} ({tamanho[0]}x{tamanho[1]})")
         nomes.append(nome)
         print(f"{nome}: {tamanho[0]}x{tamanho[1]}")
+
+    for nome, arquivo in ICONES_ALFA:
+        dados = gerar_icone_alfa(PROJETO / "img" / "Icon" / arquivo)
+        escrever_cpp(nome, dados, f"img/Icon/{arquivo} ({dados[0]}x{dados[1]}, com alfa)")
+        nomes.append(nome)
+        print(f"{nome}: {dados[0]}x{dados[1]} (alfa)")
 
     for nome, arquivo, tamanho, fundo in LOGOS:
         dados = gerar_logo(PROJETO / "img" / arquivo, tamanho, fundo)

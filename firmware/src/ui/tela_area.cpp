@@ -6,6 +6,8 @@
 #include "../core/contas.h"
 #include "../core/idioma.h"
 #include "../core/sistema.h"
+#include "../core/wifi.h"
+#include "../recursos/gerado/recursos.h"
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
 #include "../app/lua_app.h"
@@ -14,6 +16,9 @@
 #include "cores.h"
 #include "fundo.h"
 #include "icone.h"
+#include "icone_alfa.h"
+#include "icones_apps.h"
+#include "seletor.h"
 #include "popup.h"
 #include "tela_energia.h"
 #include "tela_tarefas.h"
@@ -32,10 +37,15 @@ using texto::Fonte;
 // Borda de seleção fina (9.7): escura no tema claro.
 constexpr uint16_t COR_FOCO = 0x3186;  // #333333
 
-// --- Carrossel ---------------------------------------------------------------------------
-struct Posicao { int x, y, tam; };
-constexpr Posicao ESQ = {23, 47, 42}, MEIO = {94, 42, 52}, DIR = {175, 47, 42};
-constexpr int NOME_CARROSSEL_Y = 100;
+// --- Área de trabalho (2026-12-19) --------------------------------------------------------
+// Três faixas: a barra (0 a 14), os ícones (15 a 114) e o nome do item em foco (115 a 134),
+// com o gradiente escuro nas últimas 25 linhas (fundo.h). Grade de 6 colunas x 3 linhas,
+// preenchida de cima para baixo, coluna por coluna; a última casa é a do "+".
+constexpr int AREA_COLS = 6, AREA_LINHAS = 3, AREA_CASAS = AREA_COLS * AREA_LINHAS;
+constexpr int AREA_CX[AREA_COLS] = {28, 66, 104, 142, 180, 218};
+constexpr int AREA_CY[AREA_LINHAS] = {32, 65, 98};
+constexpr int CASA_MAIS = AREA_CASAS - 1;
+constexpr int NOME_AREA_Y = 119;
 
 // --- Grade de todos os apps --------------------------------------------------------------
 constexpr int COLS = 3, LINHAS_VISIVEIS = 3, ICONE = 24;
@@ -51,16 +61,26 @@ constexpr int ENERGIA_X = 113, ENERGIA_Y = 18, ENERGIA_TAM = 14;
 constexpr int MENU_Y[4] = {36, 56, 76, 96};
 enum class Item { TrocarConta, Dormir, Desligar, Voltar };
 
-enum class Modo { Carrossel, Grade, Energia };
+enum class Modo { Area, Grade, Energia };
+
+// Onde está o foco na área de trabalho: nos ícones ou num grupo da barra (Tab).
+enum class Grupo { Icones, Launcher, Abertos, Status };
 
 struct Estado {
     int conta = 0;
     Fundo fundo;
-    Modo modo = Modo::Carrossel;
-    int sel = 0;          // app do meio do carrossel
+    Modo modo = Modo::Area;
+    // Área de trabalho
+    Grupo grupo = Grupo::Icones;
+    int casa = 0;          // casa da grade em foco (0 a 17)
+    int casas[AREA_CASAS]; // app em cada casa (-1 = vazia; a CASA_MAIS é o "+")
+    int idxAberto = 0, idxStatus = 0;
+    bool selArea = false;  // o seletor da área está desenhado
+    bool adicionar = false;  // a grade de todos os apps foi aberta pelo "+"
+    // Grade de todos os apps (Launcher)
     int foco = 0;         // app em foco na grade (ou ENERGIA)
     int topo = 0;         // primeira linha visível da grade
-    texto::Caixa nome;    // nome mostrado (carrossel ou grade)
+    texto::Caixa nome;    // nome mostrado
     Item itens[4];
     int nItens = 0;
     int focoMenu = 0;
@@ -68,6 +88,29 @@ struct Estado {
 };
 
 int n() { return apps::quantidade(); }
+
+const char* L3(const char* pt, const char* en, const char* es) {
+    const int i = idioma::indice();
+    return i == 0 ? pt : i == 2 ? es : en;
+}
+
+// Setas sem o Fn (2026-12-19): na área de trabalho não há caixa de texto.
+Tecla seta(const teclado::Evento& ev) {
+    if (ev.tipo != Tipo::Tecla) return Tecla::Nenhuma;
+    if (ev.tecla == Tecla::Caractere) {
+        switch (ev.c) {
+            case ';': case ':': return Tecla::Cima;
+            case '.': case '>': return Tecla::Baixo;
+            case ',': case '<': return Tecla::Esquerda;
+            case '/': case '?': return Tecla::Direita;
+        }
+        return Tecla::Nenhuma;
+    }
+    return ev.tecla;
+}
+bool ehEsc(const teclado::Evento& ev) {
+    return ev.ehEsc() || (ev.tipo == Tipo::Tecla && ev.tecla == Tecla::Caractere && ev.c == '`');
+}
 
 void borda(int x, int y, int w, int h, bool ligada, const Fundo& f) {
     // 9.7: borda fina (1 px) ou grossa (2 px, para fora) com a acessibilidade.
@@ -90,40 +133,170 @@ void apagarNome(Estado& e) {
 }
 
 // ---------------------------------------------------------------------------------------
-// Carrossel
+// Área de trabalho
 // ---------------------------------------------------------------------------------------
 
-void posicionar(const Estado& e, int& esq, int& dir) {
-    const int total = n();
-    esq = dir = -1;
-    if (total >= 3) {
-        esq = (e.sel - 1 + total) % total;
-        dir = (e.sel + 1) % total;
-    } else if (total == 2) {
-        // Com 2 apps, o outro aparece só do lado em que está na lista.
-        if (e.sel == 0) dir = 1;
-        else esq = 0;
+void montarCasas(Estado& e) {
+    for (int& c : e.casas) c = -1;
+    const config::Conta& c = config::conta();
+    int k = 0;
+    for (int i = 0; i < c.nArea && k < CASA_MAIS; i++) {
+        const int app = apps::procurar(c.area[i]);
+        if (app >= 0) e.casas[k++] = app;
+    }
+    e.casas[CASA_MAIS] = -2;  // o "+"
+    if (e.casas[e.casa] == -1) e.casa = 0;
+    if (e.casas[e.casa] == -1) e.casa = CASA_MAIS;
+}
+
+bool ocupada(const Estado& e, int casa) { return e.casas[casa] != -1; }
+int col(int casa) { return casa / AREA_LINHAS; }
+int lin(int casa) { return casa % AREA_LINHAS; }
+
+void desenharCasa(const Estado& e, int casa) {
+    const int cx = AREA_CX[col(casa)], cy = AREA_CY[lin(casa)];
+    if (casa == CASA_MAIS) {
+        icone_alfa::desenhar(ic_mais_apps, cx - icone_alfa::largura(ic_mais_apps) / 2,
+                             cy - icone_alfa::altura(ic_mais_apps) / 2, e.fundo);
+        return;
+    }
+    const int app = e.casas[casa];
+    if (app < 0) return;
+    const uint8_t* d = icones_apps::grande(apps::app(app).id);
+    if (d) icone_alfa::desenhar(d, cx - icone_alfa::largura(d) / 2, cy - icone_alfa::altura(d) / 2, e.fundo);
+    else icone::desenhar(app, cx - 12, cy - 12, ICONE);  // provisório: sem ícone de img/Icon/
+}
+
+// O seletor padrão (seção 5) fica 4 px antes do ícone, centrado na altura dele.
+int xIcone(int casa) { return AREA_CX[col(casa)] - 13; }
+
+void seletorArea(Estado& e, bool ligado) {
+    const int x = xIcone(e.casa), cy = AREA_CY[lin(e.casa)];
+    if (ligado) seletor::triangulo(x, cy);
+    else fundo::restaurar(e.fundo, x - seletor::RECUO, cy - seletor::ALTURA / 2 - 1, seletor::LARGURA + 1,
+                          seletor::ALTURA + 2);
+    e.selArea = ligado;
+}
+
+const char* nomeStatus(barra::Item it) {
+    switch (it) {
+        case barra::Item::Notificacao: return L3("Notificações", "Notifications", "Notificaciones");
+        case barra::Item::Atualizacao: return L3("Atualização do sistema", "System update", "Actualización del sistema");
+        case barra::Item::Wifi: return "Wi-Fi";
+        default: return "";
     }
 }
 
-void desenharSlot(const Estado& e, const Posicao& p, int app) {
-    if (app >= 0) icone::desenhar(app, p.x, p.y, p.tam);
-    else fundo::restaurar(e.fundo, p.x, p.y, p.tam, p.tam);
+int nStatus(barra::Item* it) { return barra::itensStatus(it, 3); }
+
+// Nome do item em foco, na faixa de baixo.
+void desenharNomeArea(Estado& e) {
+    const char* t = "";
+    char buf[48];
+    switch (e.grupo) {
+        case Grupo::Icones:
+            if (e.casa == CASA_MAIS) t = L3("Adicionar app", "Add app", "Añadir app");
+            else if (e.casas[e.casa] >= 0) t = apps::nome(e.casas[e.casa]);
+            break;
+        case Grupo::Launcher: t = L3("Lançador", "Launcher", "Lanzador"); break;
+        case Grupo::Abertos: {
+            const int app = apps::procurar(barra::aberto(e.idxAberto));
+            t = app >= 0 ? apps::nome(app) : barra::aberto(e.idxAberto);
+            break;
+        }
+        case Grupo::Status: {
+            barra::Item it[3];
+            const int k = nStatus(it);
+            if (e.idxStatus < k) {
+                t = nomeStatus(it[e.idxStatus]);
+                if (it[e.idxStatus] == barra::Item::Wifi && wifi::conectadaEm()) {
+                    snprintf(buf, sizeof(buf), "Wi-Fi: %s", wifi::conectadaEm());
+                    t = buf;
+                }
+            }
+            break;
+        }
+    }
+    if (!*t) { apagarNome(e); return; }
+    e.nome = texto::trocar(e.fundo, e.nome, Fonte::M12, t, 120, NOME_AREA_Y, cor::BRANCO, Alinha::Centro);
 }
 
-void desenharCarrossel(Estado& e) {
-    if (n() == 0) return;
-    int esq, dir;
-    posicionar(e, esq, dir);
-    desenharSlot(e, ESQ, esq);
-    desenharSlot(e, MEIO, e.sel);
-    desenharSlot(e, DIR, dir);
-    e.nome = texto::trocar(e.fundo, e.nome, Fonte::R12, apps::nome(e.sel), 120, NOME_CARROSSEL_Y, cor::BRANCO,
-                           Alinha::Centro);
+void focoBarra(const Estado& e) {
+    barra::Foco f;
+    switch (e.grupo) {
+        case Grupo::Launcher: f.item = barra::Item::Launcher; break;
+        case Grupo::Abertos: f.item = barra::Item::App; f.indice = e.idxAberto; break;
+        case Grupo::Status: {
+            barra::Item it[3];
+            const int k = nStatus(it);
+            if (e.idxStatus < k) f.item = it[e.idxStatus];
+            break;
+        }
+        default: break;
+    }
+    barra::definirFoco(f);
+}
+
+void desenharArea(Estado& e) {
+    montarCasas(e);
+    fundo::restaurar(e.fundo, 0, 15, 240, 120);
+    e.nome = {};
+    e.selArea = false;
+    for (int c = 0; c < AREA_CASAS; c++) desenharCasa(e, c);
+    if (e.grupo == Grupo::Icones) seletorArea(e, true);
+    focoBarra(e);
+    desenharNomeArea(e);
+}
+
+// Próxima casa ocupada na direção (dc, dl): a mais perto, preferindo a mesma linha/coluna.
+int vizinha(const Estado& e, int dc, int dl) {
+    const int c0 = col(e.casa), l0 = lin(e.casa);
+    int melhor = -1, custo = 1 << 30;
+    for (int c = 0; c < AREA_CASAS; c++) {
+        if (c == e.casa || !ocupada(e, c)) continue;
+        const int dcol = col(c) - c0, dlin = lin(c) - l0;
+        const int frente = dc ? dcol * dc : dlin * dl;
+        const int lado = dc ? abs(dlin) : abs(dcol);
+        if (frente <= 0) continue;
+        const int k = frente * 4 + lado * 5;
+        if (k < custo) { custo = k; melhor = c; }
+    }
+    return melhor;
+}
+
+void moverCasa(Estado& e, int nova) {
+    if (nova < 0 || nova == e.casa) return;
+    seletorArea(e, false);
+    e.casa = nova;
+    seletorArea(e, true);
+    desenharNomeArea(e);
+}
+
+void irGrupo(Estado& e, Grupo g) {
+    if (e.grupo == Grupo::Icones && g != Grupo::Icones) seletorArea(e, false);
+    e.grupo = g;
+    e.idxAberto = e.idxStatus = 0;
+    if (g == Grupo::Icones) seletorArea(e, true);
+    focoBarra(e);
+    desenharNomeArea(e);
+}
+
+// Tab: ícones → Launcher → apps abertos → caixa de status → ícones (pula os grupos vazios).
+void proximoGrupo(Estado& e) {
+    barra::Item it[3];
+    Grupo g = e.grupo;
+    for (int i = 0; i < 4; i++) {
+        g = g == Grupo::Icones ? Grupo::Launcher : g == Grupo::Launcher ? Grupo::Abertos
+          : g == Grupo::Abertos ? Grupo::Status : Grupo::Icones;
+        if (g == Grupo::Abertos && barra::quantidadeAbertos() == 0) continue;
+        if (g == Grupo::Status && nStatus(it) == 0) continue;
+        break;
+    }
+    irGrupo(e, g);
 }
 
 // ---------------------------------------------------------------------------------------
-// Grade
+// Grade de todos os apps (Launcher)
 // ---------------------------------------------------------------------------------------
 
 void desenharEnergiaIcone(const Estado& e) {
@@ -159,6 +332,7 @@ void desenharNomeGrade(Estado& e) {
 
 void desenharGrade(Estado& e) {
     fundo::restaurar(e.fundo, 0, 15, 240, 120);  // tudo abaixo da barra
+    e.selArea = false;
     e.nome = {};
     desenharEnergiaIcone(e);
     for (int l = 0; l < LINHAS_VISIVEIS; l++) {
@@ -232,6 +406,7 @@ void focoMenu(Estado& e, bool ligado) {
 
 void desenharMenu(Estado& e) {
     fundo::restaurar(e.fundo, 0, 15, 240, 120);
+    e.selArea = false;
     e.nome = {};
     e.nItens = 0;
     if (contas::quantidade() > 1) e.itens[e.nItens++] = Item::TrocarConta;  // some com 1 conta
@@ -249,11 +424,12 @@ void desenharMenu(Estado& e) {
 // ---------------------------------------------------------------------------------------
 
 void desenharTudo(Estado& e) {
+    if (e.modo != Modo::Area) barra::definirFoco({});
     fundo::desenhar(e.fundo);
     barra::desenhar();
     e.nome = {};
     switch (e.modo) {
-        case Modo::Carrossel: desenharCarrossel(e); break;
+        case Modo::Area: desenharArea(e); break;
         case Modo::Grade: desenharGrade(e); break;
         case Modo::Energia: desenharMenu(e); break;
     }
@@ -261,10 +437,10 @@ void desenharTudo(Estado& e) {
 
 void irPara(Estado& e, Modo m) {
     e.modo = m;
-    if (m == Modo::Carrossel) {
-        fundo::restaurar(e.fundo, 0, 15, 240, 120);
-        e.nome = {};
-        desenharCarrossel(e);
+    if (m != Modo::Area) barra::definirFoco({});
+    if (m == Modo::Area) {
+        e.adicionar = false;
+        desenharArea(e);
     } else if (m == Modo::Grade) {
         desenharGrade(e);
     } else {
@@ -272,17 +448,49 @@ void irPara(Estado& e, Modo m) {
     }
 }
 
+// Grade de todos os apps (Launcher). Pelo "+", o Enter põe o app na área de trabalho.
+void abrirGrade(Estado& e, bool adicionar) {
+    e.foco = 0;
+    e.topo = 0;
+    e.grupo = Grupo::Icones;
+    irPara(e, Modo::Grade);
+    e.adicionar = adicionar;
+}
+
+void adicionarNaArea(Estado& e, int app) {
+    config::Conta& c = config::conta();
+    const char* id = apps::app(app).id;
+    for (int i = 0; i < c.nArea; i++)
+        if (!strcmp(c.area[i], id)) { irPara(e, Modo::Area); return; }  // já está
+    if (c.nArea >= config::Conta::MAX_AREA || c.nArea >= CASA_MAIS) {
+        popup::mostrar(popup::Categoria::Erro, L3("Área de trabalho", "Desktop", "Escritorio"),
+                       L3("Não cabe mais nenhum app.", "There is no room for another app.",
+                          "No cabe ninguna app más."));
+        e.modo = Modo::Area;
+        desenharTudo(e);
+        return;
+    }
+    strlcpy(c.area[c.nArea++], id, sizeof(c.area[0]));
+    config::salvarConta();
+    Serial.printf("[area] %s adicionado a area de trabalho\n", id);
+    montarCasas(e);
+    for (int k = 0; k < CASA_MAIS; k++)
+        if (e.casas[k] == app) e.casa = k;
+    irPara(e, Modo::Area);
+}
+
 bool g_bloquear = false;  // as Configurações pediram para bloquear (Opt + L ou tempo sem uso)
 
-void abrirConfiguracoes(Estado& e) {
-    g_bloquear = configuracoes::executar(e.conta) == configuracoes::Saida::Bloquear;
+void abrirConfiguracoes(Estado& e, int direto = -1) {
+    barra::definirFoco({});
+    barra::definirAppNaTela("configuracoes");
+    g_bloquear = configuracoes::executar(e.conta, direto) == configuracoes::Saida::Bloquear;
+    barra::definirAppNaTela(nullptr);
     apps::recarregar();  // o modo desenvolvedor pode ter mudado
-    if (e.sel >= apps::quantidade()) e.sel = 0;
     if (e.foco >= apps::quantidade()) e.foco = 0;
     // O fundo, o tema, a borda e o idioma podem ter mudado.
     e.fundo = fundo::dePreferencia(config::conta().fundoArea, fundo::areaDeTrabalhoPadrao());
-    for (int i = 0; i < apps::quantidade(); i++)
-        if (!strcmp(apps::app(i).id, "configuracoes") && e.modo == Modo::Carrossel) e.sel = i;
+    e.fundo.gradiente = true;
     if (!g_bloquear) desenharTudo(e);
 }
 
@@ -292,8 +500,11 @@ void abrirConfiguracoes(Estado& e) {
 void rodarLua(Estado& e, const char* primeiro) {
     char atual[24];
     strlcpy(atual, primeiro, sizeof(atual));
+    barra::definirFoco({});
     for (;;) {
+        barra::definirAppNaTela(atual);
         const lua_app::Saida s = lua_app::executar(atual, e.conta);
+        barra::definirAppNaTela(nullptr);
         if (s == lua_app::Saida::Bloquear) { g_bloquear = true; return; }
         if (s != lua_app::Saida::Tarefas && s != lua_app::Saida::TrocaRapida) break;
         char escolhido[24] = "";
@@ -305,16 +516,19 @@ void rodarLua(Estado& e, const char* primeiro) {
         // Voltar: de volta ao app de origem, se ele não foi fechado na Visão de tarefas.
         if (!lua_app::suspenso(atual, e.conta)) break;
     }
+    e.modo = Modo::Area;
+    e.grupo = Grupo::Icones;
     desenharTudo(e);
 }
 
 // Visão de tarefas ou troca rápida chamada da própria área de trabalho.
 void abrirTarefas(Estado& e, bool rapida) {
+    barra::definirFoco({});
     char escolhido[24] = "";
     const auto a = tela_tarefas::executar(e.conta, rapida, false, escolhido, sizeof(escolhido));
     if (a == tela_tarefas::Acao::Bloquear) { g_bloquear = true; return; }
     if (a == tela_tarefas::Acao::Abrir) { rodarLua(e, escolhido); return; }
-    if (a == tela_tarefas::Acao::AreaDeTrabalho && e.modo != Modo::Carrossel) e.modo = Modo::Carrossel;
+    if (a == tela_tarefas::Acao::AreaDeTrabalho) e.modo = Modo::Area;
     desenharTudo(e);
 }
 
@@ -328,8 +542,72 @@ void abrirApp(Estado& e, int app) {
         return;
     }
     // PROVISÓRIO: os outros apps ainda não existem.
+    barra::definirFoco({});
     popup::mostrar(popup::Categoria::Erro, apps::nome(app), idioma::tr(idioma::T::AppEmConstrucao));
     desenharTudo(e);
+}
+
+// Enter no item da barra em foco.
+void enterBarra(Estado& e) {
+    if (e.grupo == Grupo::Launcher) { abrirGrade(e, false); return; }
+    if (e.grupo == Grupo::Abertos) {
+        const char* id = barra::aberto(e.idxAberto);
+        if (!strcmp(id, "configuracoes")) { abrirConfiguracoes(e); return; }
+        char copia[24];
+        strlcpy(copia, id, sizeof(copia));
+        if (copia[0]) rodarLua(e, copia);
+        return;
+    }
+    barra::Item it[3];
+    const int k = nStatus(it);
+    if (e.idxStatus >= k) return;
+    switch (it[e.idxStatus]) {
+        case barra::Item::Notificacao:
+            // PROVISÓRIO: a lista de notificações (Opt + N) ainda não existe; abrir marca
+            // todas como lidas e a bolinha some.
+            barra::definirNotificacao(false);
+            Serial.println("[area] notificacoes lidas (a lista ainda nao existe)");
+            e.idxStatus = 0;
+            irGrupo(e, nStatus(it) ? Grupo::Status : Grupo::Icones);
+            break;
+        case barra::Item::Atualizacao: abrirConfiguracoes(e, configuracoes::ITEM_UPDATE); break;
+        case barra::Item::Wifi: abrirConfiguracoes(e, configuracoes::ITEM_WIFI); break;
+        default: break;
+    }
+}
+
+void teclaArea(Estado& e, const teclado::Evento& ev) {
+    const Tecla t = seta(ev);
+    if (ev.tipo == Tipo::Tecla && ev.tecla == Tecla::Tab && !ev.alt) { proximoGrupo(e); return; }
+    if (e.grupo == Grupo::Icones) {
+        switch (t) {
+            case Tecla::Cima: moverCasa(e, vizinha(e, 0, -1)); break;
+            case Tecla::Baixo: moverCasa(e, vizinha(e, 0, 1)); break;
+            case Tecla::Esquerda: moverCasa(e, vizinha(e, -1, 0)); break;
+            case Tecla::Direita: moverCasa(e, vizinha(e, 1, 0)); break;
+            case Tecla::Enter:
+                if (e.casa == CASA_MAIS) abrirGrade(e, true);
+                else if (e.casas[e.casa] >= 0) abrirApp(e, e.casas[e.casa]);
+                break;
+            default: break;
+        }
+        return;
+    }
+    if (ehEsc(ev) || (ev.tipo == Tipo::Tecla && ev.tecla == Tecla::Del)) { irGrupo(e, Grupo::Icones); return; }
+    if (t == Tecla::Enter) { enterBarra(e); return; }
+    if (t == Tecla::Baixo) { irGrupo(e, Grupo::Icones); return; }
+    if (t != Tecla::Esquerda && t != Tecla::Direita) return;
+    const int d = t == Tecla::Direita ? 1 : -1;
+    if (e.grupo == Grupo::Abertos) {
+        const int k = barra::quantidadeAbertos(), novo = e.idxAberto + d;
+        if (novo >= 0 && novo < k) e.idxAberto = novo;
+    } else if (e.grupo == Grupo::Status) {
+        barra::Item it[3];
+        const int k = nStatus(it), novo = e.idxStatus + d;
+        if (novo >= 0 && novo < k) e.idxStatus = novo;
+    }
+    focoBarra(e);
+    desenharNomeArea(e);
 }
 
 }  // namespace
@@ -340,23 +618,31 @@ Saida executar(int& conta) {
     apps::recarregar();
     e.conta = conta;
     e.fundo = fundo::dePreferencia(config::conta().fundoArea, fundo::areaDeTrabalhoPadrao());  // 9.3
+    e.fundo.gradiente = true;
+    e.casa = 0;
     desenharTudo(e);
 
     for (;;) {
         sistema::tick();
         if (sistema::bloqueioPendente()) {
             Serial.println("[sistema] bloqueado (tela apagou)");
+            barra::definirFoco({});
             return Saida::Bloquear;
         }
         barra::atualizar();
+        // O Wi-Fi pode cair (ou a atualização sumir) com o foco na caixa de status.
+        if (e.modo == Modo::Area && e.grupo == Grupo::Status) {
+            barra::Item it[3];
+            if (e.idxStatus >= nStatus(it)) irGrupo(e, Grupo::Icones);
+        }
 
         conta = e.conta;
-        if (g_bloquear) return Saida::Bloquear;
+        if (g_bloquear) { barra::definirFoco({}); return Saida::Bloquear; }
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
-            // Atalhos do sistema que já existem.
             // Opt + I na área de trabalho: ajuda do sistema, com a lista de atalhos.
             if (ev.tipo == Tipo::Atalho && ev.c == 'i') {
+                barra::definirFoco({});
                 teclado::Evento outro;
                 const bool tem = ajuda::doSistema(&outro);
                 desenharTudo(e);
@@ -366,9 +652,13 @@ Saida executar(int& conta) {
             if (ev.tipo == Tipo::Atalho) {
                 if (ev.c == 'l') {
                     Serial.println("[sistema] bloqueado (Opt + L)");
+                    barra::definirFoco({});
                     return Saida::Bloquear;
                 }
-                if (ev.c == 'h' && e.modo != Modo::Carrossel) irPara(e, Modo::Carrossel);
+                if (ev.c == 'h') {
+                    e.grupo = Grupo::Icones;
+                    irPara(e, Modo::Area);
+                }
                 if (ev.c == 's') abrirConfiguracoes(e);  // Opt + S
                 if (ev.tecla == Tecla::Espaco) abrirTarefas(e, false);  // Opt + Espaço
                 if (g_bloquear) { conta = e.conta; return Saida::Bloquear; }
@@ -385,53 +675,48 @@ Saida executar(int& conta) {
             }
 
             switch (e.modo) {
-                case Modo::Carrossel:
+                case Modo::Area:
                     // Na área de trabalho, o toque no Opt abre a lista de todos os apps.
-                    if (ev.tipo == Tipo::ToqueOpt || ev.tecla == Tecla::Baixo) {
-                        e.foco = e.sel;
-                        e.topo = 0;
-                        if (e.foco / COLS >= LINHAS_VISIVEIS) e.topo = e.foco / COLS - LINHAS_VISIVEIS + 1;
-                        irPara(e, Modo::Grade);
-                    } else if (n() > 1 && (ev.tecla == Tecla::Esquerda || ev.tecla == Tecla::Direita)) {
-                        e.sel = (e.sel + (ev.tecla == Tecla::Direita ? 1 : n() - 1)) % n();
-                        desenharCarrossel(e);
-                    } else if (ev.tecla == Tecla::Enter && n() > 0) {
-                        abrirApp(e, e.sel);
-                    }
+                    if (ev.tipo == Tipo::ToqueOpt) abrirGrade(e, false);
+                    else teclaArea(e, ev);
                     break;
 
-                case Modo::Grade:
+                case Modo::Grade: {
                     if (ev.tipo != Tipo::Tecla) break;
-                    if (ev.ehEsc() || ev.tecla == Tecla::Del) {
-                        if (e.foco != ENERGIA) e.sel = e.foco;
-                        irPara(e, Modo::Carrossel);
-                    } else if (ev.tecla == Tecla::Enter) {
+                    const Tecla t = seta(ev);
+                    if (ehEsc(ev) || ev.tecla == Tecla::Del) {
+                        irPara(e, Modo::Area);
+                    } else if (t == Tecla::Enter) {
                         if (e.foco == ENERGIA) irPara(e, Modo::Energia);
+                        else if (e.adicionar) adicionarNaArea(e, e.foco);
                         else abrirApp(e, e.foco);
-                    } else {
-                        teclaGrade(e, ev.tecla);
+                    } else if (t != Tecla::Nenhuma) {
+                        teclaGrade(e, t);
                     }
                     break;
+                }
 
-                case Modo::Energia:
+                case Modo::Energia: {
                     if (ev.tipo != Tipo::Tecla) break;
-                    if (ev.ehEsc() || ev.tecla == Tecla::Del) {
+                    const Tecla t = seta(ev);
+                    if (ehEsc(ev) || ev.tecla == Tecla::Del) {
                         irPara(e, Modo::Grade);
-                    } else if (ev.tecla == Tecla::Cima && e.focoMenu > 0) {
+                    } else if (t == Tecla::Cima && e.focoMenu > 0) {
                         focoMenu(e, false); e.focoMenu--; focoMenu(e, true);
-                    } else if (ev.tecla == Tecla::Baixo && e.focoMenu < e.nItens - 1) {
+                    } else if (t == Tecla::Baixo && e.focoMenu < e.nItens - 1) {
                         focoMenu(e, false); e.focoMenu++; focoMenu(e, true);
-                    } else if (ev.tecla == Tecla::Enter) {
+                    } else if (t == Tecla::Enter) {
                         // Sem apps abertos ainda: o aviso "Tudo o que estiver aberto será
                         // salvo" não aparece (seção 5: sem nada aberto, não aparece).
                         switch (e.itens[e.focoMenu]) {
-                            case Item::TrocarConta: return Saida::TrocarConta;
+                            case Item::TrocarConta: barra::definirFoco({}); return Saida::TrocarConta;
                             case Item::Dormir: tela_energia::dormir();
                             case Item::Desligar: tela_energia::desligar();
                             case Item::Voltar: irPara(e, Modo::Grade); break;
                         }
                     }
                     break;
+                }
             }
         }
     }

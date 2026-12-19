@@ -9,3 +9,6 @@ firmware/tools/contas_teste.txt
 # Imagens com marca-d'água do Dreamstime, sem licença para distribuir (CLAUDE.md, seção 14)
 img/perfil.png
 img/avatar-aves-*.webp
+
+# Espelho da tela: o programa do PC (M5Remote) fica num repositório próprio
+firmware/tools/m5remote/
