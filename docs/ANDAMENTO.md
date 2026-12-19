@@ -18,7 +18,7 @@ O Aurium já liga, faz o setup completo, entra em contas com senha, tem área de
 | 17–18/12 | Especificação de todas as telas a partir dos protótipos: boot, login, bloqueio, área de trabalho, setup, desligar/dormir, pop-up, Configurações. |
 | 18/12 | **Começo do firmware** (`firmware/`), versões 0.0.1 a 0.0.6: HAL, teclado, SD, shell serial, fontes Roboto, contas com senha, pop-up, barra, bloqueio, área de trabalho, setup, Configurações e o motor Lua. |
 | 18–19/12 | Visão de tarefas, Alt + Tab, ajuda Opt + I. Achado e corrigido o reinício sozinho com a USB parada. |
-| 19/12 | Repositório no GitHub (privado), LICENSE e README. Redesenho do boot, do setup inteiro e do pop-up. Pacote de idioma francês e tela de atualização do setup. Área de trabalho nova (grade 6×3) e barra superior nova. Segurança de rede e USB. Wi-Fi e procura de atualização no boot. **Aurium Remote** (acesso pela internet, nos dois sentidos). Começo da janela de pastas / Meu M5. |
+| 19/12 | Repositório no GitHub (privado), LICENSE e README. Redesenho do boot, do setup inteiro e do pop-up. Pacote de idioma francês e tela de atualização do setup. Área de trabalho nova (grade 6×3) e barra superior nova. Segurança de rede e USB. Wi-Fi e procura de atualização no boot. **Aurium Remote** (acesso pela internet, nos dois sentidos). Janela de pastas (Meu M5 e Arquivos) com Minimizar. |
 
 ## O que já funciona no aparelho
 
@@ -101,7 +101,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - Bloco fixo de RAM para o TLS e para o Bluetooth.
 
 **Apps nativos (seção 11)**
-- Arquivos e Meu M5 (janela de pastas em andamento, sem commit), Lixeira, Terminal no aparelho, Editor de texto, Gravador, Gerenciador de tarefas, Instalador de Pacotes, Loja.
+- Arquivos e Meu M5 completos (a janela de pastas com Minimizar já existe; faltam as operações com arquivos), Lixeira, Terminal no aparelho, Editor de texto, Gravador, Gerenciador de tarefas, Instalador de Pacotes, Loja.
 
 **Configurações**
 - Bluetooth, opções por app, Buscar agora, Gerenciador de tarefas, Armazenamento USB, foto da conta, Tamanho do texto (a escolha é salva, mas não muda a tela).
@@ -111,7 +111,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 
 ## Pendências e riscos abertos
 
-- **Trabalho sem commit agora:** ícones e máscaras da janela de pastas, Meu M5 e Arquivos (`ic_*`, `jan_*`), mudanças do M5 acessando o PC em `m5remote.*` e `app_remote.cpp`, e o README do M5Remote, que ainda diz que o Cardputer não acessa o PC.
+- **M5Remote:** o README do repositório M5Remote ainda diz que o Cardputer não acessa o PC.
 - **Repositório privado:** o download do francês e o ícone de atualização só funcionam com o repositório público ou com o `aurium.roothub.com.br` (falta o CNAME no DNS).
 - **Aurium Remote:** falta criptografia de ponta a ponta (o servidor vê a tela e as teclas) e passar a ligação por `rede::conferirDestino`; trocar o `workers.dev` pelo domínio próprio.
 - **Segurança física:** criptografia da flash + Secure Boot são irreversíveis (queimam eFuses): decisão do mantenedor antes da primeira versão pública.
