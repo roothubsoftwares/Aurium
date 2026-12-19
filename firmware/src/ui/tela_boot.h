@@ -14,6 +14,7 @@ void animar();
 
 // Mantém a tela até completar o tempo mínimo de 3 s desde mostrar(), animando.
 void esperarMinimo();
+bool minimoCumprido();  // já passaram os 3 s mínimos
 
 // Fundo + logo, sem os pontos (usado também por Desligar, Dormir e downloads).
 void desenharFundoELogo();

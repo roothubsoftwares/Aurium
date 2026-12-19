@@ -143,8 +143,19 @@ void executar(char* linha) {
     if (arg) { *arg++ = 0; while (*arg == ' ') arg++; }
     if (!*linha) return;
 
+    // Segurança (2026-12-19): quem está do outro lado do cabo pode ser um PC qualquer (ou um
+    // programa malicioso nele). Fora do modo desenvolvedor, que só um administrador liga no
+    // próprio aparelho, valem só os comandos que leem o estado geral, sem arquivos nem contas.
+    static const char* const LIVRES[] = {"help", "ver", "free", "uptime", "df", "reboot"};
+    bool livre = false;
+    for (const char* c : LIVRES) livre = livre || !strcmp(linha, c);
+    if (!livre && !config::aparelho().modoDesenvolvedor) {
+        Serial.printf("%s: so com o modo desenvolvedor ligado (Configuracoes > Sistema)\n", linha);
+        return;
+    }
+
     if (!strcmp(linha, "help")) {
-        Serial.println("comandos: help ver free uptime df ls [pasta] cat <arquivo> data contas conta-criar conta-apagar fabrica arq-abrir arq-b64 arq-fechar rm m5remote [on|off] reboot");
+        Serial.println("comandos: help ver free uptime df (os outros so com o modo desenvolvedor:) ls [pasta] cat <arquivo> data contas conta-criar conta-apagar fabrica arq-abrir arq-b64 arq-fechar rm m5remote [on|off] reboot");
     } else if (!strcmp(linha, "ver")) {
         Serial.printf("Aurium OS %s (build %s %s) em %s\n", AURIUM_VERSAO, __DATE__, __TIME__,
                       hal::nomeModelo());
@@ -176,11 +187,6 @@ void executar(char* linha) {
         cmdContas();
     } else if (!strcmp(linha, "conta-criar")) {
         cmdCriarConta(arg);
-    } else if (!strcmp(linha, "conta-testar")) {
-        char* num = proximoArg(arg);
-        char* senha = proximoArg(arg);
-        if (!num) { Serial.println("uso: conta-testar <numero> <senha>"); return; }
-        Serial.printf("conta-testar: %s\n", contas::conferirSenha(atoi(num), senha ? senha : "") ? "certa" : "errada");
     } else if (!strcmp(linha, "conta-apagar")) {
         if (!arg || !*arg) { Serial.println("uso: conta-apagar <numero>"); return; }
         if (contas::apagar(atoi(arg))) cmdContas();

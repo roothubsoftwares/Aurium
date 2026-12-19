@@ -1,4 +1,5 @@
 #include "wifi.h"
+#include "rede.h"
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -291,19 +292,37 @@ bool fusoPorIp(char* zona, unsigned tam, int& minutosUtc) {
     WiFiClient cli;
     cli.setTimeout(3);
     bool ok = false;
-    if (cli.connect("ip-api.com", 80, 3000)) {
+    // Sem TLS, qualquer um no caminho pode trocar a resposta: ela é só uma sugestão, lida
+    // com tamanho limitado e conferida (o fuso precisa estar na tabela do firmware).
+    if (cli.connect("ip-api.com", 80, 3000) && rede::conferirDestino(cli, "ip-api")) {
         cli.print("GET /json/?fields=status,timezone,offset HTTP/1.0\r\nHost: ip-api.com\r\n"
                   "Connection: close\r\n\r\n");
-        if (cli.find("\r\n\r\n")) {  // pula o cabeçalho
-            JsonDocument doc;
-            if (!deserializeJson(doc, cli) && doc["status"] == "success") {
-                strlcpy(zona, doc["timezone"] | "", tam);
-                minutosUtc = (doc["offset"] | 0) / 60;
-                ok = zona[0] != 0;
-            }
+        char linha[200];
+        bool cab = rede::lerLinha(cli, linha, sizeof(linha)) && strstr(linha, " 200");
+        for (int k = 0; cab && k < 32; k++) {
+            if (!rede::lerLinha(cli, linha, sizeof(linha))) { cab = false; break; }
+            if (!linha[0]) break;
         }
-        cli.stop();
+        char corpo[256];
+        size_t n = 0;
+        const uint32_t t0 = millis();
+        while (cab && n < sizeof(corpo) - 1 && (cli.connected() || cli.available()) && millis() - t0 < 3000) {
+            const int c = cli.read();
+            if (c < 0) { delay(2); continue; }
+            corpo[n++] = (char)c;
+        }
+        corpo[n] = 0;
+        JsonDocument doc;
+        if (cab && !deserializeJson(doc, corpo) && doc["status"] == "success") {
+            strlcpy(zona, doc["timezone"] | "", tam);
+            minutosUtc = (doc["offset"] | 0) / 60;
+            ok = zona[0] != 0 && minutosUtc >= -12 * 60 && minutosUtc <= 14 * 60;
+            for (const char* p = zona; ok && *p; p++)
+                ok = isalnum((unsigned char)*p) || *p == '/' || *p == '_' || *p == '-' || *p == '+';
+            if (!ok) zona[0] = 0;
+        }
     }
+    cli.stop();
     Serial.printf("[wifi] fuso pelo IP: %s\n", ok ? zona : "sem resposta");
     return ok;
 }

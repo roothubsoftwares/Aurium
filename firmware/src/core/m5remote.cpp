@@ -8,6 +8,7 @@
 #include "../hal/teclado.h"
 #include "config.h"
 #include "memoria.h"
+#include "rede.h"
 #include "wifi.h"
 
 #ifndef AURIUM_M5REMOTE
@@ -79,6 +80,13 @@ bool enviar(const void* dados, size_t n) {
 void aceitarCliente() {
     WiFiClient novo = g_servidor.available();
     if (!novo) return;
+    // Só da mesma sub-rede: nada que venha de fora da rede local (porta aberta no roteador,
+    // VPN, outro segmento).
+    if (!rede::mesmaSubrede(novo.remoteIP())) {
+        Serial.printf("[m5remote] recusado: %s nao e da rede local\n", novo.remoteIP().toString().c_str());
+        novo.stop();
+        return;
+    }
     if (g_cliente && g_cliente.connected()) {  // um por vez: o novo toma o lugar
         Serial.println("[m5remote] outro cliente chegou; trocando");
         g_cliente.stop();
@@ -185,7 +193,8 @@ bool clienteConectado() { return g_cliente && g_cliente.connected(); }
 
 void atualizar() {
     if (!g_ligado) return;
-    if (wifi::estado() != wifi::Estado::Conectado) {
+    // Só com o modo desenvolvedor (12.3), que só um administrador liga no aparelho.
+    if (wifi::estado() != wifi::Estado::Conectado || !config::aparelho().modoDesenvolvedor) {
         if (g_servidorAberto) fecharServidor();
         return;
     }

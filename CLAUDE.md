@@ -26,7 +26,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 - Loop autônomo: compilar → gravar → ler o log da serial → corrigir → repetir.
 - O Claude Code **não enxerga a tela nem aperta teclas**. Quando o resultado depender disso, pedir ao usuário para olhar e descrever, com uma pergunta objetiva.
 - Todo build deve imprimir na serial: heap livre, maior bloco livre e a menor marca de heap (ver seção 6).
-- **M5Remote: espelho da tela e controle pela Wi-Fi** (2026-12-19; estilo TeamViewer; só para desenvolvimento, **sem senha nem criptografia**, exceção às regras de segurança aceita pelo mantenedor para acelerar o trabalho): `firmware/src/core/m5remote.cpp` lê a tela pela SPI em faixas de 8 linhas e manda só as que mudaram (TCP 5151; anúncio UDP 5150). No PC (programa num repositório próprio, fora do Aurium; a pasta `firmware/tools/m5remote/` fica no `.gitignore`): `python firmware/tools/m5remote/m5remote.py [ip]` mostra o Cardputer desenhado com a tela ao vivo (~2" de diagonal; a roda do mouse muda o tamanho). Liga com `-DAURIUM_M5REMOTE=1` e `m5remote on|off` na serial. **Controle pelo PC** (2026-12-19): as teclas do PC e os cliques nas teclas da imagem entram na matriz do teclado como se fossem apertadas no aparelho (`teclado::remota`), então o Fn fixado, o toque no Opt e o Enter segurado funcionam iguais. Setas = Fn + ; . , /, Esc = Fn + `, F1 = Fn, Alt esquerdo ou F2 = Opt, F3 = Alt. **Tirar ou pôr autenticação antes de qualquer versão pública.**
+- **M5Remote: espelho da tela e controle pela Wi-Fi** (2026-12-19; estilo TeamViewer; só para desenvolvimento, **sem senha nem criptografia**, exceção às regras de segurança aceita pelo mantenedor para acelerar o trabalho): `firmware/src/core/m5remote.cpp` lê a tela pela SPI em faixas de 8 linhas e manda só as que mudaram (TCP 5151; anúncio UDP 5150). No PC (programa num repositório próprio, fora do Aurium; a pasta `firmware/tools/m5remote/` fica no `.gitignore`): `python firmware/tools/m5remote/m5remote.py [ip]` mostra o Cardputer desenhado com a tela ao vivo (~2" de diagonal; a roda do mouse muda o tamanho). Liga com `-DAURIUM_M5REMOTE=1` e `m5remote on|off` na serial. **Controle pelo PC** (2026-12-19): as teclas do PC e os cliques nas teclas da imagem entram na matriz do teclado como se fossem apertadas no aparelho (`teclado::remota`), então o Fn fixado, o toque no Opt e o Enter segurado funcionam iguais. Setas = Fn + ; . , /, Esc = Fn + `, F1 = Fn, Alt esquerdo ou F2 = Opt, F3 = Alt. **Tirar ou pôr autenticação antes de qualquer versão pública.** **Limites aplicados em 2026-12-19:** só funciona com o **modo desenvolvedor** ligado (12.3) e só aceita PCs da **mesma sub-rede** (endereço privado); conexões de fora da rede local são recusadas. [ABERTO: pareamento + criptografia, que exige mudar o programa do PC.]
 
 ## 4. Arquitetura
 
@@ -151,6 +151,10 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 ### Tela de carregamento (boot) (definida em 2026-12-17)
 - Aparece ao ligar, do início do boot até o sistema estar pronto (depois vem a tela de bloqueio, abaixo, ou o setup, seção 10).
 - **Tempo mínimo de 3 s:** se o sistema carregar em menos de 3 s, a tela fica até completar 3 s. Se demorar mais, fica até o sistema ficar pronto.
+- **O que o sistema já faz durante esta tela** (2026-12-19; o boot não espera por nada disso):
+  - **Wi-Fi:** se ficou ligado da última vez (9.2), começa a buscar e a conectar na rede salva ao alcance. Os 3 s mínimos servem para a conexão ir andando; medido: busca durante a tela, conectado ~1 s depois dela.
+  - **Aurium Update (9.11):** uma tarefa à parte espera o Wi-Fi (até 2 min) e procura **uma vez** se há versão nova. Não abre nenhuma tela: se houver, só liga o **ícone de download** da barra, que já aparece na área de trabalho. No setup (sem contas) não roda, porque o passo 7 cuida disso.
+  - **Bluetooth com o celular:** [ABERTO: a pilha Bluetooth ainda não existe no firmware, só nas provas de conceito de `poc/`. Quando existir, o boot reconecta o celular se ele ficou conectado da última vez e "Receber mensagens do celular" estiver ligada (9.1).]
 - **Layout** (revisto em 2026-12-19, a partir de uma imagem de referência; aprovado no aparelho). Coordenadas na tela 240×135:
 
   | Elemento | Geometria | Cor (RGB888 → RGB565) |
@@ -437,6 +441,22 @@ Um só desenho para todos os avisos do sistema e dos apps. O app (ou o sistema) 
   - Vale igual no aparelho e no simulador (12.5).
 - O SD **não** é usado como memória virtual (lento e se desgasta). Ele serve para arquivos, cache e estados salvos.
 
+## 6.1 Segurança de rede e USB (aplicada em 2026-12-19)
+
+Objetivo: o aparelho não pode ser invadido pela rede nem servir de ponte para a rede local ou para o PC ligado nele.
+
+- **Nada escuta na rede**, exceto o M5Remote (seção 3), que só abre com o modo desenvolvedor e só aceita a mesma sub-rede. O Wi-Fi fica só em modo estação (sem ponto de acesso), e não há mDNS, UPnP nem servidor HTTP.
+- **Pedidos que saem só vão para a internet** (`firmware/src/core/rede.h`): depois de conectar, o sistema confere o IP de verdade da conexão e derruba se for da rede local (privado, loopback, link-local, CGNAT, multicast, reservado). Isso barra também o "DNS rebinding" (um nome público que resolve para o roteador ou o PC). **Toda API de rede futura (a permissão `net` dos apps) tem que passar por aí.** Acesso à rede local, se um dia existir, será uma permissão separada.
+- **Respostas de servidores têm tamanho limitado:** linhas de cabeçalho de até 256 bytes, até 48 linhas, corpo com o máximo do item (`pacotes.cpp`) ou 256 bytes (ip-api). Um servidor ou alguém no meio do caminho não consegue encher a RAM.
+- **Downloads:** HTTPS só com a raiz ISRG Root X1, hostname conferido pelo TLS, SHA-256 gravado no firmware, sem seguir redirecionamentos. O **ip-api** é HTTP sem TLS: a resposta é só uma sugestão, e o fuso tem que estar na tabela do firmware (caracteres e deslocamento conferidos).
+- **NTP** não é autenticado: alguém na rede pode atrasar ou adiantar a hora. Nada de segurança depende da hora por enquanto (licenças e certificados com validade terão de levar isso em conta).
+- **Shell pela USB:** quem está do outro lado do cabo pode ser qualquer PC, ou um programa malicioso nele. **Fora do modo desenvolvedor**, só `help`, `ver`, `free`, `uptime`, `df` e `reboot`. Arquivos, contas, `fabrica`, `previa`, `popup`, `barra`, `data` e `m5remote` exigem o modo desenvolvedor, que só um administrador liga no próprio aparelho. O `conta-testar` (que conferia senhas pela serial e permitia tentar sem limite) **saiu**.
+- **O aparelho não ataca o PC pela USB:** o firmware usa só a serial CDC (`ARDUINO_USB_MODE=1`), sem teclado HID nem pendrive. Quando vierem o cofre de senhas e o deck de atalhos (USB HID, seção 13), o HID só pode ser ligado por uma ação da pessoa no aparelho.
+- **Apps em Lua** não têm rede, arquivos (`io`, `os`), `require`, `debug`, `load`, `dofile`, `loadfile` nem `string.dump`.
+- **Limites honestos:**
+  - A porta USB também dá acesso **JTAG** (ler a flash e a RAM, inclusive a NVS com os hashes de senha e as redes Wi-Fi). Isso exige ter o aparelho na mão. A proteção é a **criptografia da flash + Secure Boot** do ESP32-S3, que queimam eFuses e **não têm volta**: só com decisão do mantenedor, antes da primeira versão pública.
+  - O SD continua legível em outro computador (7.1).
+
 ## 7. Multitarefa: suspensão em JSON (ilusão de vários apps abertos)
 
 - Só o app em primeiro plano fica na RAM.
@@ -702,6 +722,8 @@ Menu principal, nesta ordem:
 
 ### 9.11 Aurium Update
 - **Não procura atualização ao entrar nesta tela** (revisto em 2026-12-18). A procura é feita **uma vez a cada boot**, assim que o Wi-Fi conecta: um pedido pequeno ao índice assinado (12.1), sem baixar nada.
+  - **Como está hoje** (provisório, 2026-12-19; `firmware/src/core/atualizacao.cpp`): HTTPS com a raiz ISRG Root X1 para `pacotes/versao.json` do repositório (`{"formato":1,"versao":"0.0.6","notas":{...}}`, até 1 KB), comparado com a `AURIUM_VERSAO` do firmware. Sem RAM para o TLS (maior bloco < 60 KB) fica para o próximo boot. **Com o repositório privado a resposta é 404** e o ícone não aparece. [ABERTO: trocar pelo índice assinado (Ed25519) do `aurium.roothub.com.br`.]
+  - **Medido:** depois da procura, o maior bloco livre caiu de ~192 KB para ~144 KB (o TLS deixa a RAM fragmentada) e ficou assim. Ainda cabe o limite dos apps (120–150 KB), mas é pouca folga. [ABERTO: reservar a memória do TLS num bloco fixo, como o do Bluetooth (seção 6).]
   - Se houver versão nova, aparece o **ícone de download** na caixa de status da barra superior (seção 5); Enter nele abre esta tela. Ele some depois de instalar.
   - Opção **Procurar atualizações ao ligar** (chave; padrão: ligada). Desligada, só procura quando a pessoa pede.
   - **Buscar agora**: procura na hora.

@@ -15,6 +15,7 @@
 #include "core/memoria.h"
 #include "core/sistema.h"
 #include "core/wifi.h"
+#include "core/atualizacao.h"
 #include "hal/hal.h"
 #include "hal/teclado.h"
 #include "ui/cores.h"
@@ -85,11 +86,20 @@ void setup() {
     tela_boot::animar();
     idioma::carregarInstalados();  // idiomas de pacote (/system/lang/), antes do idioma salvo
     config::carregar();  // idioma e fuso do aparelho
+    // Já durante a tela de carregamento (2026-12-19): se o Wi-Fi ficou ligado, começa a
+    // conectar na rede salva ao alcance (9.2), e a procura de atualização (9.11) espera a
+    // conexão numa tarefa à parte. O boot não espera nenhum dos dois.
+    if (config::aparelho().wifiLigado) wifi::conectarSalvas();
     contas::carregar();
-    if (config::aparelho().wifiLigado) wifi::conectarSalvas();  // 9.2: conecta na rede salva ao alcance
+    if (contas::quantidade() > 0) atualizacao::iniciar();  // no setup, o passo 7 faz isso
 
     memoria::imprimir("pronto");
-    tela_boot::esperarMinimo();
+    // O mínimo de 3 s da tela de carregamento serve para o Wi-Fi ir conectando.
+    while (!tela_boot::minimoCumprido()) {
+        wifi::atualizar();
+        tela_boot::animar();
+        delay(10);
+    }
     Serial.printf("[boot] pronto em %lu ms\n", millis());
     sistema::iniciarVigia();
 }

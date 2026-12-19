@@ -64,6 +64,8 @@ void animar() {
     desenharPontos();
 }
 
+bool minimoCumprido() { return millis() - g_inicio >= TEMPO_MINIMO_MS; }
+
 void esperarMinimo() {
     while (millis() - g_inicio < TEMPO_MINIMO_MS) {
         animar();

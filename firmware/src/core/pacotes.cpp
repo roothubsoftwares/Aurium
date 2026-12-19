@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <SD.h>
 #include <WiFiClientSecure.h>
+#include "rede.h"
 #include <mbedtls/sha256.h>
 #include "../hal/hal.h"
 #include "memoria.h"
@@ -44,21 +45,22 @@ bool instalar(const Item& it, void (*aviso)(void*, Etapa, size_t, size_t), void*
         Serial.printf("[pacotes] %s: sem conexao com %s\n", it.nome, it.host);
         return false;
     }
+    if (!rede::conferirDestino(cli, it.nome)) return false;  // DNS apontando para a rede local
     memoria::imprimir("tls");
     cli.printf("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: AuriumOS/" AURIUM_VERSAO "\r\nConnection: close\r\n\r\n",
                it.caminho, it.host);
     // Cabeçalho: a primeira linha diz o código; Content-Length dá o total.
-    String linha = cli.readStringUntil('\n');
-    const bool ok200 = linha.indexOf(" 200") > 0;
+    // Linhas e quantidade de linhas limitadas: o servidor não enche a RAM.
+    char linha[256];
+    bool cabecalhoOk = rede::lerLinha(cli, linha, sizeof(linha));
+    const bool ok200 = cabecalhoOk && !strncmp(linha, "HTTP/1.", 7) && strstr(linha, " 200") != nullptr;
     size_t total = 0;
-    for (;;) {
-        linha = cli.readStringUntil('\n');
-        linha.trim();
-        if (linha.length() == 0) break;
-        if (linha.startsWith("Content-Length:") || linha.startsWith("content-length:"))
-            total = linha.substring(15).toInt();
+    for (int k = 0; cabecalhoOk; k++) {
+        if (k >= 48 || !rede::lerLinha(cli, linha, sizeof(linha))) { cabecalhoOk = false; break; }
+        if (!linha[0]) break;
+        if (!strncasecmp(linha, "Content-Length:", 15)) total = strtoul(linha + 15, nullptr, 10);
     }
-    if (!ok200 || total > it.maximo) {
+    if (!cabecalhoOk || !ok200 || total > it.maximo) {
         Serial.printf("[pacotes] %s: resposta recusada (%s, %u bytes)\n", it.nome, ok200 ? "200" : "erro",
                       (unsigned)total);
         cli.stop();
