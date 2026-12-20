@@ -36,6 +36,7 @@ FONTES = [
     ("poppins_12", 12, None, TEXTO),        # "auriumOS" das boas-vindas (Poppins Medium)
     ("roboto_m12", 12, b"Medium", TEXTO),   # títulos do setup e botões (Ok, Não, Pular...)
     ("roboto_m8", 8, b"Medium", [ord(c) for c in "Fn0123456789%-"]),  # só o indicador "Fn" (6 px de altura)
+    ("roboto_34", 34, b"Medium", DIGITOS),  # hora da tela de bloqueio (2026-12-20)
 ]
 
 WALLPAPERS = [
@@ -69,6 +70,9 @@ ICONES_ALFA = [
     # janela de pastas (Meu M5 / Arquivos, 2026-12-19)
     ("ic_pasta_vazia", "folderEmpty.png"), ("ic_disco", "disk.png"), ("ic_disco_p", "disk9.png"),
     ("ic_arquivo", "archive.png"), ("ic_arquivo_p", "archive9.png"),
+    # lista da janela de pastas (2026-12-20): as pastas de 36 px reduzidas para 26
+    ("ic_pasta_lista", "folderfull.png", (26, 26)), ("ic_pasta_lista_vazia", "folderEmpty.png", (26, 26)),
+    ("ic_arquivo_lista", "archive.png", (26, 26)), ("ic_disco_lista", "disk.png", (26, 26)),
 ]
 
 
@@ -98,7 +102,17 @@ MASCARAS = [
     ("jan_minimizar", "minimize.svg", (20, 20)),
     ("jan_fechar", "close_small.svg", (20, 20)),
     ("jan_buscar", "search.svg", (14, 14)),
-    ("jan_mais", "more_vert.svg", (14, 14)),       # barra: Wi-Fi conectado  # o X fica com ~6 px, como na referência
+    ("jan_mais", "more_vert.svg", (14, 14)),
+    # Clima da tela de bloqueio (Material Symbols, 2026-12-20)
+    ("clima_sol", "clima/sunny.svg", (14, 14)),
+    ("clima_lua", "clima/clear_night.svg", (14, 14)),
+    ("clima_poucas_dia", "clima/partly_cloudy_day.svg", (14, 14)),
+    ("clima_poucas_noite", "clima/partly_cloudy_night.svg", (14, 14)),
+    ("clima_nuvem", "clima/cloud.svg", (14, 14)),
+    ("clima_neblina", "clima/foggy.svg", (14, 14)),
+    ("clima_chuva", "clima/rainy.svg", (14, 14)),
+    ("clima_neve", "clima/weather_snowy.svg", (14, 14)),
+    ("clima_tempestade", "clima/thunderstorm.svg", (14, 14)),       # barra: Wi-Fi conectado  # o X fica com ~6 px, como na referência
 ]
 
 
@@ -299,8 +313,11 @@ def gerar_icone(caminho: Path, tamanho: tuple[int, int], cortar: bool) -> bytes:
     return para_rgb565(img)
 
 
-def gerar_icone_alfa(caminho: Path) -> bytes:
+def gerar_icone_alfa(caminho: Path, tamanho: tuple[int, int] | None = None) -> bytes:
     img = Image.open(caminho).convert("RGBA")
+    if tamanho and img.size != tamanho:
+        # Reduz com o alfa pré-multiplicado, para a borda não escurecer.
+        img = img.convert("RGBa").resize(tamanho, Image.LANCZOS).convert("RGBA")
     w, h = img.size
     saida = bytearray([w, h, 0, 0])
     for r, g, b, a in img.getdata():
@@ -346,8 +363,8 @@ def main() -> None:
         nomes.append(nome)
         print(f"{nome}: {tamanho[0]}x{tamanho[1]}")
 
-    for nome, arquivo in ICONES_ALFA:
-        dados = gerar_icone_alfa(PROJETO / "img" / "Icon" / arquivo)
+    for nome, arquivo, *tam in ICONES_ALFA:
+        dados = gerar_icone_alfa(PROJETO / "img" / "Icon" / arquivo, tam[0] if tam else None)
         escrever_cpp(nome, dados, f"img/Icon/{arquivo} ({dados[0]}x{dados[1]}, com alfa)")
         nomes.append(nome)
         print(f"{nome}: {dados[0]}x{dados[1]} (alfa)")

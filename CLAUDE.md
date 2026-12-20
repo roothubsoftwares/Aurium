@@ -118,7 +118,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
   - O **resumo** é o segundo valor devolvido pelo `on_suspend()`: `return estado, "Editando notas.txt"`. A ordem dos apps e os resumos ficam em `/tmp/tarefas.json` da conta.
   - Na troca rápida chamada de dentro de um app, o foco começa no app seguinte ao de agora. Esc na Visão de tarefas volta para onde estava (o app de origem ou a área de trabalho); **Opt + H** vai para a área de trabalho.
   - **Provisório:** o Opt + Q na Visão de tarefas apaga o estado do app sem rodar o `on_close()` dele e ainda sem a pergunta "Deseja salvar?". Só os apps em Lua aparecem: as Configurações, nativas, não ficam suspensas.
-- Área de trabalho com uma **grade de ícones** (6 × 3) e o foco no seletor padrão: ver "Área de trabalho (dashboard)" abaixo.
+- Área de trabalho com uma **grade de ícones** (4 × 2, mais o "+") e o foco no seletor padrão: ver "Área de trabalho (dashboard)" abaixo.
 - Esse comportamento vem **pronto na API**: os apps recebem navegação por foco sem reimplementar.
 
 ### Caixas de texto e senhas (decidido em 2026-12-19)
@@ -241,24 +241,25 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
 **3. Tela de bloqueio pós-login** (definida em 2026-12-18)
 - Aparece ao bloquear com uma conta aberta (Opt + L ou tempo sem uso, 9.9). Os apps da conta continuam suspensos (seção 7).
 - **Wallpaper de bloqueio da conta** aberta, ou o `locked.raw` padrão. **Sem barra superior.**
-- Layout (protótipo de 2026-12-18; textos brancos, sem fundo; margem de 10 px nas bordas):
+- Layout (protótipo de 2026-12-20, aprovado no aparelho; textos brancos, sem fundo):
 
   | Elemento | Geometria |
   |---|---|
-  | Hora ("10") | Roboto 40, alinhada à esquerda em x = 10, topo em y = 10 |
-  | Minutos ("06") | Roboto 40, embaixo da hora, x = 10, topo em y = 55 |
-  | Temperatura ("22°C") | Roboto 18, alinhada à direita (termina em x = 230), topo em y = 10 |
-  | Data ("sex, 18 de dez") | Roboto 18, x = 10, topo em y = 105 |
-  | Seta ▲ (dica de desbloqueio) | triângulo (219, 109), (208, 120), (230, 120), branco: 22×11, a 10 px da borda direita, centrado na altura da data |
+  | Gradiente | nas últimas **110 linhas** (y 25 a 134), por cima do wallpaper e por baixo dos textos: de 0% (em cima) a **80% de preto** (embaixo), o mesmo `Fundo::gradiente` da área de trabalho, com `gradAltura` e `gradMax` |
+  | Temperatura ("28°C") | Roboto 14, x = 9, topo em y = 62 |
+  | Ícone do tempo | 14×14 (Material Symbols de `img/clima/`, máscara pintada de branco), 4 px depois da temperatura, y = 64 |
+  | Hora ("10:15") | **Roboto Medium 34** (só algarismos, ":" e "-"), x = 9, topo em y = 75 |
+  | Data ("Dom, 20 de dez de 2026") | Roboto 14, x = 9, topo em y = 112 |
+  | Seta ▲ (dica de desbloqueio) | triângulo (227, 117), (224, 123), (230, 123), branco: 7×7, a 10 px da borda direita |
 
-  - No protótipo a hora estava em x 15 e os minutos em x 10, e a temperatura e a seta não chegavam à mesma margem da direita; aqui tudo fica a **10 px** das bordas, e hora e temperatura começam na mesma altura.
-  - A **fonte de 40 px** só precisa dos algarismos 0 a 9: o firmware grava só esses caracteres nesse tamanho, para gastar pouca flash.
+  - **Wallpaper padrão** novo (2026-12-20): madeira com "aurium" no canto (`img/locked.png`, 240×135).
   - No formato 12 h (9.5), a hora vai de 1 a 12.
-  - **Data** no formato curto do idioma da conta: "sex, 18 de dez" (pt), "Fri, Dec 18" (en), "vie, 18 dic" (es). Com a hora não acertada (9.5), a data não aparece.
-  - **Redesenho:** a cada minuto, só o pedaço dos minutos (e o da hora, quando ela muda) é redesenhado sobre o wallpaper (dirty rectangles, seção 6).
+  - **Data** no formato longo do idioma da conta: "Dom, 20 de dez de 2026" (pt), "Sun, Dec 20, 2026" (en), "Dom, 20 de dic de 2026" (es). Com a hora não acertada (9.5), a data não aparece.
+  - **Ícones do tempo** (códigos WMO do Open-Meteo): limpo `sunny` (de noite `clear_night`), poucas nuvens `partly_cloudy_day` / `partly_cloudy_night`, nublado `cloud`, neblina `foggy`, chuva e garoa `rainy`, neve `weather_snowy`, tempestade `thunderstorm`. Sem leitura, só "--°C", sem ícone.
+  - **Redesenho:** a cada minuto, só a hora; a temperatura quando chega uma leitura nova (dirty rectangles, seção 6).
 - **Temperatura: só pela internet** (decidido em 2026-12-18). O celular não é usado para isso.
   - Pede a temperatura a um serviço de clima pela **cidade do fuso horário** (9.5), para não mandar a localização da pessoa. **Serviço: Open-Meteo** (decidido em 2026-12-18; grátis, sem chave nem cadastro). A tabela de fusos do firmware guarda a latitude e a longitude de cada cidade, então não é preciso um pedido a mais para achar a cidade. O plano grátis do Open-Meteo é para uso não comercial: rever se o Aurium passar a ser vendido.
-  - Atualiza ao conectar no Wi-Fi e depois a cada **30 min**, guardando o último valor. É um pedido HTTPS pequeno: segue a regra de memória do TLS (seção 6) e, sem RAM livre, espera a próxima vez.
+  - Pede **só enquanto a tela de bloqueio está aberta** (uma tarefa à parte que some no fim, `core/clima.cpp`): quando ela abre e depois a cada **30 min**, guardando o último valor; uma falha tenta de novo em 2 min. O `api.open-meteo.com` usa Let's Encrypt (raiz ISRG Root X1). Medido: a leitura chega em poucos segundos e o maior bloco livre cai de 140 para 128 KB. É um pedido HTTPS pequeno: segue a regra de memória do TLS (seção 6) e, sem RAM livre, espera a próxima vez.
   - **Sem Wi-Fi conectado**, mostra **`--°C`**.
 - **Desbloquear: seta ▲** (`;` com ou sem o Fn, ou `:`). As outras teclas não fazem nada, para o aparelho não desbloquear sem querer dentro de uma bolsa.
   - **Conta sem senha:** vai direto para a área de trabalho.
@@ -280,15 +281,15 @@ Abre depois do login e com **Opt + H**. Tem **três faixas**: a barra superior (
 - **Wallpaper:** o padrão, `img/dashboard.png` (madeira com "aurium", desde 2026-12-19), convertido pela CLI para `/system/wallpapers/dashboard.raw` (RGB565, 240×135; a imagem original tem 239×135 e é esticada 1 px na conversão).
   - É o **wallpaper embutido no firmware** (seção 10) e o padrão de toda **conta nova**. Se a conta escolheu outro fundo (9.3), a área de trabalho usa o dela.
   - **Gradiente:** nas últimas **25 linhas** (y 110 a 134), por cima do wallpaper e por baixo do nome, um escurecimento que vai de **0% (em cima) a 20% de preto (embaixo)**. Ele é aplicado na leitura do fundo (`Fundo::gradiente`), então tudo o que é desenhado e apagado ali já sai com ele.
-- **Área dos ícones:** grade de **6 colunas × 3 linhas**, centros das colunas em x 28, 66, 104, 142, 180 e 218 e das linhas em y 32, 65 e 98.
+- **Área dos ícones** (2026-12-20, aprovada no aparelho): grade de **4 colunas × 2 linhas**, centros das colunas em x 35, 84, 133 e 182 e das linhas em y 45 e 91. O seletor fica 4 px antes do quadro de 36 px do ícone.
   - Os apps ficam **de cima para baixo, coluna por coluna**. Conta nova: Meu M5, Lixeira, Arquivos (1ª coluna) e Terminal (2ª).
-  - Os ícones são os de **25 a 27 px** de `img/Icon/` (MyPC, TrashClean, folderfull, Terminal), com transparência sobre o wallpaper. App sem ícone ali: o ícone provisório de 24 px.
-  - **A última casa (embaixo à direita) é sempre o "+"** (`MoreAppDashboard.png`). Enter nele abre a **grade de todos os apps**, e o Enter num app ali **o põe na área de trabalho** (na próxima casa livre) em vez de abrir. Cabem 17 apps.
+  - Os ícones são os de **36 px** de `img/Icon/` (MyPC, TrashClean, folderfull, Terminal, AuriumRemote), com transparência sobre o wallpaper. App sem ícone ali: o ícone provisório de 24 px.
+  - **O "+" é o nono ícone**, fora da grade, embaixo à direita (centro em x 214, y 91; `MoreAppDashboard.png`). Enter nele abre a **grade de todos os apps**, e o Enter num app ali **o põe na área de trabalho** (na próxima casa livre) em vez de abrir. **Cabem 8 apps** (mais o "+"): numa conta que tinha mais, os que passam de 8 não aparecem.
   - A lista fica nas preferências da conta (`area_trabalho` em `/usuarios/<usuario>/config/`).
 - **Faixa do nome:** o nome do item em foco (app, "Adicionar app", "Lançador", "Notificações", "Atualização do sistema", "Wi-Fi: <rede>"), Roboto Medium 12, branco, centralizado em x = 120, topo em y = 119.
 - **Navegação** (sem caixa de texto na tela, então **as setas funcionam com ou sem o Fn**: `;` ↑, `.` ↓, `,` ←, `/` →):
   - **Toda vez que se chega na área de trabalho, o foco está nos ícones**, com o **seletor padrão** (▶, seção 5) 4 px antes do ícone. Sobre o wallpaper o ▶ é desenhado sem o quadro de fundo (`seletor::triangulo`) e apagado relendo o fundo. As setas passam por todos os apps (vão para a casa ocupada mais perto naquela direção). **Enter** abre o app.
-  - **Tab** passa pelos grupos: ícones → **Launcher** → **apps abertos** → **caixa de status** → ícones. Grupos vazios são pulados. Na barra, **← / →** andam dentro do grupo; **Enter** abre (Launcher: grade de todos os apps; app aberto: volta para ele, maximizado; download e Wi-Fi: as telas acima); **Esc**, **Del** ou **↓** voltam aos ícones.
+  - **Tab** passa pelos grupos: ícones → **Launcher** → **apps abertos** → **caixa de status** → ícones. Grupos vazios são pulados. **▲ na linha de cima** dos ícones vai para o **Launcher** (2026-12-20). Na barra, **← / →** andam por ela inteira como uma fila só (Launcher → apps abertos → caixa de status), passando de um grupo para o outro; **Enter** abre (Launcher: grade de todos os apps; app aberto: volta para ele, maximizado; download e Wi-Fi: as telas acima); **Esc**, **Del** ou **↓** voltam aos ícones.
   - **Segurar Enter (~0,6 s)** abre o menu de opções do app [ainda não existe].
   - O carrossel de 3 ícones de 2026-12-17 saiu.
 - **Launcher = todos os apps** (decidido em 2026-12-17): abre a lista com **todos os apps instalados**. Na área de trabalho ela abre com:
@@ -405,7 +406,7 @@ Um só desenho para todos os avisos do sistema e dos apps. O app (ou o sistema) 
 - **Teste sem apagar nada:** `popup alerta|decisao|nao|erro|bloqueio|sucesso|info` no shell da serial mostra o pop-up por cima da tela atual (`nao` = Decisão com o Não em vermelho). A tela de baixo não é redesenhada ao fechar.
 
 **Usos já definidos**
-- **Senha errada** (login e desbloqueio): Erro, "Senha incorreta", com a espera crescente na mensagem (9.9).
+- **Senha errada** (login e desbloqueio): Erro, "Senha incorreta", com a mensagem "A senha digitada não confere." e, quando houver, a espera crescente (9.9). Antes do login, o pop-up já usa o tema da conta mostrada na tela de senha.
 - **"Tudo o que estiver aberto será salvo"** (trocar de conta, desligar, dormir): Alerta. Sim continua; Não, Cancelar, Esc ou × ficam onde estavam.
 - **"Deseja salvar?"** ao fechar um app (seção 7): Decisão, com Sim e Não.
 - **"Continuar sem senha?"** no setup (seção 10): Decisão.
@@ -1010,26 +1011,38 @@ Regras comuns:
 - Abre cada tipo no app associado: `.txt` → Editor, `.wav` → Gravador, `.aup` → Instalador.
 - Pastas do sistema (`/system`, `/apps`, `/config`) ficam **ocultas ou somente leitura** para o usuário comum; aparecem no modo desenvolvedor. A NVS nunca aparece.
 
-### Janela de pastas: Meu M5 e Arquivos (2026-12-19, aprovada no aparelho)
+### Janela de pastas: Meu M5 e Arquivos (2026-12-19; lista nova de 2026-12-20, aprovada no aparelho)
 - **Uma janela só** para os dois apps: o **Meu M5** começa no aparelho (o cartão SD aparece como um disco) e o **Arquivos** (também **Opt + E**) começa nos **Documentos** da conta. Código: `firmware/src/ui/app_pastas.cpp`.
-- **Layout** (protótipo de 2026-12-19), fundo branco, linhas `#999999` → `0x9CD3`, textos `#333333`:
+- **Layout** (protótipo de 2026-12-20), fundo branco, linhas `#999999` → `0x9CD3`, textos `#333333`. Sem barra de título nem lateral:
 
   | Elemento | Geometria |
   |---|---|
-  | Barra de título | y 15 a 29, na cor da barra da conta; ícone pequeno do app em x 4, nome em Roboto Medium 12 (x = 19), **Minimizar** (`img/minimize.svg`) e **Fechar** (`img/close_small.svg`), máscaras de 20×20 com o desenho de ~10 px, à direita |
-  | Lateral | x 0 a 50; **Meu M5** (`MyPC.png`) e **Documentos** (pasta), centros em y 47 e 76; linha vertical em x = 51 |
-  | Caminho (migalha) | **Roboto 12** (não Medium, para não encostar na linha), x 54 a 207, topo em y 31; "Meu M5 > Cartão SD > … >" ou "Documentos > … >". Se não couber, os primeiros pedaços viram "... >" |
-  | Busca e menu ⋮ | `img/search.svg` e `img/more_vert.svg` (14×14) entre separadores verticais em x 210 e 225; linha embaixo do caminho em y = 46 |
-  | Grade | **4 colunas × 2 linhas** (centros x 82, 122, 162, 202; y 64 e 97), ícones de 26 px: pasta com algo dentro (`folderfull`), pasta vazia (`folderEmpty`), arquivo (`archive`), disco (`disk`). Rola por linha. Sem itens: "Pasta vazia" |
-  | Nome | linha em y = 115; o nome do item em foco em Roboto Medium 12, centralizado, topo em y 119 |
+  | Barra superior | a normal (seção 5), com **Minimizar** (`img/minimize.svg`) e **Fechar** (`img/close_small.svg`) no fim, depois da hora; a bateria e a hora vão 32 px para a esquerda (`barra::definirJanela`) |
+  | Caminho | **Roboto 12**, x 5 a 205, topo em y 16, no estilo Linux com os nomes da tela: "/Usuário/Enrique/Documentos/"; no aparelho, "Meu M5". Se não couber, o começo vira "…/" |
+  | Busca e menu ⋮ | `img/search.svg` e `img/more_vert.svg` (14×14) entre separadores verticais em x 210 e 225; linha embaixo em y = 29 |
+  | Lista | **4 itens por tela**, centros em y 46, 72, 98 e 124; ícone de 26 px começando em x 15 (pasta com algo dentro `folderfull`, vazia `folderEmpty`, arquivo `archive`, disco `disk`, reduzidos de 36 px) e o nome em Roboto 12 em x = 45, cortado com "…". Pastas primeiro, em ordem alfabética. Rola de um em um. Sem itens: "Pasta vazia" |
 
-- **Foco:** o **seletor padrão** antes do ícone (lateral e grade); a busca e o ⋮ ganham um contorno na cor padrão, o Minimizar e o Fechar um contorno na cor do texto da barra.
-- **Teclas** (sem caixa de texto, então **as setas funcionam com ou sem o Fn**): **Tab** passa grade → lateral → busca → ⋮ → Minimizar → Fechar. Na lateral, ↑ / ↓ já mostram o lugar na grade; → ou Enter vão para a grade. **Enter** abre o disco ou a pasta; **Del / Esc** voltam uma pasta (no começo, vão para a lateral; na lateral, fecham). **Opt + H** = Minimizar, **Opt + Q** = Fechar.
+- **Nomes de gente:** `/usuarios` aparece como "Usuário", cada conta pelo nome dela e `documentos` como "Documentos".
+- **Tema escuro** (aprovado em 2026-12-20): fundo `#333333`, textos `#E6E6E6`, linhas ~`#7B7D7B`, "Pasta vazia" `#A1A1A1`.
+- **Foco:** o **seletor padrão** antes do ícone; a busca e o ⋮ ganham um contorno na cor padrão; o Minimizar e o Fechar, um contorno na cor do texto da barra.
+- **Teclas** (sem caixa de texto, então **as setas funcionam com ou sem o Fn**): **↑ / ↓** andam pela lista (↑ no primeiro vai à busca); **Enter** ou **→** abrem o disco ou a pasta; **←**, **Del** ou **Esc** voltam uma pasta (no aparelho, Del e Esc fecham). **Tab** passa lista → busca → ⋮ → Minimizar → Fechar. Na busca e no ⋮, ↑ sobe para o Minimizar e o Fechar e ↓ volta à lista. **Opt + H** = Minimizar, **Opt + Q** = Fechar.
 - **Minimizar** grava a janela (pasta aberta, item em foco, rolagem) em `/tmp/<app_id>/state.json` da conta e põe o app nos **abertos** (barra e Visão de tarefas, com o resumo "Em <pasta>"). Abrir de novo, por qualquer caminho, volta para lá. O bloqueio também guarda. **Fechar** descarta.
   - O caminho salvo é conferido ao voltar (só pastas que a conta vê, sem `..`); se não valer, a janela começa do início.
 - **O que o usuário comum não vê** (fora do modo desenvolvedor): na raiz do SD, `system`, `apps`, `config`, `cache` e `logs`; em `/usuarios`, as outras contas (um administrador vê todas); dentro de uma conta, só `documentos`. Arquivos que começam com "." e o "System Volume Information" nunca aparecem.
 - Até **96 itens** por pasta (o resto não aparece; aviso no log). A memória da lista (~6,5 KB) só existe com a janela aberta.
-- [ABERTO: busca, menu ⋮ (nova pasta, copiar, mover, renomear, excluir, propriedades), abrir arquivos (os apps que abrem cada tipo ainda não existem; hoje um pop-up avisa), tema escuro (proposto: as cores das Configurações), Opt + Espaço e Alt + Tab de dentro da janela.]
+- **Menu ⋮** (protótipo de 2026-12-20, aprovado no aparelho): abre com Enter no ⋮ ou com um toque no Opt (ou segurando o Enter) num item. Painel à direita (x 136 a 239) na cor do fundo, com a janela atrás **escurecida 40%**; itens em Roboto 12 (o em foco em Roboto Medium 12) em x = 152, 19 px entre eles, **6 por tela**, rolando, com o seletor padrão. ↑ / ↓ (ou Tab) andam, Enter escolhe, Esc, Del ou ← fecham. Itens que não valem ali aparecem apagados e o foco pula eles.
+  - **Colar** (só depois de Copiar ou Mover, no topo), **Nova pasta**, **Selecionar** (vira "Sair da seleção"), **Mover**, **Excluir**, **Copiar**, **Renomear**, **Adicionar à tela inicial** e **Detalhes**.
+  - **Onde se muda algo:** só dentro dos Documentos de uma conta que se vê (a própria; o administrador, todas); no modo desenvolvedor, em qualquer pasta. Copiar pode sair de qualquer lugar.
+  - **Nova pasta e Renomear:** caixa de texto num quadro no meio da janela (Enter confirma, Esc cancela). O nome não pode ter `/ \ : * ? " < > |`, começar com "." ou espaço, nem terminar em "." ou espaço, e tem até 63 bytes.
+  - **Selecionar:** Enter (ou Espaço) marca e desmarca o item, com uma caixinha à direita; o caminho vira "N selecionados"; ← , Esc ou Del saem. Mover, Copiar e Excluir valem para os marcados.
+  - **Copiar e Mover** guardam os itens (só com a janela aberta); na pasta de destino, **Colar** copia (pastas com tudo dentro) ou move. Nome repetido vira "nome (2).ext". Uma pasta não vai para dentro dela mesma.
+  - **Excluir:** manda para a **Lixeira** da conta, sem perguntar (dá para restaurar).
+  - **Detalhes:** pop-up de Informação com tipo, tamanho (pastas: somado, até 2.000 itens, com o número de itens), data de modificação ("desconhecida" se a hora não estava acertada) e local. No cartão SD, o espaço usado e o total.
+  - **Adicionar à tela inicial:** por enquanto mostra "Em breve" (a área de trabalho só guarda apps). [ABERTO: atalhos de pasta e arquivo na área de trabalho.]
+- **Lixeira** (protótipo de 2026-12-20, aprovada no aparelho): a mesma janela, com "Lixeira" no lugar do caminho e "Lixeira vazia" sem itens. Fica em `/usuarios/<conta>/lixeira/` (cada conta tem a sua; o administrador que exclui algo de outra conta manda para a própria), e cada item tem ao lado um arquivo oculto `.<nome>.orig` com a pasta de onde veio. O ícone da área de trabalho e da barra fica **cheio** (`TrashFull`) quando há algo dentro.
+  - Não se entra nas pastas da Lixeira: **Enter** (ou um toque no Opt) num item abre o menu curto **Excluir, Restaurar, Mover**; o **⋮** abre o completo **Excluir, Selecionar, Restaurar, Mover**.
+  - **Excluir** apaga de vez (pop-up de Decisão "Não dá para desfazer", Não em vermelho). **Restaurar** devolve à pasta de origem (nome repetido vira "nome (2)"); se ela não existe mais, vai para os Documentos, com um aviso. **Mover** guarda o item, e o **Colar** é feito nos Arquivos (a área de transferência continua depois de fechar a janela, só para a mesma conta).
+- [ABERTO: busca, abrir arquivos (os apps que abrem cada tipo ainda não existem; hoje um pop-up avisa), Opt + Espaço e Alt + Tab de dentro da janela.]
 
 O primeiro app publicado na loja serve de teste de ponta a ponta para download, assinatura e instalação.
 
@@ -1191,7 +1204,7 @@ Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvi
 - **Boot:** tela de carregamento com os 4 pontos animados e o mínimo de 3 s; Wi-Fi e procura de atualização começam durante ela.
 - **Setup completo (seção 10):** idioma, boas-vindas, Wi-Fi, nome, senha (duas vezes), fuso pela rede ou hora atual sem Wi-Fi, nome do dispositivo e atualização (passo 7, com o francês de teste). Comandos `previa ...` para testar cada tela.
 - **Login e bloqueio:** escolha de conta, tela de senha com a espera crescente, bloqueio pós-login com hora, data e temperatura (Open-Meteo), Opt + Esc para trocar de perfil.
-- **Área de trabalho e barra superior** no layout novo (grade 6 × 3, "+", Tab entre grupos, caixa de status, bateria, hora), com a grade de todos os apps e o menu de energia (Trocar de conta, Dormir, Desligar).
+- **Área de trabalho e barra superior** no layout novo (grade 4 × 2, "+", Tab entre grupos, caixa de status, bateria, hora), com a grade de todos os apps e o menu de energia (Trocar de conta, Dormir, Desligar).
 - **Pop-up do sistema** com as 6 categorias, o **seletor** padrão, as **caixas de texto** e a regra das senhas.
 - **Configurações (seção 9):** os 13 itens existem, com tudo salvo na hora. Wi-Fi, Personalizar, Data e hora, Região e idioma, Acessibilidade, Som, Tela e bloqueio, Armazenamento (gráfico), Aurium Update, Sistema (inclusive Recuperação em passos) e Usuários (criar, trocar o tipo e excluir contas) funcionam.
 - **Contas:** várias contas, administrador e usuário, com senha opcional em hash na NVS.

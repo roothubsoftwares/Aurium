@@ -19,6 +19,7 @@ const char* const TEXTOS[(int)T::_Total][3] = {
     {"Entrar", "Sign in", "Entrar"},
     {"Senha incorreta", "Wrong password", "Contraseña incorrecta"},
     {"Tente de novo em %d s.", "Try again in %d s.", "Inténtalo de nuevo en %d s."},
+    {"A senha digitada não confere.", "The password you typed is wrong.", "La contraseña escrita no es correcta."},
     {"Ok", "Ok", "Ok"},
     {"Sim", "Yes", "Sí"},
     {"Não", "No", "No"},
@@ -90,6 +91,7 @@ const char* const CHAVES[(int)T::_Total] = {
     "Entrar",
     "SenhaIncorreta",
     "TenteDeNovoEm",
+    "SenhaNaoConfere",
     "Ok",
     "Sim",
     "Nao",
@@ -260,6 +262,17 @@ void dataCurta(char* out, unsigned tam, int diaSemana, int dia, int mes) {
         case Lingua::En: snprintf(out, tam, "%s, %s %d", s, m, dia); break;
         case Lingua::Es: snprintf(out, tam, "%s, %d %s", s, dia, m); break;
         default: snprintf(out, tam, "%s, %s %d", s, m, dia); break;
+    }
+}
+
+void dataLonga(char* out, unsigned tam, int diaSemana, int dia, int mes, int ano) {
+    char curta[32];
+    dataCurta(curta, sizeof(curta), diaSemana, dia, mes);
+    if (curta[0] >= 'a' && curta[0] <= 'z') curta[0] -= 'a' - 'A';  // "Dom", "Sáb"
+    switch (g_atual) {
+        case Lingua::Pt:
+        case Lingua::Es: snprintf(out, tam, "%s de %d", curta, ano); break;
+        default: snprintf(out, tam, "%s, %d", curta, ano); break;
     }
 }
 

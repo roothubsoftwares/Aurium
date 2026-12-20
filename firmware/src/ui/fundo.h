@@ -17,6 +17,9 @@ struct Fundo {
     // a 20% de preto (y = 134), por trás do nome do item em foco. Vale para tudo o que é
     // lido deste fundo (textos, ícones, apagar), então nada precisa saber dele.
     bool gradiente = false;
+    // Tamanho e força do gradiente (tela de bloqueio, 2026-12-20: 110 linhas, até 80%).
+    uint8_t gradAltura = 25;
+    uint8_t gradMax = 51;  // escurecimento na última linha, em 1/256 (51 = 20%)
 
     static Fundo cor(uint16_t c) {
         Fundo f;

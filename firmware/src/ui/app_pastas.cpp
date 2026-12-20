@@ -6,15 +6,16 @@
 #include <stdlib.h>
 #include "../core/apps.h"
 #include "../core/arquivos.h"
-#include "../core/tarefas.h"
 #include "../core/config.h"
 #include "../core/contas.h"
 #include "../core/idioma.h"
 #include "../core/sistema.h"
+#include "../core/tarefas.h"
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
 #include "../recursos/gerado/recursos.h"
 #include "barra.h"
+#include "campo.h"
 #include "icone_alfa.h"
 #include "popup.h"
 #include "seletor.h"
@@ -43,63 +44,55 @@ uint16_t corFundo() { return escuro() ? 0x3186 : 0xFFFF; }
 uint16_t corTexto() { return escuro() ? 0xE73C : 0x3186; }   // #333333 no claro
 uint16_t corLinha() { return escuro() ? 0x7BEF : 0x9CD3; }   // #999999 no claro
 uint16_t corApagada() { return escuro() ? 0xA514 : 0x83EF; }
-uint16_t corBarra() { return config::conta().corBarra; }
-// Texto da barra de título: branco sobre cor escura, preto sobre cor clara (como a barra).
-uint16_t corTitulo() {
-    const uint16_t c = corBarra();
-    const int r = (c >> 11) * 255 / 31, g = ((c >> 5) & 63) * 255 / 63, b = (c & 31) * 255 / 31;
-    return (r * 299 + g * 587 + b * 114) / 1000 > 160 ? 0x0000 : 0xFFFF;
-}
 
-// --- Geometria (protótipo de 2026-12-19) ------------------------------------------------
-constexpr int TITULO_Y = 15, TITULO_H = 15;          // barra de título: y 15 a 29
-constexpr int TOPO = 30;                              // começo da janela
-constexpr int DIVISAO_X = 51;                         // linha vertical entre a lateral e o conteúdo
-constexpr int CAMINHO_LINHA_Y = 46;                   // linha embaixo do caminho
+// --- Geometria (protótipo de 2026-12-20) ------------------------------------------------
+// Barra superior (com Minimizar e Fechar), a faixa do caminho e a lista.
+constexpr int CAMINHO_Y = 15, LINHA_Y = 29;           // faixa do caminho: y 15 a 28; linha em 29
+constexpr int CAMINHO_X = 5, CAMINHO_FIM = 205;
 constexpr int SEP_BUSCAR_X = 210, SEP_MAIS_X = 225;   // separadores da busca e do menu
-constexpr int BAIXO_LINHA_Y = 115;                    // linha em cima do nome
-constexpr int NOME_Y = 119;
-constexpr int CAMINHO_X = 54, CAMINHO_FIM = 207;
-constexpr int CONT_X = 52, CONT_Y = CAMINHO_LINHA_Y + 1, CONT_W = 240 - CONT_X, CONT_H = BAIXO_LINHA_Y - CONT_Y;
+constexpr int LISTA_Y = LINHA_Y + 1;
+constexpr int LINHAS = 4;                             // itens por tela
+constexpr int LIN_CY0 = 46, LIN_PASSO = 26;           // centro do 1º ícone e espaço entre linhas
+constexpr int ICONE_ESQ = 15;                         // onde o desenho do ícone começa
+constexpr int TEXTO_X = 45;
 
-constexpr int COLUNAS = 4, LINHAS = 2;
-constexpr int COL_CX[COLUNAS] = {82, 122, 162, 202};
-constexpr int LIN_CY[LINHAS] = {64, 97};
-constexpr int LADO_CX = 28, LADO_ESQ = 16;           // a lateral: ícones começam em x 16
-constexpr int LADO_CY[2] = {47, 76};
+int linCy(int l) { return LIN_CY0 + l * LIN_PASSO; }
 
 // --- Itens -----------------------------------------------------------------------------
 enum class Tipo2 : uint8_t { Pasta, Arquivo, Disco };
 struct Item {
-    char nome[64];
+    char nome[64];   // nome no SD
     Tipo2 tipo;
-    int8_t cheia;  // pasta: -1 = ainda não sei, 0 vazia, 1 com algo dentro
+    int8_t cheia;    // pasta: -1 = ainda não sei, 0 vazia, 1 com algo dentro
+    bool marcado;    // escolhido no modo Selecionar
 };
 constexpr int MAX_ITENS = 96;
 Item* g_itens = nullptr;
 int g_n = 0;
-bool g_cortada = false;  // a pasta tinha mais de MAX_ITENS itens
 
-enum class Zona : uint8_t { Lado, Conteudo, Buscar, Mais, Minimizar, Fechar };
-enum class Raiz : uint8_t { MeuM5, Documentos };
+enum class Zona : uint8_t { Lista, Buscar, Mais, Minimizar, Fechar };
 
 struct Estado {
-    Raiz raiz = Raiz::MeuM5;
     char caminho[160] = "";  // caminho real no SD; "" = o próprio Meu M5 (o aparelho)
-    char base[64] = "";      // pasta Documentos da conta
-    Zona zona = Zona::Lado;
-    int foco = 0;            // item em foco no conteúdo
-    int topo = 0;            // primeira linha mostrada
-    const char* titulo = "";
-    const uint8_t* iconeTitulo = nullptr;
+    char base[64] = "";      // Documentos da conta (onde o Arquivos começa)
+    Zona zona = Zona::Lista;
+    int foco = 0;            // item em foco
+    int topo = 0;            // primeiro item mostrado
     bool semSD = false;
+    bool selecionando = false;  // modo Selecionar (Enter marca e desmarca)
+    bool lixeira = false;       // a janela é a Lixeira (lista sem subpastas, menu próprio)
 };
+Estado* g_e = nullptr;  // a janela aberta (para o desenho e a ordenação)
+
+int contaPorId(const char* id) {
+    for (int i = 0; i < contas::quantidade(); i++)
+        if (!strcmp(contas::conta(i).id, id)) return i;
+    return -1;
+}
 
 bool ehAdmin() {
-    const char* id = config::idConta();
-    for (int i = 0; i < contas::quantidade(); i++)
-        if (!strcmp(contas::conta(i).id, id)) return contas::conta(i).admin;
-    return false;
+    const int i = contaPorId(config::idConta());
+    return i >= 0 && contas::conta(i).admin;
 }
 
 // O que o usuário comum não vê (CLAUDE.md, seções 9.13 e 11, "App Arquivos"). No modo
@@ -118,6 +111,43 @@ bool visivel(const char* pasta, const char* nome) {
     if (!strncmp(pasta, "/usuarios/", 10) && !strchr(pasta + 10, '/')) return !strcmp(nome, "documentos");
     return true;
 }
+
+// O nome que aparece na tela: as pastas do sistema e das contas ganham nome de gente.
+const char* nomeMostrado(const char* pasta, const char* nome) {
+    if (!strcmp(pasta, "/") && !strcmp(nome, "usuarios")) return L("Usuário", "Users", "Usuarios");
+    if (!strcmp(pasta, "/usuarios")) {
+        const int i = contaPorId(nome);
+        if (i >= 0) return contas::conta(i).nome;
+    }
+    if (!strncmp(pasta, "/usuarios/", 10) && !strchr(pasta + 10, '/') && !strcmp(nome, "documentos"))
+        return L("Documentos", "Documents", "Documentos");
+    return nome;
+}
+
+const char* nomeMeuM5() {
+    const int i = apps::procurar("meu_m5");
+    return i >= 0 ? apps::nome(i) : "Meu M5";
+}
+// Lixeira da conta (2026-12-20): os itens excluídos vão para /usuarios/<conta>/lixeira, cada
+// um com um arquivo oculto ".<nome>.orig" com a pasta de onde veio (para Restaurar).
+void pastaLixeira(char* out, size_t tam) { snprintf(out, tam, "/usuarios/%s/lixeira", config::idConta()); }
+bool ehLixeira(const char* p) {
+    char l[64];
+    pastaLixeira(l, sizeof(l));
+    return !strcmp(p, l);
+}
+void arquivoOrigem(const char* nome, char* out, size_t tam) {
+    char l[64];
+    pastaLixeira(l, sizeof(l));
+    snprintf(out, tam, "%s/.%s.orig", l, nome);
+}
+
+const char* nomeLixeira() {
+    const int i = apps::procurar("lixeira");
+    return i >= 0 ? apps::nome(i) : "Lixeira";
+}
+
+const char* nomeCartao() { return L("Cartão SD", "SD card", "Tarjeta SD"); }
 
 bool temConteudo(const char* caminho) {
     File d = SD.open(caminho);
@@ -138,7 +168,7 @@ int comparar(const void* a, const void* b) {
     const Item& x = *(const Item*)a;
     const Item& y = *(const Item*)b;
     if (x.tipo != y.tipo) return x.tipo == Tipo2::Pasta ? -1 : 1;
-    return strcasecmp(x.nome, y.nome);
+    return strcasecmp(nomeMostrado(g_e->caminho, x.nome), nomeMostrado(g_e->caminho, y.nome));
 }
 
 void juntar(char* out, size_t tam, const char* pasta, const char* nome) {
@@ -148,20 +178,21 @@ void juntar(char* out, size_t tam, const char* pasta, const char* nome) {
 
 void listar(Estado& e) {
     g_n = 0;
-    g_cortada = false;
     e.semSD = false;
-    if (e.raiz == Raiz::MeuM5 && !e.caminho[0]) {  // o aparelho: os discos
+    if (!e.caminho[0]) {  // o aparelho: os discos
         File r = SD.open("/");
         if (!r) { e.semSD = true; return; }
         r.close();
         Item& it = g_itens[g_n++];
-        strlcpy(it.nome, L("Cartão SD", "SD card", "Tarjeta SD"), sizeof(it.nome));
+        strlcpy(it.nome, nomeCartao(), sizeof(it.nome));
         it.tipo = Tipo2::Disco;
         it.cheia = 1;
+        it.marcado = false;
         return;
     }
     File d = SD.open(e.caminho);
     if (!d || !d.isDirectory()) { Serial.printf("[pastas] nao abriu %s\n", e.caminho); return; }
+    bool cortada = false;
     for (File f = d.openNextFile(); f; f = d.openNextFile()) {
         const char* n = f.name();
         const char* barra = strrchr(n, '/');
@@ -169,15 +200,16 @@ void listar(Estado& e) {
         const bool pasta = f.isDirectory();
         f.close();
         if (!visivel(e.caminho, n) || strlen(n) >= sizeof(Item::nome)) continue;
-        if (g_n >= MAX_ITENS) { g_cortada = true; break; }
+        if (g_n >= MAX_ITENS) { cortada = true; break; }
         Item& it = g_itens[g_n++];
         strlcpy(it.nome, n, sizeof(it.nome));
         it.tipo = pasta ? Tipo2::Pasta : Tipo2::Arquivo;
         it.cheia = -1;
+        it.marcado = false;
     }
     d.close();
     qsort(g_itens, g_n, sizeof(Item), comparar);
-    if (g_cortada) Serial.printf("[pastas] %s tem mais de %d itens; mostrando os primeiros\n", e.caminho, MAX_ITENS);
+    if (cortada) Serial.printf("[pastas] %s tem mais de %d itens; mostrando os primeiros\n", e.caminho, MAX_ITENS);
 }
 
 // --- Desenho ---------------------------------------------------------------------------
@@ -200,20 +232,6 @@ Area conteudoIcone(const uint8_t* d) {
     return a;
 }
 
-// Desenha o ícone com o desenho centrado em (cx, cy); devolve onde o desenho começa (x).
-int iconeCentrado(const uint8_t* d, int cx, int cy) {
-    const Area a = conteudoIcone(d);
-    const int x = cx - (a.x0 + a.x1 + 1) / 2, y = cy - (a.y0 + a.y1 + 1) / 2;
-    icone_alfa::desenhar(d, x, y, Fundo::cor(corFundo()));
-    return x + a.x0;
-}
-
-// Só a posição (para o seletor), sem desenhar.
-int esquerdaIcone(const uint8_t* d, int cx) {
-    const Area a = conteudoIcone(d);
-    return cx - (a.x0 + a.x1 + 1) / 2 + a.x0;
-}
-
 void cortar(Fonte f, const char* in, char* out, size_t tam, int largura) {
     strlcpy(out, in, tam);
     if (texto::largura(f, out) <= largura) return;
@@ -227,181 +245,170 @@ void cortar(Fonte f, const char* in, char* out, size_t tam, int largura) {
     }
 }
 
-const char* nomeMeuM5() {
-    const int i = apps::procurar("meu_m5");
-    return i >= 0 ? apps::nome(i) : "Meu M5";
-}
-const char* nomeDocumentos() { return L("Documentos", "Documents", "Documentos"); }
-
-Estado* g_e = nullptr;  // a janela aberta (para conferir as pastas na hora de desenhar)
-
 const uint8_t* iconeItem(int i) {
     Item& it = g_itens[i];
-    if (it.tipo == Tipo2::Disco) return ic_disco;
-    if (it.tipo == Tipo2::Arquivo) return ic_arquivo;
-    if (it.cheia < 0) {
-        // Só confere as pastas que aparecem na tela.
+    if (it.tipo == Tipo2::Disco) return ic_disco_lista;
+    if (it.tipo == Tipo2::Arquivo) return ic_arquivo_lista;
+    if (it.cheia < 0) {  // só confere as pastas que aparecem na tela
         char c[224];
         juntar(c, sizeof(c), g_e->caminho, it.nome);
         it.cheia = temConteudo(c) ? 1 : 0;
     }
-    return it.cheia ? ic_arquivos : ic_pasta_vazia;
+    return it.cheia ? ic_pasta_lista : ic_pasta_lista_vazia;
 }
 
-const uint8_t* iconeLado(int i) { return i == 0 ? ic_meu_m5 : ic_arquivos; }
+const char* nomeItem(int i) {
+    return g_itens[i].tipo == Tipo2::Disco ? g_itens[i].nome : nomeMostrado(g_e->caminho, g_itens[i].nome);
+}
 
-void desenharTitulo(const Estado& e) {
-    auto& t = hal::tela();
-    const uint16_t fb = corBarra(), ft = corTitulo();
-    t.fillRect(0, TITULO_Y, 240, TITULO_H, fb);
-    int x = 4;
-    if (e.iconeTitulo) {
-        const int h = icone_alfa::altura(e.iconeTitulo);
-        icone_alfa::desenhar(e.iconeTitulo, x, TITULO_Y + (TITULO_H - h) / 2, Fundo::cor(fb));
+int nMarcados() {
+    int n = 0;
+    for (int i = 0; i < g_n; i++) n += g_itens[i].marcado;
+    return n;
+}
+
+// "/Usuário/Enrique/Documentos/"; no aparelho, "Meu M5". Se não couber em 'largura' (0 =
+// sem limite), o começo vira "…/".
+void montarCaminho(const char* caminho, char* s, size_t tam, int largura) {
+    if (!caminho[0]) {
+        strlcpy(s, nomeMeuM5(), tam);
+    } else {
+        // Os pedaços, já com o nome que aparece na tela.
+        const char* partes[24];
+        int np = 0;
+        char copia[160], pai[160] = "/";
+        strlcpy(copia, caminho, sizeof(copia));
+        for (char* p = strtok(copia, "/"); p && np < 24; p = strtok(nullptr, "/")) {
+            partes[np++] = nomeMostrado(pai, p);
+            char prox[160];
+            juntar(prox, sizeof(prox), pai, p);
+            strlcpy(pai, prox, sizeof(pai));
+        }
+        for (int k = 0; k <= np; k++) {
+            strlcpy(s, k ? "…/" : "/", tam);
+            for (int i = k; i < np; i++) {
+                strlcat(s, partes[i], tam);
+                strlcat(s, "/", tam);
+            }
+            if (!largura || texto::largura(Fonte::R12, s) <= largura) break;
+            if (k == np - 1) {
+                char c[240];
+                cortar(Fonte::R12, s, c, sizeof(c), largura);
+                strlcpy(s, c, tam);
+                break;
+            }
+        }
     }
-    char buf[48];
-    cortar(Fonte::M12, e.titulo, buf, sizeof(buf), 180);
-    texto::desenhar(Fundo::cor(fb), Fonte::M12, buf, 19, TITULO_Y + 1, ft);
-    icone_alfa::mascara(jan_minimizar, 20, 20, 207, 9, ft, fb);
-    icone_alfa::mascara(jan_fechar, 20, 20, 222, 13, ft, fb);
 }
 
 void desenharCaminho(const Estado& e) {
     auto& t = hal::tela();
-    t.fillRect(DIVISAO_X + 1, TOPO, SEP_BUSCAR_X - DIVISAO_X - 1, CAMINHO_LINHA_Y - TOPO, corFundo());
-    // Os pedaços do caminho, como o usuário vê.
-    const char* partes[24];
-    int np = 0;
-    char copia[160];
-    const char* resto = "";
-    if (e.raiz == Raiz::Documentos) {
-        partes[np++] = nomeDocumentos();
-        resto = e.caminho + strlen(e.base);
+    t.fillRect(0, CAMINHO_Y, SEP_BUSCAR_X, LINHA_Y - CAMINHO_Y, corFundo());
+    char s[240];
+    if (e.lixeira && !e.selecionando) {
+        strlcpy(s, nomeLixeira(), sizeof(s));
+    } else if (e.selecionando) {
+        const int n = nMarcados();
+        snprintf(s, sizeof(s), n == 1 ? L("%d selecionado", "%d selected", "%d seleccionado")
+                                      : L("%d selecionados", "%d selected", "%d seleccionados"), n);
     } else {
-        partes[np++] = nomeMeuM5();
-        if (e.caminho[0]) {
-            partes[np++] = L("Cartão SD", "SD card", "Tarjeta SD");
-            resto = e.caminho;
-        }
+        montarCaminho(e.caminho, s, sizeof(s), CAMINHO_FIM - CAMINHO_X);
     }
-    strlcpy(copia, resto, sizeof(copia));
-    for (char* p = strtok(copia, "/"); p && np < 24; p = strtok(nullptr, "/")) partes[np++] = p;
-
-    char s[200];
-    const int largura = CAMINHO_FIM - CAMINHO_X;
-    for (int k = 0; k < np; k++) {
-        s[0] = 0;
-        if (k > 0) strlcat(s, "... > ", sizeof(s));
-        for (int i = k; i < np; i++) {
-            strlcat(s, partes[i], sizeof(s));
-            strlcat(s, " >", sizeof(s));
-            if (i + 1 < np) strlcat(s, " ", sizeof(s));
-        }
-        if (texto::largura(Fonte::R12, s) <= largura) break;
-        if (k == np - 1) { char c[200]; cortar(Fonte::R12, s, c, sizeof(c), largura); strlcpy(s, c, sizeof(s)); }
-    }
-    texto::desenhar(Fundo::cor(corFundo()), Fonte::R12, s, CAMINHO_X, TOPO + 1, corTexto());
+    texto::desenhar(Fundo::cor(corFundo()), Fonte::R12, s, CAMINHO_X, CAMINHO_Y + 1, corTexto());
     // A caixa do texto tem a altura da linha da fonte: garante a linha de baixo inteira.
-    t.drawFastHLine(DIVISAO_X + 1, CAMINHO_LINHA_Y, 240 - DIVISAO_X - 1, corLinha());
+    t.drawFastHLine(0, LINHA_Y, 240, corLinha());
 }
 
-void desenharLado(const Estado& e) {
-    hal::tela().fillRect(0, TOPO, DIVISAO_X, BAIXO_LINHA_Y - TOPO, corFundo());
-    for (int i = 0; i < 2; i++) iconeCentrado(iconeLado(i), LADO_CX, LADO_CY[i]);
+// Uma linha da lista (l = 0 a 3 na tela). No modo Selecionar, a caixinha à direita.
+constexpr int CAIXA_X = 222;
+void desenharLinha(Estado& e, int l) {
+    const int i = e.topo + l;
+    const int cy = linCy(l);
+    auto& t = hal::tela();
+    t.fillRect(ICONE_ESQ, cy - 12, 240 - ICONE_ESQ, 25, corFundo());
+    const uint8_t* d = iconeItem(i);
+    const Area a = conteudoIcone(d);
+    icone_alfa::desenhar(d, ICONE_ESQ - a.x0, cy - (a.y0 + a.y1 + 1) / 2, Fundo::cor(corFundo()));
+    char buf[80];
+    const int fim = e.selecionando ? CAIXA_X - 4 : 240 - 5;
+    cortar(Fonte::R12, nomeItem(i), buf, sizeof(buf), fim - TEXTO_X);
+    texto::desenhar(Fundo::cor(corFundo()), Fonte::R12, buf, TEXTO_X, cy - 7, corTexto());
+    if (e.selecionando) {
+        if (g_itens[i].marcado) {
+            t.fillRoundRect(CAIXA_X, cy - 5, 11, 11, 2, seletor::cor());
+            // ✓ em branco
+            t.drawLine(CAIXA_X + 2, cy, CAIXA_X + 4, cy + 2, 0xFFFF);
+            t.drawLine(CAIXA_X + 4, cy + 2, CAIXA_X + 8, cy - 2, 0xFFFF);
+            t.drawLine(CAIXA_X + 2, cy + 1, CAIXA_X + 4, cy + 3, 0xFFFF);
+            t.drawLine(CAIXA_X + 4, cy + 3, CAIXA_X + 8, cy - 1, 0xFFFF);
+        } else {
+            t.drawRoundRect(CAIXA_X, cy - 5, 11, 11, 2, corLinha());
+        }
+    }
 }
 
-void desenharConteudo(Estado& e) {
-    hal::tela().fillRect(CONT_X, CONT_Y, CONT_W, CONT_H, corFundo());
+void desenharLista(Estado& e) {
+    hal::tela().fillRect(0, LISTA_Y, 240, 135 - LISTA_Y, corFundo());
     if (e.semSD || g_n == 0) {
-        const char* msg = e.semSD ? L("Cartão SD não encontrado", "SD card not found", "Tarjeta SD no encontrada")
-                                  : L("Pasta vazia", "Empty folder", "Carpeta vacía");
-        texto::desenhar(Fundo::cor(corFundo()), Fonte::R12, msg, CONT_X + CONT_W / 2, 72, corApagada(), Alinha::Centro);
+        const char* msg = e.semSD     ? L("Cartão SD não encontrado", "SD card not found", "Tarjeta SD no encontrada")
+                          : e.lixeira ? L("Lixeira vazia", "Trash is empty", "Papelera vacía")
+                                      : L("Pasta vazia", "Empty folder", "Carpeta vacía");
+        texto::desenhar(Fundo::cor(corFundo()), Fonte::R12, msg, 120, 72, corApagada(), Alinha::Centro);
         return;
     }
-    for (int l = 0; l < LINHAS; l++)
-        for (int c = 0; c < COLUNAS; c++) {
-            const int i = (e.topo + l) * COLUNAS + c;
-            if (i >= g_n) return;
-            iconeCentrado(iconeItem(i), COL_CX[c], LIN_CY[l]);
-        }
+    for (int l = 0; l < LINHAS; l++) {
+        if (e.topo + l >= g_n) break;
+        desenharLinha(e, l);
+    }
 }
 
 void desenharEstrutura() {
     auto& t = hal::tela();
-    t.fillRect(0, TOPO, 240, 135 - TOPO, corFundo());
-    t.drawFastVLine(DIVISAO_X, TOPO, BAIXO_LINHA_Y - TOPO, corLinha());
-    t.drawFastHLine(DIVISAO_X + 1, CAMINHO_LINHA_Y, 240 - DIVISAO_X - 1, corLinha());
-    t.drawFastVLine(SEP_BUSCAR_X, TOPO, CAMINHO_LINHA_Y - TOPO, corLinha());
-    t.drawFastVLine(SEP_MAIS_X, TOPO, CAMINHO_LINHA_Y - TOPO, corLinha());
-    t.drawFastHLine(0, BAIXO_LINHA_Y, 240, corLinha());
-    icone_alfa::mascara(jan_buscar, 14, 14, 211, TOPO + 1, corTexto(), corFundo());
-    icone_alfa::mascara(jan_mais, 14, 14, 226, TOPO + 1, corTexto(), corFundo());
+    t.fillRect(0, CAMINHO_Y, 240, 135 - CAMINHO_Y, corFundo());
+    t.drawFastHLine(0, LINHA_Y, 240, corLinha());
+    t.drawFastVLine(SEP_BUSCAR_X, CAMINHO_Y, LINHA_Y - CAMINHO_Y, corLinha());
+    t.drawFastVLine(SEP_MAIS_X, CAMINHO_Y, LINHA_Y - CAMINHO_Y, corLinha());
+    icone_alfa::mascara(jan_buscar, 14, 14, 211, CAMINHO_Y, corTexto(), corFundo());
+    icone_alfa::mascara(jan_mais, 14, 14, 226, CAMINHO_Y, corTexto(), corFundo());
 }
-
-int ladoAtual(const Estado& e) { return e.raiz == Raiz::MeuM5 ? 0 : 1; }
 
 // O seletor ou o contorno do que está em foco (ativo = falso apaga).
 void marcar(const Estado& e, bool ativo) {
     auto& t = hal::tela();
     switch (e.zona) {
-        case Zona::Lado: {
-            const int i = ladoAtual(e);
-            seletor::desenharEm(esquerdaIcone(iconeLado(i), LADO_CX), LADO_CY[i], ativo, corFundo());
+        case Zona::Lista: {
+            const int l = e.foco - e.topo;
+            if (g_n == 0 || l < 0 || l >= LINHAS) break;
+            seletor::desenharEm(ICONE_ESQ, linCy(l), ativo, corFundo());
             break;
         }
-        case Zona::Conteudo: {
-            if (g_n == 0) break;
-            const int l = e.foco / COLUNAS - e.topo, c = e.foco % COLUNAS;
-            if (l < 0 || l >= LINHAS) break;
-            seletor::desenharEm(esquerdaIcone(iconeItem(e.foco), COL_CX[c]), LIN_CY[l], ativo, corFundo());
+        case Zona::Buscar: t.drawRect(211, CAMINHO_Y, 13, 14, ativo ? seletor::cor() : corFundo()); break;
+        case Zona::Mais: t.drawRect(229, CAMINHO_Y, 8, 14, ativo ? seletor::cor() : corFundo()); break;
+        case Zona::Minimizar:
+        case Zona::Fechar: {
+            barra::Foco f;
+            if (ativo) f.item = e.zona == Zona::Minimizar ? barra::Item::Minimizar : barra::Item::Fechar;
+            barra::definirFoco(f);
             break;
         }
-        case Zona::Buscar: t.drawRect(211, TOPO + 1, 13, 14, ativo ? seletor::cor() : corFundo()); break;
-        case Zona::Mais: t.drawRect(229, TOPO + 1, 8, 14, ativo ? seletor::cor() : corFundo()); break;
-        case Zona::Minimizar: t.drawRect(209, TITULO_Y + 1, 15, 13, ativo ? corTitulo() : corBarra()); break;
-        case Zona::Fechar: t.drawRect(224, TITULO_Y + 1, 15, 13, ativo ? corTitulo() : corBarra()); break;
     }
-}
-
-void desenharNome(const Estado& e) {
-    hal::tela().fillRect(0, BAIXO_LINHA_Y + 1, 240, 135 - BAIXO_LINHA_Y - 1, corFundo());
-    const char* n = "";
-    switch (e.zona) {
-        case Zona::Lado: n = ladoAtual(e) == 0 ? nomeMeuM5() : nomeDocumentos(); break;
-        case Zona::Conteudo: n = g_n ? g_itens[e.foco].nome : ""; break;
-        case Zona::Buscar: n = L("Buscar", "Search", "Buscar"); break;
-        case Zona::Mais: n = L("Mais opções", "More options", "Más opciones"); break;
-        case Zona::Minimizar: n = L("Minimizar", "Minimize", "Minimizar"); break;
-        case Zona::Fechar: n = L("Fechar", "Close", "Cerrar"); break;
-    }
-    char buf[80];
-    cortar(Fonte::M12, n, buf, sizeof(buf), 230);
-    texto::desenhar(Fundo::cor(corFundo()), Fonte::M12, buf, 120, NOME_Y, corTexto(), Alinha::Centro);
 }
 
 void desenharTudo(Estado& e) {
     barra::desenhar();
-    desenharTitulo(e);
     desenharEstrutura();
-    desenharLado(e);
     desenharCaminho(e);
-    desenharConteudo(e);
+    desenharLista(e);
     marcar(e, true);
-    desenharNome(e);
 }
 
 // --- Navegação -------------------------------------------------------------------------
-// Garante que o item em foco aparece; devolve verdadeiro se a grade rolou.
-bool rolarAteFoco(Estado& e) {
-    const int l = e.foco / COLUNAS;
-    const int antes = e.topo;
-    if (l < e.topo) e.topo = l;
-    if (l >= e.topo + LINHAS) e.topo = l - LINHAS + 1;
-    return e.topo != antes;
+void rolarAteFoco(Estado& e) {
+    if (e.foco < e.topo) e.topo = e.foco;
+    if (e.foco >= e.topo + LINHAS) e.topo = e.foco - LINHAS + 1;
 }
 
-void irPara(Estado& e, Raiz raiz, const char* caminho, const char* focoNome) {
-    e.raiz = raiz;
+void irPara(Estado& e, const char* caminho, const char* focoNome) {
     strlcpy(e.caminho, caminho, sizeof(e.caminho));
     listar(e);
     e.foco = 0;
@@ -413,23 +420,17 @@ void irPara(Estado& e, Raiz raiz, const char* caminho, const char* focoNome) {
     Serial.printf("[pastas] %s\n", e.caminho[0] ? e.caminho : "(meu m5)");
 }
 
-void irRaiz(Estado& e, int lado) {
-    if (lado == 0) irPara(e, Raiz::MeuM5, "", nullptr);
-    else irPara(e, Raiz::Documentos, e.base, nullptr);
-}
-
-// Volta uma pasta. Falso se já está no começo (Meu M5 ou Documentos).
+// Volta uma pasta. Falso se já está no aparelho (o começo de tudo).
 bool subir(Estado& e) {
-    if (e.raiz == Raiz::MeuM5 && !e.caminho[0]) return false;
-    if (e.raiz == Raiz::Documentos && !strcmp(e.caminho, e.base)) return false;
-    if (!strcmp(e.caminho, "/")) { irPara(e, Raiz::MeuM5, "", nullptr); return true; }
+    if (!e.caminho[0] || e.lixeira) return false;
+    if (!strcmp(e.caminho, "/")) { irPara(e, "", nullptr); return true; }
     char pai[160], veio[64];
     strlcpy(pai, e.caminho, sizeof(pai));
     char* b = strrchr(pai, '/');
     strlcpy(veio, b + 1, sizeof(veio));
     if (b == pai) b[1] = 0;
     else *b = 0;
-    irPara(e, e.raiz, pai, veio);
+    irPara(e, pai, veio);
     return true;
 }
 
@@ -441,12 +442,12 @@ void emBreve(Estado& e, const char* titulo) {
 void abrirItem(Estado& e) {
     if (!g_n) return;
     const Item& it = g_itens[e.foco];
-    if (it.tipo == Tipo2::Disco) { irPara(e, Raiz::MeuM5, "/", nullptr); return; }
+    if (it.tipo == Tipo2::Disco) { irPara(e, "/", nullptr); return; }
     if (it.tipo == Tipo2::Pasta) {
         char c[160];
         if (strlen(e.caminho) + strlen(it.nome) + 2 > sizeof(c)) return;
         juntar(c, sizeof(c), e.caminho, it.nome);
-        irPara(e, e.raiz, c, nullptr);
+        irPara(e, c, nullptr);
         return;
     }
     // PROVISÓRIO: os apps que abrem arquivos (Editor, Gravador, Instalador) ainda não existem.
@@ -472,6 +473,611 @@ Tecla seta(const teclado::Evento& ev) {
     return ev.tecla;
 }
 
+// --- Operações com arquivos (menu ⋮, 2026-12-20) ----------------------------------------
+// Só se muda o que está nos Documentos de uma conta que se vê (a própria; um administrador
+// vê todas). No modo desenvolvedor, qualquer pasta. Copiar pode sair de qualquer lugar.
+bool podeEscrever(const char* p) {
+    if (!p[0]) return false;
+    if (config::aparelho().modoDesenvolvedor) return true;
+    if (strncmp(p, "/usuarios/", 10)) return false;
+    const char* id = p + 10;
+    const char* b = strchr(id, '/');
+    if (!b || strncmp(b, "/documentos", 11) || (b[11] && b[11] != '/')) return false;
+    char conta[32];
+    const size_t n = b - id;
+    if (!n || n >= sizeof(conta)) return false;
+    memcpy(conta, id, n);
+    conta[n] = 0;
+    return ehAdmin() || !strcmp(conta, config::idConta());
+}
+
+// Os itens em que a ação vale: os marcados (modo Selecionar) ou o que está em foco.
+int alvos(const Estado& e, int* out) {
+    if (!e.caminho[0] || !g_n) return 0;
+    int n = 0;
+    if (e.selecionando) {
+        for (int i = 0; i < g_n; i++)
+            if (g_itens[i].marcado) out[n++] = i;
+        return n;
+    }
+    out[0] = e.foco;
+    return 1;
+}
+
+bool nomeValido(const char* n) {
+    if (!n[0] || n[0] == '.' || n[0] == ' ' || strlen(n) >= sizeof(Item::nome)) return false;
+    if (n[strlen(n) - 1] == ' ' || n[strlen(n) - 1] == '.') return false;
+    for (const char* p = n; *p; p++)
+        if (strchr("/\\:*?\"<>|", *p) || (uint8_t)*p < 32) return false;
+    return true;
+}
+
+// Escurece 40% um pedaço da tela (o resto da janela atrás do menu, como no protótipo).
+void escurecer(int x, int y, int w, int h) {
+    auto& t = hal::tela();
+    constexpr int FAIXA = 8;
+    uint16_t* buf = (uint16_t*)malloc(w * FAIXA * 2);
+    if (!buf) return;
+    for (int yy = y; yy < y + h; yy += FAIXA) {
+        const int hh = (y + h - yy) < FAIXA ? (y + h - yy) : FAIXA;
+        t.readRect(x, yy, w, hh, buf);  // swap565
+        for (int i = 0; i < w * hh; i++) {
+            const uint16_t v = (buf[i] >> 8) | (buf[i] << 8);
+            const uint16_t r = ((v >> 11) * 3) / 5, g = (((v >> 5) & 63) * 3) / 5, b = ((v & 31) * 3) / 5;
+            const uint16_t o = (r << 11) | (g << 5) | b;
+            buf[i] = (o >> 8) | (o << 8);
+        }
+        t.pushImage(x, yy, w, hh, (const lgfx::swap565_t*)buf);
+    }
+    free(buf);
+}
+
+// Caixa de texto para um nome (Nova pasta, Renomear). Falso se cancelou.
+bool pedirNome(const char* titulo, const char* inicial, char* out, size_t tam) {
+    auto& t = hal::tela();
+    constexpr int BX = 20, BY = 38, BW = 200, BH = 70;
+    t.fillRoundRect(BX, BY, BW, BH, 3, corFundo());
+    t.drawRoundRect(BX, BY, BW, BH, 3, seletor::cor());
+    texto::desenhar(Fundo::cor(corFundo()), Fonte::M12, titulo, BX + 8, BY + 4, corTexto());
+    texto::desenhar(Fundo::cor(corFundo()), Fonte::R12,
+                    L("Enter confirma · Esc cancela", "Enter confirms · Esc cancels", "Enter confirma · Esc cancela"),
+                    BX + 8, BY + 52, corApagada());
+    campo::Campo c;
+    c.xFixo = BX + 8;
+    c.y = BY + 24;
+    c.largura = BW - 16;
+    c.altura = 22;
+    c.fonte = Fonte::R12;
+    c.corTexto = 0x3186;
+    c.max = sizeof(c.buf) - 3;
+    strlcpy(c.buf, inicial, sizeof(c.buf));
+    c.tam = strlen(c.buf);
+    campo::desenharCampo(c);
+    while (true) {
+        sistema::tick();
+        if (sistema::bloqueioPendente()) return false;
+        campo::piscar(c);
+        teclado::Evento ev;
+        while (teclado::proximo(ev)) {
+            if (ev.tipo != Tipo::Tecla) continue;
+            if (ev.ehEsc()) return false;
+            if (ev.tecla == Tecla::Enter) {
+                if (!c.tam) continue;
+                strlcpy(out, c.buf, tam);
+                return true;
+            }
+            if (ev.tecla == Tecla::Del) {  // apaga um caractere inteiro (UTF-8)
+                while (c.tam > 0 && ((uint8_t)c.buf[c.tam - 1] & 0xC0) == 0x80) c.buf[--c.tam] = 0;
+                if (c.tam > 0) c.buf[--c.tam] = 0;
+                campo::desenharConteudo(c);
+                continue;
+            }
+            if (ev.tecla == Tecla::Caractere || ev.tecla == Tecla::Espaco) {
+                if (c.tam >= c.max) continue;
+                c.buf[c.tam++] = ev.tecla == Tecla::Espaco ? ' ' : ev.c;
+                c.buf[c.tam] = 0;
+                c.cursor = true;
+                c.piscou = millis();
+                campo::desenharConteudo(c);
+            }
+        }
+        delay(10);
+    }
+}
+
+void erro(const char* msg) { popup::mostrar(popup::Categoria::Erro, L("Arquivos", "Files", "Archivos"), msg); }
+
+// "nome (2).txt" se "nome.txt" já existe na pasta.
+void nomeLivre(const char* pasta, const char* nome, char* out, size_t tam) {
+    char c[224];
+    juntar(c, sizeof(c), pasta, nome);
+    strlcpy(out, nome, tam);
+    if (!SD.exists(c)) return;
+    const char* ponto = strrchr(nome, '.');
+    const size_t base = ponto && ponto != nome ? (size_t)(ponto - nome) : strlen(nome);
+    for (int k = 2; k < 100; k++) {
+        snprintf(out, tam, "%.*s (%d)%s", (int)base, nome, k, nome + base);
+        juntar(c, sizeof(c), pasta, out);
+        if (!SD.exists(c)) return;
+    }
+}
+
+bool copiarArquivo(const char* de, const char* para, uint8_t* buf, size_t tb) {
+    File a = SD.open(de, FILE_READ);
+    if (!a) return false;
+    File b = SD.open(para, FILE_WRITE);
+    if (!b) { a.close(); return false; }
+    bool ok = true;
+    while (ok) {
+        const int n = a.read(buf, tb);
+        if (n <= 0) break;
+        ok = b.write(buf, n) == (size_t)n;
+        sistema::tick();
+    }
+    a.close();
+    b.close();
+    if (!ok) SD.remove(para);
+    return ok;
+}
+
+bool copiarTudo(const char* de, const char* para, uint8_t* buf, size_t tb, int nivel = 0) {
+    File d = SD.open(de);
+    if (!d) return false;
+    if (!d.isDirectory()) { d.close(); return copiarArquivo(de, para, buf, tb); }
+    if (nivel > 12 || !SD.mkdir(para)) { d.close(); return false; }
+    bool ok = true;
+    for (File f = d.openNextFile(); f && ok; f = d.openNextFile()) {
+        const char* n = f.name();
+        const char* barra = strrchr(n, '/');
+        if (barra) n = barra + 1;
+        char a[224], b[224];
+        juntar(a, sizeof(a), de, n);
+        juntar(b, sizeof(b), para, n);
+        f.close();
+        ok = copiarTudo(a, b, buf, tb, nivel + 1);
+    }
+    d.close();
+    return ok;
+}
+
+// Área de transferência de Copiar e Mover: a pasta de origem e os nomes (só com a janela aberta).
+struct Clip {
+    char conta[24] = "";
+    char pasta[160] = "";
+    char (*nomes)[64] = nullptr;
+    int n = 0;
+    bool mover = false;
+} g_clip;
+
+void limparClip() {
+    free(g_clip.nomes);
+    g_clip.nomes = nullptr;
+    g_clip.n = 0;
+}
+
+void sairSelecao(Estado& e) {
+    e.selecionando = false;
+    for (int i = 0; i < g_n; i++) g_itens[i].marcado = false;
+}
+
+void guardar(Estado& e, bool mover) {
+    int idx[MAX_ITENS];
+    const int n = alvos(e, idx);
+    if (!n) return;
+    limparClip();
+    g_clip.nomes = (char(*)[64])malloc(n * 64);
+    if (!g_clip.nomes) { erro(L("Sem memória.", "Out of memory.", "Sin memoria.")); return; }
+    for (int k = 0; k < n; k++) strlcpy(g_clip.nomes[k], g_itens[idx[k]].nome, 64);
+    g_clip.n = n;
+    g_clip.mover = mover;
+    strlcpy(g_clip.pasta, e.caminho, sizeof(g_clip.pasta));
+    strlcpy(g_clip.conta, config::idConta(), sizeof(g_clip.conta));
+    sairSelecao(e);
+    popup::mostrar(popup::Categoria::Info, mover ? L("Mover", "Move", "Mover") : L("Copiar", "Copy", "Copiar"),
+                   e.lixeira ? L("Abra a pasta de destino nos Arquivos e escolha Colar no menu de opções.",
+                                 "Open the destination folder in Files and choose Paste in the options menu.",
+                                 "Abre la carpeta de destino en Archivos y elige Pegar en el menú de opciones.")
+                             : L("Abra a pasta de destino e escolha Colar no menu de opções.",
+                                 "Open the destination folder and choose Paste in the options menu.",
+                                 "Abre la carpeta de destino y elige Pegar en el menú de opciones."));
+}
+
+void colar(Estado& e) {
+    if (!g_clip.n) return;
+    uint8_t* buf = (uint8_t*)malloc(2048);
+    if (!buf) { erro(L("Sem memória.", "Out of memory.", "Sin memoria.")); return; }
+    hal::tela().fillRect(0, CAMINHO_Y, SEP_BUSCAR_X, LINHA_Y - CAMINHO_Y, corFundo());
+    texto::desenhar(Fundo::cor(corFundo()), Fonte::R12, g_clip.mover ? L("Movendo…", "Moving…", "Moviendo…")
+                                                                     : L("Copiando…", "Copying…", "Copiando…"),
+                    CAMINHO_X, CAMINHO_Y + 1, corTexto());
+    int falhas = 0;
+    char primeiro[64] = "";
+    for (int k = 0; k < g_clip.n; k++) {
+        char de[224], para[224], nome[64];
+        juntar(de, sizeof(de), g_clip.pasta, g_clip.nomes[k]);
+        // Uma pasta não vai para dentro dela mesma.
+        const size_t ld = strlen(de);
+        if (!strncmp(e.caminho, de, ld) && (e.caminho[ld] == 0 || e.caminho[ld] == '/')) { falhas++; continue; }
+        if (g_clip.mover && !strcmp(g_clip.pasta, e.caminho)) continue;  // já está aqui
+        nomeLivre(e.caminho, g_clip.nomes[k], nome, sizeof(nome));
+        juntar(para, sizeof(para), e.caminho, nome);
+        const bool ok = g_clip.mover ? SD.rename(de, para) : copiarTudo(de, para, buf, 2048);
+        if (!ok) { falhas++; Serial.printf("[pastas] falhou: %s -> %s\n", de, para); continue; }
+        if (g_clip.mover && ehLixeira(g_clip.pasta)) {  // saiu da Lixeira: não tem mais origem
+            char orig[224];
+            arquivoOrigem(g_clip.nomes[k], orig, sizeof(orig));
+            SD.remove(orig);
+        }
+        if (!primeiro[0]) strlcpy(primeiro, nome, sizeof(primeiro));
+    }
+    free(buf);
+    if (g_clip.mover) limparClip();  // movido: a origem não existe mais
+    irPara(e, e.caminho, primeiro[0] ? primeiro : nullptr);
+    if (falhas) erro(L("Alguns itens não puderam ser colados.", "Some items could not be pasted.",
+                       "Algunos elementos no se pudieron pegar."));
+}
+
+void novaPasta(Estado& e) {
+    char nome[64];
+    if (!pedirNome(L("Nova pasta", "New folder", "Nueva carpeta"), "", nome, sizeof(nome))) return;
+    char c[224];
+    juntar(c, sizeof(c), e.caminho, nome);
+    if (!nomeValido(nome)) { erro(L("Esse nome não pode ser usado.", "That name can't be used.", "Ese nombre no se puede usar.")); return; }
+    if (SD.exists(c)) { erro(L("Já existe um item com esse nome.", "An item with that name already exists.", "Ya existe un elemento con ese nombre.")); return; }
+    if (!SD.mkdir(c)) { erro(L("Não foi possível criar a pasta.", "Couldn't create the folder.", "No se pudo crear la carpeta.")); return; }
+    irPara(e, e.caminho, nome);
+}
+
+void renomear(Estado& e) {
+    int idx[MAX_ITENS];
+    const int n = alvos(e, idx);
+    if (n != 1) {
+        popup::mostrar(popup::Categoria::Info, L("Renomear", "Rename", "Renombrar"),
+                       L("Escolha um item só.", "Choose a single item.", "Elige un solo elemento."));
+        return;
+    }
+    const Item& it = g_itens[idx[0]];
+    char nome[64];
+    if (!pedirNome(L("Renomear", "Rename", "Renombrar"), it.nome, nome, sizeof(nome)) || !strcmp(nome, it.nome)) return;
+    if (!nomeValido(nome)) { erro(L("Esse nome não pode ser usado.", "That name can't be used.", "Ese nombre no se puede usar.")); return; }
+    char de[224], para[224];
+    juntar(de, sizeof(de), e.caminho, it.nome);
+    juntar(para, sizeof(para), e.caminho, nome);
+    if (strcasecmp(nome, it.nome) && SD.exists(para)) { erro(L("Já existe um item com esse nome.", "An item with that name already exists.", "Ya existe un elemento con ese nombre.")); return; }
+    if (!SD.rename(de, para)) { erro(L("Não foi possível renomear.", "Couldn't rename.", "No se pudo renombrar.")); return; }
+    sairSelecao(e);
+    irPara(e, e.caminho, nome);
+}
+
+void excluir(Estado& e) {
+    int idx[MAX_ITENS];
+    const int n = alvos(e, idx);
+    if (!n) return;
+    char msg[160];
+    if (n == 1) snprintf(msg, sizeof(msg), L("Excluir \"%s\"? Não dá para desfazer.", "Delete \"%s\"? This can't be undone.",
+                                           "¿Eliminar \"%s\"? No se puede deshacer."), g_itens[idx[0]].nome);
+    else snprintf(msg, sizeof(msg), L("Excluir %d itens? Não dá para desfazer.", "Delete %d items? This can't be undone.",
+                                    "¿Eliminar %d elementos? No se puede deshacer."), n);
+    if (popup::mostrar(popup::Categoria::Decisao, L("Excluir", "Delete", "Eliminar"), msg, true) != popup::Escolha::Sim) return;
+    int falhas = 0;
+    for (int k = 0; k < n; k++) {
+        const Item& it = g_itens[idx[k]];
+        char c[224];
+        juntar(c, sizeof(c), e.caminho, it.nome);
+        const bool ok = it.tipo == Tipo2::Pasta ? arquivos::apagarRecursivo(c) : SD.remove(c);
+        if (!ok) falhas++;
+        else if (e.lixeira) {
+            char orig[224];
+            arquivoOrigem(it.nome, orig, sizeof(orig));
+            SD.remove(orig);
+        }
+    }
+    const int foco = e.foco;
+    sairSelecao(e);
+    irPara(e, e.caminho, nullptr);
+    e.foco = foco < g_n ? foco : (g_n ? g_n - 1 : 0);
+    rolarAteFoco(e);
+    if (falhas) erro(L("Alguns itens não puderam ser excluídos.", "Some items could not be deleted.",
+                       "Algunos elementos no se pudieron eliminar."));
+}
+
+// Excluir nos Arquivos: vai para a Lixeira da conta (dá para restaurar).
+void paraLixeira(Estado& e) {
+    int idx[MAX_ITENS];
+    const int n = alvos(e, idx);
+    if (!n) return;
+    char l[64];
+    pastaLixeira(l, sizeof(l));
+    if (!SD.exists(l)) SD.mkdir(l);
+    int falhas = 0;
+    for (int k = 0; k < n; k++) {
+        const Item& it = g_itens[idx[k]];
+        char de[224], para[224], nome[64], orig[224];
+        juntar(de, sizeof(de), e.caminho, it.nome);
+        nomeLivre(l, it.nome, nome, sizeof(nome));
+        juntar(para, sizeof(para), l, nome);
+        if (!SD.rename(de, para)) { falhas++; continue; }
+        arquivoOrigem(nome, orig, sizeof(orig));
+        File f = SD.open(orig, FILE_WRITE);
+        if (f) { f.print(e.caminho); f.close(); }
+    }
+    const int foco = e.foco;
+    sairSelecao(e);
+    irPara(e, e.caminho, nullptr);
+    e.foco = foco < g_n ? foco : (g_n ? g_n - 1 : 0);
+    rolarAteFoco(e);
+    Serial.printf("[pastas] %d item(ns) para a lixeira\n", n - falhas);
+    if (falhas) erro(L("Alguns itens não puderam ser excluídos.", "Some items could not be deleted.",
+                       "Algunos elementos no se pudieron eliminar."));
+}
+
+// Restaurar: de volta para a pasta de onde veio (ou para os Documentos, se ela não existe mais).
+void restaurarItens(Estado& e) {
+    int idx[MAX_ITENS];
+    const int n = alvos(e, idx);
+    if (!n) return;
+    int falhas = 0;
+    bool paraDocs = false;
+    for (int k = 0; k < n; k++) {
+        const Item& it = g_itens[idx[k]];
+        char orig[224], pasta[160] = "", de[224], para[224], nome[64];
+        arquivoOrigem(it.nome, orig, sizeof(orig));
+        File f = SD.open(orig, FILE_READ);
+        if (f) {
+            const int m = f.readBytes(pasta, sizeof(pasta) - 1);
+            pasta[m > 0 ? m : 0] = 0;
+            f.close();
+        }
+        File d = pasta[0] == '/' && !strstr(pasta, "/..") ? SD.open(pasta) : File();
+        const bool existe = d && d.isDirectory();
+        if (d) d.close();
+        if (!existe || !podeEscrever(pasta)) {
+            strlcpy(pasta, e.base, sizeof(pasta));
+            paraDocs = true;
+        }
+        juntar(de, sizeof(de), e.caminho, it.nome);
+        nomeLivre(pasta, it.nome, nome, sizeof(nome));
+        juntar(para, sizeof(para), pasta, nome);
+        if (!SD.rename(de, para)) { falhas++; continue; }
+        SD.remove(orig);
+    }
+    sairSelecao(e);
+    irPara(e, e.caminho, nullptr);
+    if (falhas) erro(L("Alguns itens não puderam ser restaurados.", "Some items could not be restored.",
+                       "Algunos elementos no se pudieron restaurar."));
+    else if (paraDocs)
+        popup::mostrar(popup::Categoria::Info, L("Restaurar", "Restore", "Restaurar"),
+                       L("A pasta de origem não existe mais: o item foi para os Documentos.",
+                         "The original folder no longer exists: the item went to Documents.",
+                         "La carpeta de origen ya no existe: el elemento fue a Documentos."));
+}
+
+// Tamanho de uma pasta (com tudo dentro), parando em 2000 itens para não travar.
+void somar(const char* c, uint64_t& bytes, int& itens, int nivel = 0) {
+    File d = SD.open(c);
+    if (!d) return;
+    if (!d.isDirectory()) { bytes += d.size(); d.close(); return; }
+    for (File f = d.openNextFile(); f && itens < 2000; f = d.openNextFile()) {
+        itens++;
+        if (f.isDirectory() && nivel < 12) {
+            const char* n = f.name();
+            const char* barra = strrchr(n, '/');
+            if (barra) n = barra + 1;
+            char a[224];
+            juntar(a, sizeof(a), c, n);
+            f.close();
+            somar(a, bytes, itens, nivel + 1);
+        } else {
+            bytes += f.size();
+            f.close();
+        }
+    }
+    d.close();
+}
+
+void formatarTamanho(uint64_t b, char* out, size_t tam) {
+    const bool pt = idioma::atual() != idioma::Lingua::En;
+    if (b < 1024) snprintf(out, tam, "%u B", (unsigned)b);
+    else if (b < 1024 * 1024) snprintf(out, tam, "%.1f KB", b / 1024.0);
+    else if (b < 1024ull * 1024 * 1024) snprintf(out, tam, "%.1f MB", b / 1048576.0);
+    else snprintf(out, tam, "%.2f GB", b / 1073741824.0);
+    if (pt) for (char* p = out; *p; p++) if (*p == '.') *p = ',';
+}
+
+void detalhes(Estado& e) {
+    if (!g_n) return;
+    const Item& it = g_itens[e.foco];
+    char msg[400], tam[24], local[240];
+    if (it.tipo == Tipo2::Disco) {
+        char usado[24], total[24];
+        formatarTamanho(SD.usedBytes(), usado, sizeof(usado));
+        formatarTamanho(SD.totalBytes(), total, sizeof(total));
+        snprintf(msg, sizeof(msg), L("Tipo: cartão SD\nUsado: %s de %s", "Type: SD card\nUsed: %s of %s",
+                                     "Tipo: tarjeta SD\nUsado: %s de %s"), usado, total);
+        popup::mostrar(popup::Categoria::Info, it.nome, msg);
+        return;
+    }
+    char c[224];
+    juntar(c, sizeof(c), e.caminho, it.nome);
+    uint64_t bytes = 0;
+    int itens = 0;
+    if (it.tipo == Tipo2::Pasta) {
+        hal::tela().fillRect(0, CAMINHO_Y, SEP_BUSCAR_X, LINHA_Y - CAMINHO_Y, corFundo());
+        texto::desenhar(Fundo::cor(corFundo()), Fonte::R12, L("Calculando…", "Calculating…", "Calculando…"),
+                        CAMINHO_X, CAMINHO_Y + 1, corTexto());
+        somar(c, bytes, itens);
+    }
+    time_t quando = 0;
+    File f = SD.open(c);
+    if (f) {
+        if (it.tipo != Tipo2::Pasta) bytes = f.size();
+        quando = f.getLastWrite();
+        f.close();
+    }
+    formatarTamanho(bytes, tam, sizeof(tam));
+    char data[40];
+    if (quando > 978307200) {  // depois de 2001: a hora estava acertada quando foi gravado
+        struct tm tm;
+        localtime_r(&quando, &tm);
+        strftime(data, sizeof(data), "%d/%m/%Y %H:%M", &tm);
+    } else {
+        strlcpy(data, L("desconhecida", "unknown", "desconocida"), sizeof(data));
+    }
+    montarCaminho(e.caminho, local, sizeof(local), 0);
+    const char* tipo = it.tipo == Tipo2::Pasta ? L("pasta", "folder", "carpeta") : L("arquivo", "file", "archivo");
+    if (it.tipo == Tipo2::Pasta)
+        snprintf(msg, sizeof(msg), L("Tipo: %s\nTamanho: %s (%d itens)\nModificado: %s\nLocal: %s",
+                                     "Type: %s\nSize: %s (%d items)\nModified: %s\nLocation: %s",
+                                     "Tipo: %s\nTamaño: %s (%d elementos)\nModificado: %s\nUbicación: %s"),
+                 tipo, tam, itens, data, local);
+    else
+        snprintf(msg, sizeof(msg), L("Tipo: %s\nTamanho: %s\nModificado: %s\nLocal: %s",
+                                     "Type: %s\nSize: %s\nModified: %s\nLocation: %s",
+                                     "Tipo: %s\nTamaño: %s\nModificado: %s\nUbicación: %s"),
+                 tipo, tam, data, local);
+    char tit[64];
+    strlcpy(tit, nomeItem(e.foco), sizeof(tit));
+    popup::mostrar(popup::Categoria::Info, tit, msg);
+}
+
+// --- Menu ⋮ (protótipo de 2026-12-20) -------------------------------------------------------
+// Painel à direita (x 136 a 239) com a janela atrás escurecida; 6 itens por tela, rola.
+enum class Acao : int8_t { Nenhuma = -1, Colar, NovaPasta, Selecionar, Mover, Excluir, Copiar, Renomear, Atalho, Detalhes, Restaurar };
+constexpr int MENU_X = 136, MENU_TEXTO_X = 152, MENU_CY0 = 26, MENU_PASSO = 19, MENU_LINHAS = 6;
+
+const char* nomeAcao(Acao a, const Estado& e) {
+    switch (a) {
+        case Acao::Colar: return L("Colar", "Paste", "Pegar");
+        case Acao::NovaPasta: return L("Nova pasta", "New folder", "Nueva carpeta");
+        case Acao::Selecionar: return e.selecionando ? L("Sair da seleção", "Stop selecting", "Salir de la selección")
+                                                     : L("Selecionar", "Select", "Seleccionar");
+        case Acao::Mover: return L("Mover", "Move", "Mover");
+        case Acao::Excluir: return L("Excluir", "Delete", "Eliminar");
+        case Acao::Copiar: return L("Copiar", "Copy", "Copiar");
+        case Acao::Renomear: return L("Renomear", "Rename", "Renombrar");
+        case Acao::Atalho: return L("Adicionar à tela inicial", "Add to home screen", "Añadir a inicio");
+        case Acao::Detalhes: return L("Detalhes", "Details", "Detalles");
+        case Acao::Restaurar: return L("Restaurar", "Restore", "Restaurar");
+        default: return "";
+    }
+}
+
+bool acaoAtiva(Acao a, const Estado& e) {
+    int idx[MAX_ITENS];
+    const int n = alvos(e, idx);
+    const bool aqui = e.lixeira || podeEscrever(e.caminho);
+    switch (a) {
+        case Acao::Colar: return aqui;
+        case Acao::NovaPasta: return aqui;
+        case Acao::Selecionar: return e.caminho[0] && g_n;
+        case Acao::Mover: case Acao::Excluir: return n && aqui;
+        case Acao::Renomear: return n == 1 && aqui;
+        case Acao::Copiar: return n > 0;
+        case Acao::Atalho: return n == 1;
+        case Acao::Detalhes: return g_n > 0;
+        case Acao::Restaurar: return n > 0;
+        default: return false;
+    }
+}
+
+// curto: só as ações de um item (a Lixeira, com Enter ou Opt num item).
+Acao menu(Estado& e, bool curto) {
+    Acao itens[10];
+    int n = 0;
+    if (e.lixeira) {
+        itens[n++] = Acao::Excluir;
+        if (!curto) itens[n++] = Acao::Selecionar;
+        itens[n++] = Acao::Restaurar;
+        itens[n++] = Acao::Mover;
+    } else {
+        if (g_clip.n && !strcmp(g_clip.conta, config::idConta())) itens[n++] = Acao::Colar;
+        for (Acao a : {Acao::NovaPasta, Acao::Selecionar, Acao::Mover, Acao::Excluir, Acao::Copiar, Acao::Renomear,
+                       Acao::Atalho, Acao::Detalhes})
+            itens[n++] = a;
+    }
+    bool ativo[10];
+    int foco = -1;
+    for (int i = 0; i < n; i++) {
+        ativo[i] = acaoAtiva(itens[i], e);
+        if (foco < 0 && ativo[i]) foco = i;
+    }
+    if (foco < 0) foco = 0;
+    int topo = 0;
+    auto& t = hal::tela();
+    barra::definirFoco({});
+    escurecer(0, CAMINHO_Y, MENU_X, 135 - CAMINHO_Y);
+    auto desenhar = [&]() {
+        t.fillRect(MENU_X, CAMINHO_Y, 240 - MENU_X, 135 - CAMINHO_Y, corFundo());
+        for (int l = 0; l < MENU_LINHAS && topo + l < n; l++) {
+            const int i = topo + l, cy = MENU_CY0 + l * MENU_PASSO;
+            char buf[48];
+            cortar(Fonte::R12, nomeAcao(itens[i], e), buf, sizeof(buf), 240 - MENU_TEXTO_X - 2);
+            texto::desenhar(Fundo::cor(corFundo()), i == foco ? Fonte::M12 : Fonte::R12, buf, MENU_TEXTO_X, cy - 7,
+                            ativo[i] ? corTexto() : corApagada());
+            if (i == foco) seletor::desenharEm(MENU_TEXTO_X, cy, true, corFundo());
+        }
+    };
+    desenhar();
+    while (true) {
+        sistema::tick();
+        if (sistema::bloqueioPendente()) return Acao::Nenhuma;
+        barra::atualizar();
+        teclado::Evento ev;
+        while (teclado::proximo(ev)) {
+            if (ev.tipo == Tipo::Atalho || ev.tipo == Tipo::ToqueOpt) return Acao::Nenhuma;
+            if (ev.tipo != Tipo::Tecla) continue;
+            const Tecla s = seta(ev);
+            if (ev.ehEsc() || ev.tecla == Tecla::Del || s == Tecla::Esquerda) return Acao::Nenhuma;
+            if (ev.tecla == Tecla::Enter) {
+                if (ativo[foco]) return itens[foco];
+                continue;
+            }
+            int d = s == Tecla::Cima ? -1 : (s == Tecla::Baixo || ev.tecla == Tecla::Tab) ? 1 : 0;
+            if (!d) continue;
+            int k = foco;
+            for (int passo = 0; passo < n; passo++) {
+                k = (k + d + n) % n;
+                if (ativo[k]) break;
+            }
+            foco = k;
+            if (foco < topo) topo = foco;
+            if (foco >= topo + MENU_LINHAS) topo = foco - MENU_LINHAS + 1;
+            desenhar();
+        }
+        delay(10);
+    }
+}
+
+void executarMenu(Estado& e, bool curto = false) {
+    const Acao a = menu(e, curto);
+    switch (a) {
+        case Acao::Colar: colar(e); break;
+        case Acao::NovaPasta: novaPasta(e); break;
+        case Acao::Selecionar:
+            if (e.selecionando) sairSelecao(e);
+            else {
+                e.selecionando = true;
+                e.zona = Zona::Lista;
+            }
+            break;
+        case Acao::Mover: guardar(e, true); break;
+        case Acao::Copiar: guardar(e, false); break;
+        case Acao::Excluir:
+            if (e.lixeira) excluir(e);  // na Lixeira, apaga de vez
+            else paraLixeira(e);
+            break;
+        case Acao::Restaurar: restaurarItens(e); break;
+        case Acao::Renomear: renomear(e); break;
+        case Acao::Atalho:
+            // PROVISÓRIO: a área de trabalho ainda só guarda apps, não atalhos para pastas.
+            popup::mostrar(popup::Categoria::Info, nomeAcao(a, e), L("Em breve.", "Coming soon.", "Próximamente."));
+            break;
+        case Acao::Detalhes: detalhes(e); break;
+        default: break;
+    }
+    desenharTudo(e);
+}
+
 // --- Minimizar: estado em JSON (seção 7) ------------------------------------------------
 // /usuarios/<conta>/tmp/<app>/state.json, como os apps em Lua; o app entra nos abertos
 // (barra e Visão de tarefas) e volta de onde estava.
@@ -485,7 +1091,6 @@ void salvarEstado(const Estado& e, const char* app) {
     snprintf(arq, sizeof(arq), "%s/state.json", pasta);
     if (!SD.exists(pasta)) SD.mkdir(pasta);
     JsonDocument doc;
-    doc["raiz"] = (int)e.raiz;
     doc["caminho"] = e.caminho;
     doc["zona"] = (int)e.zona;
     doc["foco"] = e.foco;
@@ -494,12 +1099,19 @@ void salvarEstado(const Estado& e, const char* app) {
     if (!f) { Serial.println("[pastas] nao gravou o estado"); return; }
     serializeJson(doc, f);
     f.close();
-    // Resumo da Visão de tarefas: a pasta aberta.
-    const char* ultimo = strrchr(e.caminho, '/');
-    const char* onde = e.raiz == Raiz::Documentos && !strcmp(e.caminho, e.base) ? nomeDocumentos()
-                       : !e.caminho[0]                                          ? nomeMeuM5()
-                       : !strcmp(e.caminho, "/")                                ? L("Cartão SD", "SD card", "Tarjeta SD")
-                                                                                : ultimo + 1;
+    // Resumo da Visão de tarefas: a pasta aberta, com o nome que aparece na tela.
+    const char* onde;
+    if (!e.caminho[0]) onde = nomeMeuM5();
+    else if (!strcmp(e.caminho, "/")) onde = nomeCartao();
+    else {
+        char pai[160];
+        strlcpy(pai, e.caminho, sizeof(pai));
+        char* b = strrchr(pai, '/');
+        const char* nome = e.caminho + (b - pai) + 1;
+        if (b == pai) b[1] = 0;
+        else *b = 0;
+        onde = nomeMostrado(pai, nome);
+    }
     char resumo[64];
     snprintf(resumo, sizeof(resumo), L("Em %s", "In %s", "En %s"), onde);
     tarefas::registrar(config::idConta(), app, resumo);
@@ -515,10 +1127,9 @@ void apagarEstado(const char* app) {
 
 // O caminho salvo vem do SD, que pode ter sido mexido em outro computador: só vale se
 // cada pasta dele for uma que esta conta vê.
-bool caminhoValido(const Estado& e, const char* c) {
-    if (!c[0]) return e.raiz == Raiz::MeuM5;
+bool caminhoValido(const char* c) {
+    if (!c[0]) return true;
     if (c[0] != '/' || strstr(c, "/..") || strstr(c, "//")) return false;
-    if (e.raiz == Raiz::Documentos && strncmp(c, e.base, strlen(e.base))) return false;
     if (strcmp(c, "/")) {
         char pai[160] = "/", nome[64];
         const char* p = c + 1;
@@ -553,26 +1164,40 @@ bool restaurar(Estado& e, const char* app) {
     f.close();
     apagarEstado(app);  // aberto de novo: está na tela, não mais suspenso
     if (!lido) return false;
-    const int raiz = doc["raiz"] | -1;
     const char* c = doc["caminho"] | "";
-    if (raiz != 0 && raiz != 1) return false;
-    e.raiz = (Raiz)raiz;
-    if (!caminhoValido(e, c)) { Serial.println("[pastas] estado salvo invalido; comecando do inicio"); return false; }
-    irPara(e, e.raiz, c, nullptr);
+    if (!caminhoValido(c)) { Serial.println("[pastas] estado salvo invalido; comecando do inicio"); return false; }
+    irPara(e, c, nullptr);
     const int zona = doc["zona"] | 0;
-    e.zona = zona >= 0 && zona <= (int)Zona::Fechar ? (Zona)zona : Zona::Lado;
-    if (e.zona == Zona::Minimizar) e.zona = g_n ? Zona::Conteudo : Zona::Lado;  // voltou pelo Minimizar
+    e.zona = zona >= 0 && zona <= (int)Zona::Fechar ? (Zona)zona : Zona::Lista;
+    if (e.zona == Zona::Minimizar || e.zona == Zona::Fechar) e.zona = Zona::Lista;  // voltou pelo botão
     const int foco = doc["foco"] | 0;
     e.foco = foco >= 0 && foco < g_n ? foco : 0;
-    e.topo = doc["topo"] | 0;
-    if (e.topo < 0 || e.topo > (g_n + COLUNAS - 1) / COLUNAS) e.topo = 0;
+    const int topo = doc["topo"] | 0;
+    e.topo = topo >= 0 && topo <= e.foco ? topo : 0;
     rolarAteFoco(e);
-    if (e.zona == Zona::Conteudo && !g_n) e.zona = Zona::Lado;
     Serial.printf("[pastas] restaurado: %s\n", e.caminho[0] ? e.caminho : "(meu m5)");
     return true;
 }
 
 }  // namespace
+
+bool lixeiraCheia() {
+    if (!config::idConta()[0]) return false;
+    char l[64];
+    pastaLixeira(l, sizeof(l));
+    File d = SD.open(l);
+    if (!d || !d.isDirectory()) return false;
+    bool tem = false;
+    for (File f = d.openNextFile(); f; f = d.openNextFile()) {
+        const char* n = f.name();
+        const char* b = strrchr(n, '/');
+        if (b) n = b + 1;
+        f.close();
+        if (n[0] != '.') { tem = true; break; }
+    }
+    d.close();
+    return tem;
+}
 
 Saida executar(Inicio inicio) {
     g_itens = (Item*)malloc(sizeof(Item) * MAX_ITENS);
@@ -583,20 +1208,32 @@ Saida executar(Inicio inicio) {
     Estado e;
     g_e = &e;
     snprintf(e.base, sizeof(e.base), "/usuarios/%s/documentos", config::idConta());
-    const char* app = inicio == Inicio::MeuM5 ? "meu_m5" : "arquivos";
-    if (inicio == Inicio::MeuM5) {
-        e.titulo = nomeMeuM5();
-        e.iconeTitulo = ic_meu_m5_p;
-        irRaiz(e, 0);
-        e.zona = Zona::Lado;
-    } else {
-        const int i = apps::procurar("arquivos");
-        e.titulo = i >= 0 ? apps::nome(i) : "Arquivos";
-        e.iconeTitulo = ic_arquivos_p;
-        irRaiz(e, 1);
-        e.zona = g_n ? Zona::Conteudo : Zona::Lado;
+    const char* app = inicio == Inicio::MeuM5 ? "meu_m5" : inicio == Inicio::Lixeira ? "lixeira" : "arquivos";
+    e.lixeira = inicio == Inicio::Lixeira;
+    if (e.lixeira) {
+        char l[64];
+        pastaLixeira(l, sizeof(l));
+        if (!SD.exists(l)) SD.mkdir(l);
+        // A Lixeira é uma lista só: volta para ela, com o item em foco de antes.
+        int foco = 0, topo = 0;
+        char arq[96];
+        pastaEstado(app, arq, sizeof(arq));
+        strlcat(arq, "/state.json", sizeof(arq));
+        File f = SD.open(arq, FILE_READ);
+        if (f) {
+            JsonDocument doc;
+            if (!deserializeJson(doc, f)) { foco = doc["foco"] | 0; topo = doc["topo"] | 0; }
+            f.close();
+            apagarEstado(app);
+        }
+        irPara(e, l, nullptr);
+        e.foco = foco >= 0 && foco < g_n ? foco : 0;
+        e.topo = topo >= 0 && topo <= e.foco ? topo : 0;
+        rolarAteFoco(e);
+    } else if (!restaurar(e, app)) {
+        irPara(e, inicio == Inicio::MeuM5 ? "" : e.base, nullptr);
     }
-    restaurar(e, app);
+    barra::definirJanela(true);
     desenharTudo(e);
 
     Saida saida = Saida::Fechar;
@@ -613,71 +1250,67 @@ Saida executar(Inicio inicio) {
                 else if (ev.c == 'q') { saida = Saida::Fechar; sair = true; }
                 continue;
             }
-            if (ev.tipo == Tipo::MenuOpcoes || ev.tipo == Tipo::ToqueOpt) {
-                emBreve(e, L("Mais opções", "More options", "Más opciones"));
+            if (ev.tipo == Tipo::MenuOpcoes || ev.tipo == Tipo::ToqueOpt) {  // "botão direito": o menu ⋮
+                marcar(e, false);
+                executarMenu(e, e.lixeira && !e.selecionando && e.zona == Zona::Lista);
                 continue;
             }
             if (ev.tipo != Tipo::Tecla) continue;
 
-            const Zona antes = e.zona;
-            const int focoAntes = e.foco, ladoAntes = ladoAtual(e);
-            const char* caminhoAntes = nullptr;
-            char guardado[160];
-            strlcpy(guardado, e.caminho, sizeof(guardado));
-            caminhoAntes = guardado;
-            const Raiz raizAntes = e.raiz;
-            const int topoAntes = e.topo;
+            Estado antes = e;  // para apagar o foco antigo e saber se o lugar mudou
             const Tecla t = seta(ev);
             const bool voltar = ev.ehEsc() || ev.tecla == Tecla::Del;
             const bool enter = ev.tecla == Tecla::Enter;
 
             if (ev.tecla == Tecla::Tab) {
-                static const Zona ORDEM[] = {Zona::Conteudo, Zona::Lado, Zona::Buscar, Zona::Mais, Zona::Minimizar,
-                                             Zona::Fechar};
+                static const Zona ORDEM[] = {Zona::Lista, Zona::Buscar, Zona::Mais, Zona::Minimizar, Zona::Fechar};
                 int k = 0;
                 while (ORDEM[k] != e.zona) k++;
-                do { k = (k + 1) % 6; } while (ORDEM[k] == Zona::Conteudo && g_n == 0);
+                do { k = (k + 1) % 5; } while (ORDEM[k] == Zona::Lista && g_n == 0);
                 e.zona = ORDEM[k];
-                if (e.zona == Zona::Conteudo) rolarAteFoco(e);
             } else {
                 switch (e.zona) {
-                    case Zona::Lado:
-                        if (t == Tecla::Cima && ladoAtual(e) == 1) irRaiz(e, 0);
-                        else if (t == Tecla::Baixo && ladoAtual(e) == 0) irRaiz(e, 1);
-                        else if ((t == Tecla::Direita || enter) && g_n) e.zona = Zona::Conteudo;
-                        else if (voltar) { saida = Saida::Fechar; sair = true; }
-                        break;
-                    case Zona::Conteudo:
-                        if (t == Tecla::Esquerda) {
-                            if (e.foco % COLUNAS == 0) e.zona = Zona::Lado;
-                            else e.foco--;
-                        } else if (t == Tecla::Direita) {
-                            if (e.foco + 1 < g_n && e.foco % COLUNAS < COLUNAS - 1) e.foco++;
-                        } else if (t == Tecla::Cima) {
-                            if (e.foco >= COLUNAS) e.foco -= COLUNAS;
+                    case Zona::Lista:
+                        if (t == Tecla::Cima) {
+                            if (e.foco > 0) e.foco--;
                             else e.zona = Zona::Buscar;
                         } else if (t == Tecla::Baixo) {
-                            if (e.foco + COLUNAS < g_n) e.foco += COLUNAS;
-                            else if (e.foco / COLUNAS < (g_n - 1) / COLUNAS) e.foco = g_n - 1;
-                        } else if (enter) {
+                            if (e.foco + 1 < g_n) e.foco++;
+                        } else if (e.selecionando && (enter || ev.tecla == Tecla::Espaco)) {
+                            if (g_n) {
+                                g_itens[e.foco].marcado = !g_itens[e.foco].marcado;
+                                desenharLinha(e, e.foco - e.topo);
+                                marcar(e, true);
+                                desenharCaminho(e);
+                            }
+                        } else if (e.selecionando && (t == Tecla::Esquerda || voltar)) {
+                            sairSelecao(e);
+                            desenharTudo(e);
+                        } else if (e.selecionando) {
+                            // Selecionando, → não abre a pasta (a seleção é desta pasta).
+                        } else if (e.lixeira && enter) {
+                            // Na Lixeira não se entra nas pastas: Enter abre as ações do item.
+                            if (g_n) { marcar(e, false); executarMenu(e, true); }
+                        } else if (e.lixeira && t == Tecla::Direita) {
+                        } else if (t == Tecla::Direita || enter) {
                             abrirItem(e);
-                        } else if (voltar) {
-                            if (!subir(e)) e.zona = Zona::Lado;
+                        } else if (t == Tecla::Esquerda || voltar) {
+                            // No aparelho não há para onde voltar: Esc e Del fecham a janela.
+                            if (!subir(e) && voltar) { saida = Saida::Fechar; sair = true; }
                         }
                         rolarAteFoco(e);
                         break;
                     case Zona::Buscar:
                         if (t == Tecla::Direita) e.zona = Zona::Mais;
                         else if (t == Tecla::Cima) e.zona = Zona::Minimizar;
-                        else if (t == Tecla::Baixo || voltar) e.zona = g_n ? Zona::Conteudo : Zona::Lado;
-                        else if (t == Tecla::Esquerda) e.zona = Zona::Lado;
+                        else if ((t == Tecla::Baixo || voltar) && g_n) e.zona = Zona::Lista;
                         else if (enter) emBreve(e, L("Buscar", "Search", "Buscar"));
                         break;
                     case Zona::Mais:
                         if (t == Tecla::Esquerda) e.zona = Zona::Buscar;
                         else if (t == Tecla::Cima) e.zona = Zona::Fechar;
-                        else if (t == Tecla::Baixo || voltar) e.zona = g_n ? Zona::Conteudo : Zona::Lado;
-                        else if (enter) emBreve(e, L("Mais opções", "More options", "Más opciones"));
+                        else if ((t == Tecla::Baixo || voltar) && g_n) e.zona = Zona::Lista;
+                        else if (enter) executarMenu(e);
                         break;
                     case Zona::Minimizar:
                         if (t == Tecla::Direita) e.zona = Zona::Fechar;
@@ -693,50 +1326,25 @@ Saida executar(Inicio inicio) {
             }
             if (sair) break;
 
-            const bool mudouLugar = e.raiz != raizAntes || strcmp(e.caminho, caminhoAntes);
-            if (mudouLugar) {
-                // O lugar mudou: o seletor antigo some junto com a grade e a lateral.
-                if (antes == Zona::Lado || e.zona == Zona::Lado) {
-                    Estado velho = e;
-                    velho.zona = Zona::Lado;
-                    velho.raiz = raizAntes;
-                    if (antes == Zona::Lado && ladoAntes != ladoAtual(e)) marcar(velho, false);
-                }
-                if (antes != Zona::Lado && antes != Zona::Conteudo) {
-                    Estado velho = e;
-                    velho.zona = antes;
-                    marcar(velho, false);
-                }
-                desenharCaminho(e);
-                desenharConteudo(e);
+            const bool mudouLugar = strcmp(e.caminho, antes.caminho) != 0;
+            if (mudouLugar || e.topo != antes.topo) {
+                // A lista é redesenhada inteira: o seletor antigo some junto.
+                if (antes.zona != Zona::Lista) marcar(antes, false);
+                if (mudouLugar) desenharCaminho(e);
+                desenharLista(e);
                 marcar(e, true);
-                desenharNome(e);
-                continue;
-            }
-            if (e.topo != topoAntes) {
-                desenharConteudo(e);
-                if (antes != Zona::Conteudo) {
-                    Estado velho = e;
-                    velho.zona = antes;
-                    marcar(velho, false);
-                }
+            } else if (e.zona != antes.zona || e.foco != antes.foco) {
+                marcar(antes, false);
                 marcar(e, true);
-                desenharNome(e);
-                continue;
-            }
-            if (e.zona != antes || e.foco != focoAntes) {
-                Estado velho = e;
-                velho.zona = antes;
-                velho.foco = focoAntes;
-                marcar(velho, false);
-                marcar(e, true);
-                desenharNome(e);
             }
         }
     }
     // Minimizar guarda a janela; o bloqueio também (ele não fecha nada, seção 5). Fechar a
     // descarta (o estado antigo já saiu ao abrir).
     if (saida != Saida::Fechar) salvarEstado(e, app);
+    barra::definirFoco({});
+    barra::definirJanela(false);
+    // A área de transferência fica (Mover da Lixeira e Colar nos Arquivos).
     free(g_itens);
     g_itens = nullptr;
     g_n = 0;

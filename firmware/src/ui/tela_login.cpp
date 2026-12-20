@@ -50,9 +50,13 @@ struct Estado {
     texto::Caixa trocarPerfil;
 };
 
-// 9.3: cada conta tem o próprio wallpaper de bloqueio, lido antes do login.
+// 9.3: cada conta tem o próprio wallpaper de bloqueio, lido antes do login. O tema dela
+// também: os pop-ups da tela de senha (senha errada, trocar de perfil) já saem no tema da
+// conta mostrada, e não no claro de antes do login.
 Fundo fundoDaConta(int i) {
-    return fundo::dePreferencia(config::lerConta(contas::conta(i).id).fundoBloqueio, fundo::bloqueioPadrao());
+    const config::Conta c = config::lerConta(contas::conta(i).id);
+    popup::temaEscuro(c.temaEscuro);
+    return fundo::dePreferencia(c.fundoBloqueio, fundo::bloqueioPadrao());
 }
 
 // Primeira letra do nome em maiúscula (ASCII e Latin-1).
@@ -186,8 +190,10 @@ bool tentarEntrar(Estado& e) {
     limparSenha(e);
     if (ok) return true;
     espera = contas::esperaRestanteMs(e.conta);
-    char msg[64] = "";
-    if (espera > 0) snprintf(msg, sizeof(msg), idioma::tr(idioma::T::TenteDeNovoEm), (int)((espera + 999) / 1000));
+    // A mensagem nunca vai vazia (no tema escuro parecia que o texto sumia).
+    char msg[128], m2[64] = "";
+    if (espera > 0) snprintf(m2, sizeof(m2), idioma::tr(idioma::T::TenteDeNovoEm), (int)((espera + 999) / 1000));
+    snprintf(msg, sizeof(msg), "%s%s%s", idioma::tr(idioma::T::SenhaNaoConfere), m2[0] ? " " : "", m2);
     popup::mostrar(popup::Categoria::Erro, idioma::tr(idioma::T::SenhaIncorreta), msg);
     desenharSenha(e, true);
     return false;

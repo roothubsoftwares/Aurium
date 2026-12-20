@@ -39,14 +39,15 @@ using texto::Fonte;
 // Borda de seleção fina (9.7): escura no tema claro.
 constexpr uint16_t COR_FOCO = 0x3186;  // #333333
 
-// --- Área de trabalho (2026-12-19) --------------------------------------------------------
+// --- Área de trabalho (2026-12-20) --------------------------------------------------------
 // Três faixas: a barra (0 a 14), os ícones (15 a 114) e o nome do item em foco (115 a 134),
-// com o gradiente escuro nas últimas 25 linhas (fundo.h). Grade de 6 colunas x 3 linhas,
-// preenchida de cima para baixo, coluna por coluna; a última casa é a do "+".
-constexpr int AREA_COLS = 6, AREA_LINHAS = 3, AREA_CASAS = AREA_COLS * AREA_LINHAS;
-constexpr int AREA_CX[AREA_COLS] = {28, 66, 104, 142, 180, 218};
-constexpr int AREA_CY[AREA_LINHAS] = {32, 65, 98};
-constexpr int CASA_MAIS = AREA_CASAS - 1;
+// com o gradiente escuro nas últimas 25 linhas (fundo.h). Grade de 4 colunas x 2 linhas
+// (ícones de 36 px), preenchida de cima para baixo, coluna por coluna; o "+" é o nono
+// ícone, fora da grade, embaixo à direita (protótipo de 2026-12-20).
+constexpr int AREA_COLS = 4, AREA_LINHAS = 2, CASA_MAIS = AREA_COLS * AREA_LINHAS, AREA_CASAS = CASA_MAIS + 1;
+constexpr int AREA_CX[AREA_COLS + 1] = {35, 84, 133, 182, 214};  // o último é o do "+"
+constexpr int AREA_CY[AREA_LINHAS] = {45, 91};
+constexpr int AREA_ICONE = 36;
 constexpr int NOME_AREA_Y = 119;
 
 // --- Grade de todos os apps --------------------------------------------------------------
@@ -74,7 +75,7 @@ struct Estado {
     Modo modo = Modo::Area;
     // Área de trabalho
     Grupo grupo = Grupo::Icones;
-    int casa = 0;          // casa da grade em foco (0 a 17)
+    int casa = 0;          // casa da grade em foco (0 a 8; a 8 é o "+")
     int casas[AREA_CASAS]; // app em cada casa (-1 = vazia; a CASA_MAIS é o "+")
     int idxAberto = 0, idxStatus = 0;
     bool selArea = false;  // o seletor da área está desenhado
@@ -152,8 +153,8 @@ void montarCasas(Estado& e) {
 }
 
 bool ocupada(const Estado& e, int casa) { return e.casas[casa] != -1; }
-int col(int casa) { return casa / AREA_LINHAS; }
-int lin(int casa) { return casa % AREA_LINHAS; }
+int col(int casa) { return casa == CASA_MAIS ? AREA_COLS : casa / AREA_LINHAS; }
+int lin(int casa) { return casa == CASA_MAIS ? AREA_LINHAS - 1 : casa % AREA_LINHAS; }
 
 void desenharCasa(const Estado& e, int casa) {
     const int cx = AREA_CX[col(casa)], cy = AREA_CY[lin(casa)];
@@ -170,7 +171,10 @@ void desenharCasa(const Estado& e, int casa) {
 }
 
 // O seletor padrão (seção 5) fica 4 px antes do ícone, centrado na altura dele.
-int xIcone(int casa) { return AREA_CX[col(casa)] - 13; }
+int xIcone(int casa) {
+    const int w = casa == CASA_MAIS ? icone_alfa::largura(ic_mais_apps) : AREA_ICONE;
+    return AREA_CX[col(casa)] - w / 2;
+}
 
 void seletorArea(Estado& e, bool ligado) {
     const int x = xIcone(e.casa), cy = AREA_CY[lin(e.casa)];
@@ -498,7 +502,12 @@ void abrirConfiguracoes(Estado& e, int direto = -1) {
 
 // Roda um app em Lua e segue as trocas que ele pedir: Opt + Espaço (Visão de tarefas) e
 void abrirPastas(Estado& e, app_pastas::Inicio inicio);
-bool ehPastas(const char* id) { return !strcmp(id, "meu_m5") || !strcmp(id, "arquivos"); }
+bool ehPastas(const char* id) { return !strcmp(id, "meu_m5") || !strcmp(id, "arquivos") || !strcmp(id, "lixeira"); }
+app_pastas::Inicio inicioDe(const char* id) {
+    if (!strcmp(id, "meu_m5")) return app_pastas::Inicio::MeuM5;
+    if (!strcmp(id, "lixeira")) return app_pastas::Inicio::Lixeira;
+    return app_pastas::Inicio::Documentos;
+}
 
 // Alt + Tab (troca rápida) suspendem o app e podem abrir outro. Volta para a área de
 // trabalho quando o app fecha ou é suspenso com Opt + H.
@@ -519,7 +528,7 @@ void rodarLua(Estado& e, const char* primeiro) {
         if (a == tela_tarefas::Acao::AreaDeTrabalho) break;
         if (a == tela_tarefas::Acao::Abrir) {
             if (ehPastas(escolhido)) {
-                abrirPastas(e, !strcmp(escolhido, "meu_m5") ? app_pastas::Inicio::MeuM5 : app_pastas::Inicio::Documentos);
+                abrirPastas(e, inicioDe(escolhido));
                 return;
             }
             strlcpy(atual, escolhido, sizeof(atual));
@@ -541,7 +550,7 @@ void abrirTarefas(Estado& e, bool rapida) {
     if (a == tela_tarefas::Acao::Bloquear) { g_bloquear = true; return; }
     if (a == tela_tarefas::Acao::Abrir) {
         if (ehPastas(escolhido))
-            abrirPastas(e, !strcmp(escolhido, "meu_m5") ? app_pastas::Inicio::MeuM5 : app_pastas::Inicio::Documentos);
+            abrirPastas(e, inicioDe(escolhido));
         else rodarLua(e, escolhido);
         return;
     }
@@ -553,7 +562,9 @@ void abrirTarefas(Estado& e, bool rapida) {
 // (state.json) e o app fica nos abertos; abrir de novo volta para lá.
 void abrirPastas(Estado& e, app_pastas::Inicio inicio) {
     barra::definirFoco({});
-    barra::definirAppNaTela(inicio == app_pastas::Inicio::MeuM5 ? "meu_m5" : "arquivos");
+    barra::definirAppNaTela(inicio == app_pastas::Inicio::MeuM5   ? "meu_m5"
+                            : inicio == app_pastas::Inicio::Lixeira ? "lixeira"
+                                                                    : "arquivos");
     g_bloquear = app_pastas::executar(inicio) == app_pastas::Saida::Bloquear;
     barra::definirAppNaTela(nullptr);
     if (!g_bloquear) desenharTudo(e);
@@ -570,9 +581,8 @@ void abrirApp(Estado& e, int app) {
         if (!g_bloquear) desenharTudo(e);
         return;
     }
-    const bool meuM5 = !strcmp(apps::app(app).id, "meu_m5");
-    if (meuM5 || !strcmp(apps::app(app).id, "arquivos")) {
-        abrirPastas(e, meuM5 ? app_pastas::Inicio::MeuM5 : app_pastas::Inicio::Documentos);
+    if (ehPastas(apps::app(app).id)) {
+        abrirPastas(e, inicioDe(apps::app(app).id));
         return;
     }
     if (apps::app(app).lua) {
@@ -596,7 +606,7 @@ void enterBarra(Estado& e) {
         char copia[24];
         strlcpy(copia, id, sizeof(copia));
         if (ehPastas(copia))
-            abrirPastas(e, !strcmp(copia, "meu_m5") ? app_pastas::Inicio::MeuM5 : app_pastas::Inicio::Documentos);
+            abrirPastas(e, inicioDe(copia));
         else if (copia[0]) rodarLua(e, copia);
         return;
     }
@@ -623,7 +633,13 @@ void teclaArea(Estado& e, const teclado::Evento& ev) {
     if (ev.tipo == Tipo::Tecla && ev.tecla == Tecla::Tab && !ev.alt) { proximoGrupo(e); return; }
     if (e.grupo == Grupo::Icones) {
         switch (t) {
-            case Tecla::Cima: moverCasa(e, vizinha(e, 0, -1)); break;
+            case Tecla::Cima: {
+                // Na linha de cima não há para onde subir: ▲ vai para o Launcher da barra.
+                const int v = vizinha(e, 0, -1);
+                if (v < 0) irGrupo(e, Grupo::Launcher);
+                else moverCasa(e, v);
+                break;
+            }
             case Tecla::Baixo: moverCasa(e, vizinha(e, 0, 1)); break;
             case Tecla::Esquerda: moverCasa(e, vizinha(e, -1, 0)); break;
             case Tecla::Direita: moverCasa(e, vizinha(e, 1, 0)); break;
@@ -639,15 +655,21 @@ void teclaArea(Estado& e, const teclado::Evento& ev) {
     if (t == Tecla::Enter) { enterBarra(e); return; }
     if (t == Tecla::Baixo) { irGrupo(e, Grupo::Icones); return; }
     if (t != Tecla::Esquerda && t != Tecla::Direita) return;
+    // ◀ / ▶ andam pela barra inteira, como uma fila só (2026-12-20): Launcher → apps abertos
+    // → caixa de status, passando de um grupo para o outro.
     const int d = t == Tecla::Direita ? 1 : -1;
-    if (e.grupo == Grupo::Abertos) {
-        const int k = barra::quantidadeAbertos(), novo = e.idxAberto + d;
-        if (novo >= 0 && novo < k) e.idxAberto = novo;
-    } else if (e.grupo == Grupo::Status) {
-        barra::Item it[3];
-        const int k = nStatus(it), novo = e.idxStatus + d;
-        if (novo >= 0 && novo < k) e.idxStatus = novo;
-    }
+    barra::Item it[3];
+    const int nA = barra::quantidadeAbertos(), nS = nStatus(it);
+    int pos = e.grupo == Grupo::Launcher ? 0 : e.grupo == Grupo::Abertos ? 1 + e.idxAberto : 1 + nA + e.idxStatus;
+    const int novo = pos + d;
+    if (novo < 0 || novo > nA + nS) return;
+    Grupo g;
+    if (novo == 0) g = Grupo::Launcher;
+    else if (novo <= nA) g = Grupo::Abertos;
+    else g = Grupo::Status;
+    if (g != e.grupo) irGrupo(e, g);
+    e.idxAberto = g == Grupo::Abertos ? novo - 1 : 0;
+    e.idxStatus = g == Grupo::Status ? novo - 1 - nA : 0;
     focoBarra(e);
     desenharNomeArea(e);
 }

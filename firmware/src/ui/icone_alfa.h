@@ -23,6 +23,8 @@ void desenhar(LGFX_Sprite& s, const uint8_t* d, int x, int y, uint16_t fundo);
 // Máscara de cobertura pintada numa cor sobre uma cor lisa, direto na tela (só os pixels
 // cobertos são escritos, então o quadro da máscara pode passar por cima de outra coisa).
 void mascara(const uint8_t* m, int w, int h, int x, int y, uint16_t cor, uint16_t fundo);
+// O mesmo sobre um wallpaper (lê o fundo linha a linha; até 40 px de largura).
+void mascara(const uint8_t* m, int w, int h, int x, int y, uint16_t cor, const Fundo& f);
 
 // Máscara de cobertura (1 byte por pixel) pintada numa cor, num sprite.
 void mascara(LGFX_Sprite& s, const uint8_t* m, int w, int h, int x, int y, uint16_t cor, uint16_t fundo);

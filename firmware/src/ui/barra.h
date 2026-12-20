@@ -8,7 +8,7 @@
 
 namespace barra {
 
-enum class Item : uint8_t { Nenhum, Launcher, App, Notificacao, Atualizacao, Wifi };
+enum class Item : uint8_t { Nenhum, Launcher, App, Notificacao, Atualizacao, Wifi, Minimizar, Fechar };
 
 struct Foco {
     Item item = Item::Nenhum;
@@ -23,6 +23,10 @@ void atualizar();
 
 // Foco da área de trabalho na barra (Nenhum = sem contorno). Redesenha.
 void definirFoco(Foco f);
+
+// Janela de pastas (2026-12-20): Minimizar e Fechar no fim da barra, depois da hora (a
+// bateria e a hora vão 32 px para a esquerda). O foco neles vem por definirFoco.
+void definirJanela(bool sim);
 
 // O app que está na tela agora (com a bolinha embaixo), ou nullptr na área de trabalho.
 void definirAppNaTela(const char* id);

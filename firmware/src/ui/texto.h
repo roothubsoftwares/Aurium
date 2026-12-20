@@ -13,7 +13,8 @@ namespace lgfx { inline namespace v1 { struct IFont; } }
 namespace texto {
 
 // Sem Roboto 10 nem Medium 8 (2026-12-19): o menor texto do sistema é Roboto 12.
-enum class Fonte : uint8_t { R12, R14, R18, R40, R22, P12, M12, M8 };  // P12 = Poppins Medium 12; M12 = Roboto Medium 12
+enum class Fonte : uint8_t { R12, R14, R18, R40, R22, P12, M12, M8, M34 };  // P12 = Poppins Medium 12; M12 = Roboto Medium 12
+// M34: Roboto Medium 34 só com algarismos, ":" e "-" (a hora da tela de bloqueio).
 // M8: Roboto Medium 8 só com "F" e "n", para o indicador "Fn" das telas com caixa de texto.
 enum class Alinha : uint8_t { Esquerda, Centro, Direita };
 

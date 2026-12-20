@@ -14,6 +14,7 @@ enum class T : unsigned char {
     Entrar,
     SenhaIncorreta,
     TenteDeNovoEm,      // "Tente de novo em %d s."
+    SenhaNaoConfere,    // corpo do pop-up de senha errada
     Ok,
     Sim,
     Nao,
@@ -89,5 +90,7 @@ int carregarInstalados();
 // Data curta no idioma atual: "sex, 18 de dez" (pt), "Fri, Dec 18" (en), "vie, 18 dic" (es).
 // diaSemana: 0 = domingo; mes: 1 a 12.
 void dataCurta(char* out, unsigned tam, int diaSemana, int dia, int mes);
+// "Dom, 20 de dez de 2026" (pt), "Sun, Dec 20, 2026" (en), "Dom, 20 de dic de 2026" (es).
+void dataLonga(char* out, unsigned tam, int diaSemana, int dia, int mes, int ano);
 
 }  // namespace idioma

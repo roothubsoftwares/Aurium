@@ -319,7 +319,7 @@ bool conferirAtual(const char* tit) {
     uint32_t espera = contas::esperaRestanteMs(g_conta);
     if (espera) {
         char m[64];
-        snprintf(m, sizeof(m), "%s %lu s", idioma::tr(idioma::T::TenteDeNovoEm), (espera + 999) / 1000);
+        snprintf(m, sizeof(m), idioma::tr(idioma::T::TenteDeNovoEm), (int)((espera + 999) / 1000));
         aviso(popup::Categoria::Erro, idioma::tr(idioma::T::SenhaIncorreta), m);
         return false;
     }
@@ -327,7 +327,7 @@ bool conferirAtual(const char* tit) {
     if (!pedirTexto(tit, L("Atual", "Current", "Actual"), s, 32, true)) return false;
     bool ok = contas::conferirSenha(g_conta, s);
     memset(s, 0, sizeof(s));
-    if (!ok) aviso(popup::Categoria::Erro, idioma::tr(idioma::T::SenhaIncorreta), "");
+    if (!ok) aviso(popup::Categoria::Erro, idioma::tr(idioma::T::SenhaIncorreta), idioma::tr(idioma::T::SenhaNaoConfere));
     return ok;
 }
 
@@ -1074,7 +1074,7 @@ void recuperacao(const char* tit) {
                 return;
             bool ok = contas::conferirSenha(g_conta, s);
             memset(s, 0, sizeof(s));
-            if (!ok) { aviso(popup::Categoria::Erro, idioma::tr(idioma::T::SenhaIncorreta), ""); return; }
+            if (!ok) { aviso(popup::Categoria::Erro, idioma::tr(idioma::T::SenhaIncorreta), idioma::tr(idioma::T::SenhaNaoConfere)); return; }
         }
     }
     // Passo 4: código de 4 caracteres, sem os fáceis de confundir (0 e O, 1, I e L).

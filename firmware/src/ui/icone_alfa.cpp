@@ -20,8 +20,8 @@ inline uint16_t troca(uint16_t v) { return (uint16_t)(v << 8 | v >> 8); }
 
 void desenhar(const uint8_t* d, int x, int y, const Fundo& f) {
     const int w = d[0], h = d[1];
-    if (w > 32) return;
-    uint16_t linha[32];
+    if (w > 40) return;  // ícones de até 40 px (os de img/Icon/ passaram a 36 em 2026-12-20)
+    uint16_t linha[40];
     auto& t = hal::tela();
     for (int l = 0; l < h; l++) {
         fundo::ler(f, x, y + l, w, 1, linha);  // big-endian
@@ -49,6 +49,17 @@ void mascara(const uint8_t* m, int w, int h, int x, int y, uint16_t cor, uint16_
         for (int c = 0; c < w; c++)
             if (m[l * w + c]) t.drawPixel(x + c, y + l, misturar(fundo, cor, m[l * w + c]));
     t.endWrite();
+}
+
+void mascara(const uint8_t* m, int w, int h, int x, int y, uint16_t cor, const Fundo& f) {
+    if (w > 40) return;
+    uint16_t linha[40];
+    auto& t = hal::tela();
+    for (int l = 0; l < h; l++) {
+        fundo::ler(f, x, y + l, w, 1, linha);  // big-endian
+        for (int c = 0; c < w; c++) linha[c] = troca(misturar(troca(linha[c]), cor, m[l * w + c]));
+        t.pushImage(x, y + l, w, 1, (const lgfx::swap565_t*)linha);
+    }
 }
 
 void mascara(LGFX_Sprite& s, const uint8_t* m, int w, int h, int x, int y, uint16_t cor, uint16_t fundo) {

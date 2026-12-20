@@ -84,12 +84,15 @@ void instalarPadroes() {
 }
 
 // Escurece as linhas que caem no gradiente (big-endian, como na tela).
-void aplicarGradiente(int y, int w, int h, uint16_t* buf) {
+int inicioGradiente(const Fundo& f) { return ALTURA - f.gradAltura; }
+
+void aplicarGradiente(const Fundo& f, int y, int w, int h, uint16_t* buf) {
+    const int y0 = inicioGradiente(f);
     for (int l = 0; l < h; l++) {
-        const int yy = y + l - GRADIENTE_Y;
+        const int yy = y + l - y0;
         if (yy < 0) continue;
-        // 0 em cima, 20% em baixo: fator de 256 (nada) a 205 (80%).
-        const int k = 256 - (51 * (yy + 1)) / GRADIENTE_ALTURA;
+        // 0 em cima e gradMax (em 1/256) em baixo.
+        const int k = 256 - (f.gradMax * (yy + 1)) / f.gradAltura;
         uint16_t* p = buf + (size_t)l * w;
         for (int i = 0; i < w; i++) {
             const uint16_t v = (uint16_t)(p[i] << 8 | p[i] >> 8);
@@ -104,7 +107,7 @@ void lerSemGradiente(const Fundo& f, int x, int y, int w, int h, uint16_t* desti
 
 void ler(const Fundo& f, int x, int y, int w, int h, uint16_t* destino) {
     lerSemGradiente(f, x, y, w, h, destino);
-    if (f.gradiente && y + h > GRADIENTE_Y) aplicarGradiente(y, w, h, destino);
+    if (f.gradiente && y + h > inicioGradiente(f)) aplicarGradiente(f, y, w, h, destino);
 }
 
 void lerSemGradiente(const Fundo& f, int x, int y, int w, int h, uint16_t* destino) {
@@ -126,7 +129,7 @@ void lerSemGradiente(const Fundo& f, int x, int y, int w, int h, uint16_t* desti
 void restaurar(const Fundo& f, int x, int y, int w, int h) {
     if (!limitar(x, y, w, h)) return;
     auto& t = hal::tela();
-    const bool comGradiente = f.gradiente && y + h > GRADIENTE_Y;
+    const bool comGradiente = f.gradiente && y + h > inicioGradiente(f);
     if (f.solido && !comGradiente) { t.fillRect(x, y, w, h, f.corSolida); return; }
 
     File arq = f.solido ? File() : abrirRaw(f);

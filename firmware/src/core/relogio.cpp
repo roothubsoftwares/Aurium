@@ -39,6 +39,18 @@ void horaMinuto(int& hora, int& minuto) {
     minuto = min % 60;
 }
 
+bool data(int& diaSemana, int& dia, int& mes, int& ano) {
+    if (!acertado()) return false;
+    time_t agora = time(nullptr);
+    struct tm t;
+    localtime_r(&agora, &t);
+    diaSemana = t.tm_wday;
+    dia = t.tm_mday;
+    mes = t.tm_mon + 1;
+    ano = t.tm_year + 1900;
+    return true;
+}
+
 bool data(int& diaSemana, int& dia, int& mes) {
     if (!acertado()) return false;
     time_t agora = time(nullptr);

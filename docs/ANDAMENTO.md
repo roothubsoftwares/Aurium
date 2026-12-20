@@ -19,6 +19,7 @@ O Aurium já liga, faz o setup completo, entra em contas com senha, tem área de
 | 18/12 | **Começo do firmware** (`firmware/`), versões 0.0.1 a 0.0.6: HAL, teclado, SD, shell serial, fontes Roboto, contas com senha, pop-up, barra, bloqueio, área de trabalho, setup, Configurações e o motor Lua. |
 | 18–19/12 | Visão de tarefas, Alt + Tab, ajuda Opt + I. Achado e corrigido o reinício sozinho com a USB parada. |
 | 19/12 | Repositório no GitHub (privado), LICENSE e README. Redesenho do boot, do setup inteiro e do pop-up. Pacote de idioma francês e tela de atualização do setup. Área de trabalho nova (grade 6×3) e barra superior nova. Segurança de rede e USB. Wi-Fi e procura de atualização no boot. **Aurium Remote** (acesso pela internet, nos dois sentidos). Janela de pastas (Meu M5 e Arquivos) com Minimizar. |
+| 20/12 | Janela de pastas em **lista** (caminho no estilo Linux, Minimizar e Fechar na barra superior). Área de trabalho em **4 × 2** com ícones de 36 px e o "+" à parte. Menu ⋮ com Nova pasta, Selecionar, Mover, Copiar/Colar, Excluir, Renomear e Detalhes; tema escuro da janela aprovado. **Lixeira** (Excluir manda para ela; Restaurar, Mover, Excluir de vez). Pop-up de senha errada com texto e no tema da conta. Tela de bloqueio nova: wallpaper, temperatura e ícone do tempo pelo Open-Meteo, hora em Roboto Medium 34, data com o ano e gradiente de 110 px. |
 
 ## O que já funciona no aparelho
 
@@ -44,7 +45,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - Seletor único (▶ 5×6, `#008EB5`), caixas de texto com borda na cor padrão, senhas mostrando o último caractere por 2 s.
 - Pop-up do sistema com 6 categorias, fundo escurecido de verdade (a tela devolve os pixels pela SPI), ícones dos SVGs, texto longo com ▼/▲ e atalhos sublinhados.
 - Barra superior nova: cor `#008EB5`, Launcher, apps abertos, caixa de status (notificação, download, Wi-Fi), bateria colorida com a porcentagem dentro, hora.
-- Área de trabalho em grade 6×3 com o "+" na última casa, gradiente embaixo, Tab entre ícones e barra. Grade de todos os apps 3×3 com o ⏻.
+- Área de trabalho em grade 4×2 (ícones de 36 px) com o "+" à parte, gradiente embaixo, Tab entre ícones e barra. Grade de todos os apps 3×3 com o ⏻.
 - Configurações: Wi-Fi, Personalizar, Data e hora, Idioma, Acessibilidade, Som, Tela e bloqueio, Armazenamento, Sistema (com Recuperação em 4 passos) e Usuários. Tudo é gravado na hora.
 - Português, inglês e espanhol embutidos; pacotes de idioma do SD (`/system/lang/<código>.json`) aparecem no fim da lista (teste: francês).
 
@@ -132,7 +133,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - **Emuladores:** SNES e GBA não cabem (RAM e flash); NES, Game Boy e Game Boy Color caberiam. Deixado para depois, sem registro no roadmap.
 - **HTTPClient:** pesado demais na flash.
 - **Espelho só na rede local:** substituído pelo Aurium Remote pela internet.
-- **Carrossel de 3 ícones** na área de trabalho: substituído pela grade 6×3.
+- **Carrossel de 3 ícones** na área de trabalho: substituído pela grade 6×3, e esta pela 4×2 (20/12).
 
 ## Perguntas respondidas sem decisão registrada
 

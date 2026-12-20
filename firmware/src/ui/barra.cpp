@@ -23,7 +23,7 @@ constexpr int ALTURA = 15, ESPACO = 4;
 constexpr int LAUNCHER_X = 3, ICONE_Y = 2;
 constexpr int APPS_X = 20, APPS_ESPACO = 6, MAX_ABERTOS = 6;
 constexpr int BAT_W = 24, BAT_H = 11, BAT_Y = 2;  // corpo; o pino fica à direita (2x5)
-constexpr int HORA_FIM = 236;
+constexpr int HORA_FIM = 236, HORA_FIM_JANELA = 204;
 constexpr uint16_t VERDE_NOTIF = 0x9FE0;  // #99FF00
 
 // Cores da bateria pela carga.
@@ -36,18 +36,18 @@ uint16_t corBateria(int pct) {
 char g_abertos[MAX_ABERTOS][24];
 int g_nAbertos = 0;
 char g_naTela[24] = "";
-bool g_notif = false, g_atualizacao = false;
+bool g_notif = false, g_atualizacao = false, g_janela = false;
 Foco g_foco;
 
 struct Estado {
     int hora = -1, minuto = -1, bateria = -2;
-    bool fn = false, caps = false, wifi = false, notif = false, atualizacao = false;
+    bool fn = false, caps = false, wifi = false, notif = false, atualizacao = false, janela = false;
     uint16_t corBarra = 0;
     bool porcentagem = true, h24 = true;
     Foco foco;
     bool operator!=(const Estado& o) const {
         return hora != o.hora || minuto != o.minuto || bateria != o.bateria || fn != o.fn || caps != o.caps ||
-               wifi != o.wifi || notif != o.notif || atualizacao != o.atualizacao || corBarra != o.corBarra ||
+               wifi != o.wifi || notif != o.notif || janela != o.janela || atualizacao != o.atualizacao || corBarra != o.corBarra ||
                porcentagem != o.porcentagem || h24 != o.h24 || foco.item != o.foco.item ||
                foco.indice != o.foco.indice;
     }
@@ -84,6 +84,7 @@ Estado lerEstado() {
     e.wifi = wifi::estado() == wifi::Estado::Conectado;
     e.notif = g_notif;
     e.atualizacao = g_atualizacao;
+    e.janela = g_janela;
     e.corBarra = config::conta().corBarra;           // 9.3
     e.porcentagem = config::conta().porcentagem;
     e.h24 = config::aparelho().formato24h;           // 9.5
@@ -157,7 +158,14 @@ void desenharEstado(const Estado& e) {
     int hh = e.hora;
     if (!e.h24) hh = hh % 12 == 0 ? 12 : hh % 12;  // 12 h: de 1 a 12
     snprintf(hora, sizeof(hora), e.h24 ? "%02d:%02d" : "%d:%02d", hh, e.minuto);
-    x = textoDireita(s, texto::Fonte::M12, hora, HORA_FIM, corT) - ESPACO;
+    if (e.janela) {
+        // Minimizar (o traço fica em y 7 e 8) e Fechar (X de ~10 px), como no protótipo.
+        icone_alfa::mascara(s, jan_minimizar, 20, 20, 206, -9, corT, fundo);
+        icone_alfa::mascara(s, jan_fechar, 20, 20, 221, -2, corT, fundo);
+        if (e.foco.item == Item::Minimizar) contorno(s, 211, 3, 10, 9, corT);
+        if (e.foco.item == Item::Fechar) contorno(s, 226, 3, 10, 10, corT);
+    }
+    x = textoDireita(s, texto::Fonte::M12, hora, e.janela ? HORA_FIM_JANELA : HORA_FIM, corT) - ESPACO;
 
     // Bateria: corpo com contorno na cor da carga, a carga proporcional e a porcentagem
     // dentro (9.3: desligada, só o desenho).
@@ -222,6 +230,11 @@ void atualizar() {
 
 void definirFoco(Foco f) {
     g_foco = f;
+    atualizar();
+}
+
+void definirJanela(bool sim) {
+    g_janela = sim;
     atualizar();
 }
 
