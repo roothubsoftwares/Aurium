@@ -38,7 +38,7 @@ uint32_t g_ultimaAtividade = 0;
 // Depois de acordar a tela, a tecla que acordou não vale: ignora tudo até soltar.
 bool g_ignorar = false;
 
-// Teclas do PC (M5Remote). g_remotaVista: já passou por uma varredura; g_soltarRemota: o PC
+// Teclas do PC (Aurium Remote). g_remotaVista: já passou por uma varredura; g_soltarRemota: o PC
 // soltou antes disso, então solta na próxima.
 bool g_remota[TOTAL];
 bool g_remotaVista[TOTAL];

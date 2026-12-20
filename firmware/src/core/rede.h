@@ -2,7 +2,7 @@
 // Regras de rede do aparelho (segurança, 2026-12-19). O Aurium só fala com a internet:
 // nenhum pedido que sai do aparelho pode ir para a rede local (o roteador, o PC, outros
 // aparelhos), nem por um endereço que só parece público (DNS que devolve um IP interno,
-// o "DNS rebinding"). A exceção é o M5Remote, que só aceita quem está na mesma sub-rede.
+// o "DNS rebinding"). (O antigo espelho da rede local, que aceitava a mesma sub-rede, saiu; o Aurium Remote liga para fora.)
 
 #include <IPAddress.h>
 #include <stddef.h>
@@ -15,7 +15,7 @@ namespace rede {
 // broadcast nem reservado).
 bool publico(const IPAddress& ip);
 
-// O endereço está na mesma sub-rede do aparelho e é privado (para o M5Remote).
+// O endereço está na mesma sub-rede do aparelho e é privado (usado pelo antigo espelho da rede local).
 bool mesmaSubrede(const IPAddress& ip);
 
 // Depois do connect: confere o IP de verdade da conexão e derruba se não for público.
