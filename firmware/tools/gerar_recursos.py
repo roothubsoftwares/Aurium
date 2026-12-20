@@ -73,6 +73,14 @@ ICONES_ALFA = [
     # lista da janela de pastas (2026-12-20): as pastas de 36 px reduzidas para 26
     ("ic_pasta_lista", "folderfull.png", (26, 26)), ("ic_pasta_lista_vazia", "folderEmpty.png", (26, 26)),
     ("ic_arquivo_lista", "archive.png", (26, 26)), ("ic_disco_lista", "disk.png", (26, 26)),
+    # Configurações e Loja (2026-12-20)
+    ("ic_config", "settings.png"), ("ic_config_p", "settings9.png"),
+    ("ic_loja", "shop.png"), ("ic_loja_p", "shop9.png"),
+    # lista de apps do menu do Launcher (2026-12-20): os de 36 px reduzidos para 20
+    ("ic_meu_m5_20", "MyPC.png", (20, 20)), ("ic_terminal_20", "Terminal.png", (20, 20)),
+    ("ic_lixeira_20", "TrashClean.png", (20, 20)), ("ic_lixeira_cheia_20", "TrashFull.png", (20, 20)),
+    ("ic_arquivos_20", "folderfull.png", (20, 20)), ("ic_remote_20", "AuriumRemote.png", (20, 20)),
+    ("ic_config_20", "settings.png", (20, 20)), ("ic_loja_20", "shop.png", (20, 20)),
 ]
 
 
@@ -112,7 +120,15 @@ MASCARAS = [
     ("clima_neblina", "clima/foggy.svg", (14, 14)),
     ("clima_chuva", "clima/rainy.svg", (14, 14)),
     ("clima_neve", "clima/weather_snowy.svg", (14, 14)),
-    ("clima_tempestade", "clima/thunderstorm.svg", (14, 14)),       # barra: Wi-Fi conectado  # o X fica com ~6 px, como na referência
+    ("clima_tempestade", "clima/thunderstorm.svg", (14, 14)),
+    ("ic_energia", "power.svg", (12, 12)),
+    # Menu do Launcher (Material Symbols preenchidos, 2026-12-20)
+    ("lan_apps", "launcher/apps.svg", (12, 12)),
+    ("lan_notificacoes", "launcher/chat_bubble.svg", (12, 12)),
+    ("lan_brilho", "launcher/brightness_5.svg", (12, 12)),
+    ("lan_volume", "launcher/volume_up.svg", (12, 12)),
+    ("lan_wifi", "launcher/wifi.svg", (12, 12)),
+    ("lan_config", "launcher/settings.svg", (12, 12)),  # botão de energia das telas de login (2026-12-20)       # barra: Wi-Fi conectado  # o X fica com ~6 px, como na referência
 ]
 
 
@@ -380,6 +396,17 @@ def main() -> None:
         escrever_cpp(nome, dados, f"img/{arquivo} ({tamanho[0]}x{tamanho[1]}, máscara)")
         nomes.append(nome)
         print(f"{nome}: {tamanho[0]}x{tamanho[1]} (máscara)")
+
+    # Letreiro "aurium" da tela de desligar (2026-12-20): Poppins Medium 20, recortado no
+    # que tem tinta, como máscara (os 2 primeiros bytes são a largura e a altura).
+    fp = ImageFont.truetype(str(RAIZ / "fontes" / "Poppins-Medium.ttf"), 20)
+    x0, y0, x1, y1 = fp.getbbox("aurium", anchor="la")
+    img = Image.new("L", (x1 - x0, y1 - y0), 0)
+    ImageDraw.Draw(img).text((-x0, -y0), "aurium", font=fp, fill=255, anchor="la")
+    dados = bytes([img.width, img.height]) + img.tobytes()
+    escrever_cpp("letreiro_aurium", dados, f"\"aurium\" em Poppins Medium 20 ({img.width}x{img.height}, máscara)")
+    nomes.append("letreiro_aurium")
+    print(f"letreiro_aurium: {img.width}x{img.height}")
 
     cab = ["// Gerado por tools/gerar_recursos.py. Não editar.", "#pragma once",
            "#include <stddef.h>", "#include <stdint.h>", ""]

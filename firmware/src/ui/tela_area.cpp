@@ -598,8 +598,189 @@ void abrirApp(Estado& e, int app) {
 }
 
 // Enter no item da barra em foco.
+// ---------------------------------------------------------------------------------------
+// Menu do Launcher (protótipo de 2026-12-20): painel à esquerda (x 0 a 119, abaixo da
+// barra), o resto da área escurecido 40%. Ícone de 12 px em x 14, texto em x 30, e o ⏻
+// embaixo à direita do painel. O ⏻ troca o painel pelo de energia, no mesmo lugar.
+// ---------------------------------------------------------------------------------------
+
+enum class ItemLan { Apps, Notificacoes, Brilho, Volume, Wifi, Config, Energia };
+constexpr int LAN_N = 6;
+constexpr int LAN_VISIVEIS = 5;  // 5 por tela, rolando (o ▼ avisa que há mais embaixo)
+constexpr int LAN_Y[LAN_VISIVEIS] = {22, 39, 56, 73, 89};
+constexpr int LAN_SETA_X = 57, LAN_SETA_Y = 111;  // ▼ 6x5, centrado no painel
+constexpr int LAN_ICONE_X = 14, LAN_TEXTO_X = 30, LAN_W = 120;
+constexpr int LAN_ENERGIA_X = 104, LAN_ENERGIA_Y = 119;
+
+void desenharItemLan(int i, int topo, bool foco, uint16_t fundo, uint16_t corTexto) {
+    static const uint8_t* const ICONES[LAN_N] = {lan_apps, lan_notificacoes, lan_brilho, lan_volume, lan_wifi, lan_config};
+    static const idioma::T TEXTOS[LAN_N] = {idioma::T::LanApps, idioma::T::LanNotificacoes, idioma::T::LanBrilho,
+                                            idioma::T::LanVolume, idioma::T::LanWifiBt, idioma::T::LanConfiguracoes};
+    auto& t = hal::tela();
+    if (i == LAN_N) {  // o ⏻
+        seletor::desenharEm(LAN_ENERGIA_X, LAN_ENERGIA_Y + 6, foco, fundo);
+        icone_alfa::mascara(ic_energia, 12, 12, LAN_ENERGIA_X, LAN_ENERGIA_Y, corTexto, fundo);
+        return;
+    }
+    if (i < topo || i >= topo + LAN_VISIVEIS) return;
+    const int y = LAN_Y[i - topo];
+    t.fillRect(LAN_ICONE_X - seletor::RECUO, y, LAN_W - LAN_ICONE_X + seletor::RECUO, 16, fundo);
+    icone_alfa::mascara(ICONES[i], 12, 12, LAN_ICONE_X, y + 1, corTexto, fundo);
+    texto::desenhar(Fundo::cor(fundo), foco ? Fonte::M12 : Fonte::R12, idioma::tr(TEXTOS[i]), LAN_TEXTO_X, y, corTexto);
+    seletor::desenhar(LAN_ICONE_X, y, Fonte::R12, foco, fundo);
+}
+
+// Devolve o item escolhido, ou -1 se fechou (Esc, Del, ←).
+int escolherLauncher(int& foco) {
+    const bool escuro = config::conta().temaEscuro;
+    const uint16_t fundo = escuro ? 0x3186 : cor::BRANCO, corTexto = escuro ? 0xE73C : 0x3186;
+    int topo = foco >= LAN_VISIVEIS && foco < LAN_N ? foco - LAN_VISIVEIS + 1 : 0;
+    auto desenharTudoLan = [&]() {
+        auto& t = hal::tela();
+        t.fillRect(0, 15, LAN_W, 120, fundo);
+        for (int i = 0; i <= LAN_N; i++) desenharItemLan(i, topo, i == foco, fundo, corTexto);
+        // ▼ com mais opções embaixo; no fim da lista, ▲ (há opções em cima).
+        if (topo + LAN_VISIVEIS < LAN_N)
+            t.fillTriangle(LAN_SETA_X, LAN_SETA_Y, LAN_SETA_X + 5, LAN_SETA_Y, LAN_SETA_X + 2, LAN_SETA_Y + 4, corTexto);
+        else if (topo > 0)
+            t.fillTriangle(LAN_SETA_X + 2, LAN_SETA_Y, LAN_SETA_X, LAN_SETA_Y + 4, LAN_SETA_X + 5, LAN_SETA_Y + 4, corTexto);
+    };
+    desenharTudoLan();
+    for (;;) {
+        sistema::tick();
+        if (g_bloquear || sistema::bloqueioPendente()) return -1;
+        teclado::Evento ev;
+        while (teclado::proximo(ev)) {
+            if (ev.tipo != Tipo::Tecla) continue;
+            const Tecla t = seta(ev);
+            if (ehEsc(ev) || ev.tecla == Tecla::Del || t == Tecla::Esquerda) return -1;
+            if (t == Tecla::Enter) return foco;
+            int novo = foco;
+            if (t == Tecla::Baixo || ev.tecla == Tecla::Tab) novo = (foco + 1) % (LAN_N + 1);
+            else if (t == Tecla::Cima) novo = (foco + LAN_N) % (LAN_N + 1);
+            else if (t == Tecla::Direita) novo = LAN_N;
+            if (novo != foco) {
+                const int topoAntes = topo;
+                if (novo < LAN_N) {
+                    if (novo < topo) topo = novo;
+                    if (novo >= topo + LAN_VISIVEIS) topo = novo - LAN_VISIVEIS + 1;
+                }
+                if (topo != topoAntes) {
+                    foco = novo;
+                    desenharTudoLan();
+                } else {
+                    desenharItemLan(foco, topo, false, fundo, corTexto);
+                    foco = novo;
+                    desenharItemLan(foco, topo, true, fundo, corTexto);
+                }
+            }
+        }
+    }
+}
+
+// Corta o texto com "…" para caber em 'largura' (sem quebrar um caractere UTF-8).
+void cortar(Fonte f, const char* txt, char* out, size_t tam, int largura) {
+    strlcpy(out, txt, tam);
+    if (texto::largura(f, out) <= largura) return;
+    size_t n = strlen(out);
+    while (n > 0) {
+        do { n--; } while (n > 0 && ((uint8_t)out[n] & 0xC0) == 0x80);
+        char tmp[64];
+        snprintf(tmp, sizeof(tmp), "%.*s…", (int)n, out);
+        if (texto::largura(f, tmp) <= largura || n == 0) { strlcpy(out, tmp, tam); return; }
+    }
+}
+
+// "Apps" do menu do Launcher (protótipo de 2026-12-20): todos os apps em lista no mesmo
+// painel, ícone de 20 px (x 16) e nome em Roboto 12 (x 46), 4 por tela, com o ▼.
+// Devolve o app escolhido, ou -1 (Esc, Del, ←: volta ao menu).
+int escolherApp() {
+    const bool escuro = config::conta().temaEscuro;
+    const uint16_t fundo = escuro ? 0x3186 : cor::BRANCO, corTexto = escuro ? 0xE73C : 0x3186;
+    constexpr int VIS = 4, PASSO = 24, ICONE_Y0 = 20, TEXTO_Y0 = 22, ICONE_X = 17, TEXTO_X = 46;
+    constexpr int SETA_X = 60, SETA_Y = 120;
+    const int total = n();
+    if (total == 0) return -1;
+    int foco = 0, topo = 0;
+    auto& t = hal::tela();
+    auto linha = [&](int i, bool emFoco) {
+        if (i < topo || i >= topo + VIS) return;
+        const int k = i - topo;
+        t.fillRect(0, ICONE_Y0 - 3 + k * PASSO, LAN_W, PASSO, fundo);
+        const uint8_t* g = icones_apps::lista(apps::app(i).id);  // 20 px
+        if (g) icone_alfa::desenhar(g, ICONE_X - 1, ICONE_Y0 - 1 + k * PASSO, Fundo::cor(fundo));
+        else icone::desenhar(i, ICONE_X - 3, ICONE_Y0 - 3 + k * PASSO, 24);  // provisório
+        char nome[40];
+        cortar(emFoco ? Fonte::M12 : Fonte::R12, apps::nome(i), nome, sizeof(nome), LAN_W - TEXTO_X - 2);
+        texto::desenhar(Fundo::cor(fundo), emFoco ? Fonte::M12 : Fonte::R12, nome, TEXTO_X, TEXTO_Y0 + k * PASSO, corTexto);
+        seletor::desenharEm(ICONE_X - 3, ICONE_Y0 + k * PASSO + 9, emFoco, fundo);
+    };
+    auto tudo = [&]() {
+        t.fillRect(0, 15, LAN_W, 120, fundo);
+        for (int i = topo; i < topo + VIS && i < total; i++) linha(i, i == foco);
+        if (topo + VIS < total) t.fillTriangle(SETA_X, SETA_Y, SETA_X + 5, SETA_Y, SETA_X + 2, SETA_Y + 4, corTexto);
+        else if (topo > 0) t.fillTriangle(SETA_X + 2, SETA_Y, SETA_X, SETA_Y + 4, SETA_X + 5, SETA_Y + 4, corTexto);
+    };
+    tudo();
+    for (;;) {
+        sistema::tick();
+        if (g_bloquear || sistema::bloqueioPendente()) return -1;
+        teclado::Evento ev;
+        while (teclado::proximo(ev)) {
+            if (ev.tipo != Tipo::Tecla) continue;
+            const Tecla tc = seta(ev);
+            if (ehEsc(ev) || ev.tecla == Tecla::Del || tc == Tecla::Esquerda) return -1;
+            if (tc == Tecla::Enter) return foco;
+            int novo = foco;
+            if (tc == Tecla::Baixo || ev.tecla == Tecla::Tab) novo = (foco + 1) % total;
+            else if (tc == Tecla::Cima) novo = (foco + total - 1) % total;
+            if (novo == foco) continue;
+            const int topoAntes = topo;
+            if (novo < topo) topo = novo;
+            if (novo >= topo + VIS) topo = novo - VIS + 1;
+            if (topo != topoAntes) { foco = novo; tudo(); }
+            else { linha(foco, false); foco = novo; linha(foco, true); }
+        }
+    }
+}
+
+void abrirMenuLauncher(Estado& e) {
+    int foco = 0;
+    tela_energia::escurecerArea(LAN_W, 15, 240 - LAN_W, 120);
+    for (;;) {
+        const int i = escolherLauncher(foco);
+        if (i < 0) { desenharTudo(e); return; }
+        switch ((ItemLan)i) {
+            case ItemLan::Apps: {
+                const int app = escolherApp();
+                if (app >= 0) { abrirApp(e, app); return; }
+                break;  // Esc: volta ao menu
+            }
+            case ItemLan::Notificacoes:
+                popup::mostrar(popup::Categoria::Info, idioma::tr(idioma::T::LanNotificacoes), idioma::tr(idioma::T::EmBreve));
+                desenharTudo(e);
+                tela_energia::escurecerArea(LAN_W, 15, 240 - LAN_W, 120);
+                break;
+            case ItemLan::Brilho: abrirConfiguracoes(e, 8); return;  // Tela e bloqueio (o Brilho é a 1ª opção)
+            case ItemLan::Volume: abrirConfiguracoes(e, 7); return;  // Som: a barra de volume
+            case ItemLan::Wifi: abrirConfiguracoes(e, configuracoes::ITEM_WIFI); return;
+            case ItemLan::Config: abrirConfiguracoes(e); return;
+            case ItemLan::Energia: {
+                const auto esc = tela_energia::menuEsquerda(config::conta().temaEscuro, true);
+                if (esc == tela_energia::Escolha::Bloquear) { g_bloquear = true; return; }
+                if (esc != tela_energia::Escolha::Nenhuma) {
+                    tela_energia::executar(esc, config::idConta());  // só volta se cancelou o aviso
+                    desenharTudo(e);
+                    tela_energia::escurecerArea(LAN_W, 15, 240 - LAN_W, 120);
+                }
+                break;  // volta para o menu do Launcher
+            }
+        }
+    }
+}
+
 void enterBarra(Estado& e) {
-    if (e.grupo == Grupo::Launcher) { abrirGrade(e, false); return; }
+    if (e.grupo == Grupo::Launcher) { abrirMenuLauncher(e); return; }
     if (e.grupo == Grupo::Abertos) {
         const char* id = barra::aberto(e.idxAberto);
         if (!strcmp(id, "configuracoes")) { abrirConfiguracoes(e); return; }
@@ -752,7 +933,16 @@ Saida executar(int& conta) {
                     if (ehEsc(ev) || ev.tecla == Tecla::Del) {
                         irPara(e, Modo::Area);
                     } else if (t == Tecla::Enter) {
-                        if (e.foco == ENERGIA) irPara(e, Modo::Energia);
+                        if (e.foco == ENERGIA) {
+                            // O painel de energia (2026-12-20): Desligar, Reiniciar, Dormir.
+                            const auto esc = tela_energia::menu(config::conta().temaEscuro, true);
+                            if (esc == tela_energia::Escolha::Bloquear) {
+                                barra::definirFoco({});
+                                return Saida::Bloquear;
+                            }
+                            tela_energia::executar(esc, config::idConta());
+                            desenharTudo(e);
+                        }
                         else if (e.adicionar) adicionarNaArea(e, e.foco);
                         else abrirApp(e, e.foco);
                     } else if (t != Tecla::Nenhuma) {

@@ -170,6 +170,17 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 - **Desligar e Dormir ainda usam o desenho antigo** (fundo `#008EB5` e o "a" branco desenhado com círculos: anel de raio 24 e miolo de raio 16 com centro em (120, 65), haste x 138, y 59, 5×30), porque as mensagens delas ficam onde agora está o "aurium". [ABERTO: passar essas telas para o visual novo.]
 
 ### Tela de bloqueio e tela de senha (definidas em 2026-12-17)
+
+> **Layout novo de 2026-12-20 (aprovado no aparelho; vale por cima das tabelas 1 e 2 abaixo):**
+> - **Ao ligar e depois do "Sair"** aparece sempre a **escolha de conta**, mesmo com uma conta só. Foto **redonda de 38×38** (os desenhos de `ui/avatar`, recortados no círculo com a borda suave) com centro em (120, 57); nome em Roboto Medium 12, centralizado, topo em y = 83; setas pequenas (triângulos de 4×7 em x 11 e 225, y = 67) **só com outras contas**. Enter escolhe (conta sem senha entra direto). Sem caixa de texto, as setas valem com ou sem o Fn.
+> - **Tela de senha** (no boot e no desbloqueio): foto em (120, 41), nome com o topo em y = 68, caixa x 70, y 89, **100×18**, fundo branco e **borda de 1 px na cor de destaque da conta**; **Ok** (Roboto Medium 12, x = 179, topo em y = 91) à direita; **Sair** (Roboto Medium 12, x = 7, topo em y = 118) embaixo à esquerda. **Tab:** caixa → Ok → Sair → ⏻. As setas com o Fn também andam. Esc volta (no boot, para a escolha; no desbloqueio, para a tela de bloqueio).
+> - **Sair** no desbloqueio (também **Opt + Esc**): pop-up de Alerta "Todos os programas serão fechados e o que não foi salvo será perdido." Sim fecha os apps da conta (apaga o `/usuarios/<conta>/tmp`) e abre a escolha de conta. No boot, volta direto para a escolha.
+> - **Botão ⏻** (`img/power.svg`, 12×12, x 221, y 118) nas duas telas e na grade de apps: abre o **painel de energia** à direita (x 136 a 239, a tela de trás escurecida 40%), com **Desligar, Reiniciar e Dormir** (e **Bloquear** no fim, com a conta aberta). Itens em Roboto 12 (o em foco em Roboto Medium 12) em x = 152, topos em y 6, 25, 44 e 63, com o seletor padrão; fundo branco (tema escuro: `#333333`). O "Trocar de conta" do menu de energia antigo saiu (agora é o Sair).
+>   - Com uma conta aberta, **Desligar e Reiniciar** mostram o mesmo aviso do Sair antes. Sem conta aberta (antes do login), vão direto.
+>   - **Desligar:** fade-out da tela atual (12 passos, ~0,5 s) até o fundo `#333333`, e aparecem o letreiro **"aurium"** (Poppins Medium 20, 72×16, centralizado, y = 59) e **"Você já pode desligar esse equipamento"** (Roboto 12, centralizado, topo em y = 116), os dois em `#999999`. Fica nessa tela até a chave física.
+>   - **Dormir:** a mesma tela, com "Para ligar de novo, aperte o botão G0", por 3 s, e o sono profundo.
+>   - **Reiniciar:** fecha o SD e reinicia.
+
 Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Regras de contas em 9.13.
 
 - **Bloqueio com a conta já aberta é outra tela** (decidido em 2026-12-17): ao bloquear (Opt + L ou tempo sem uso, 9.9) aparece a **tela de bloqueio pós-login**, descrita mais abaixo, com **hora e data**. As duas telas desta subseção são só as do login.
@@ -200,28 +211,20 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
 - **Enter (OK):** escolhe a conta mostrada e abre a tela de senha dela. **Conta sem senha** (9.9): entra direto na área de trabalho.
 - Com **uma conta só**, esta tela é pulada e vai direto para a senha (9.13). Se essa conta não tem senha, o boot vai direto para a área de trabalho.
 
-**Desenhos padrão da foto da conta** (decidido em 2026-12-17)
-- Origem: `img/perfil.png` (800×800), **uma imagem só com 9 animais** em grade 3×3, cada um num círculo de raio ~104 px. Fica como **um arquivo só** (folha de sprites): o sistema lê só o pedaço do animal escolhido.
-- Posição de cada animal na imagem original (quadrado de 208×208 em volta do círculo, medido pelos pixels do fundo azul):
+**Desenhos padrão da foto da conta** (revisto em 2026-12-20; substitui os 9 animais de `img/perfil.png`, que tinham a marca-d'água de um banco de imagens pago)
+- **10 desenhos de 40×40**, um para cada conta possível (9.13), gerados no **DiceBear** (dicebear.com) com sementes aleatórias e guardados em `img/avatares/` (`avatar0.png` a `avatar9.png`; o endereço de cada um em `origem.json`):
 
-  | Nº | Animal | Centro (x, y) | Recorte (x, y, 208×208) |
-  |---|---|---|---|
-  | 0 | Vaca | (154, 134) | (50, 30) |
-  | 1 | Raposa | (400, 134) | (296, 30) |
-  | 2 | Guaxinim | (647, 134) | (543, 30) |
-  | 3 | Porco | (154, 388) | (50, 284) |
-  | 4 | Coelho | (400, 388) | (296, 284) |
-  | 5 | Esquilo | (647, 388) | (543, 284) |
-  | 6 | Panda | (154, 640) | (50, 536) |
-  | 7 | Leão | (400, 640) | (296, 536) |
-  | 8 | Pombo | (647, 640) | (543, 536) |
+  | Nº | Tipo | Estilo do DiceBear |
+  |---|---|---|
+  | 0 a 2 | meninas | Lorelei (cabelos longos) |
+  | 3 a 5 | meninos | Lorelei (cabelos curtos) |
+  | 6 a 9 | robôs | Bottts |
 
-- **Conversão no PC (CLI):** recorta os 9 quadrados acima, reduz cada um para **66×66** (o diâmetro do círculo da tela de bloqueio) e monta de novo uma folha 3×3 de **198×198 em RGB565** (`/system/avatares.raw`, ~78 KB). O animal nº N fica em x = 66 × (N mod 3), y = 66 × (N div 3).
-- **Embutida no firmware**, porque a primeira conta é criada no setup, antes de qualquer download.
-- **Hoje (provisório):** a folha ainda não está no firmware, por causa da licença da imagem (seção 14). Cada desenho é um círculo de uma cor com a inicial do nome (`tela_login.cpp`), e a escolha da foto em Usuários → Minha conta mostra "em construção".
-- **Desenho:** o núcleo em C++ lê da folha só as 66 linhas do animal (132 bytes por linha) e desenha recortando no círculo (raio 33); fora do círculo fica o wallpaper. Custa poucas centenas de bytes de RAM, nada perto da imagem inteira. A API de imagens dos apps (seção 6) oferece o mesmo recorte de um pedaço de imagem, para quem quiser usar folhas de sprites em Lua.
-- As orelhas da vaca e do coelho saem do círculo na imagem original e ficam cortadas.
-- **Sorteio:** ao criar a conta, o sistema sorteia um dos 9, evitando os que outras contas já usam (com 10 contas, um se repete). Guarda só o número (0 a 8) nas preferências da conta (`/usuarios/<usuario>/config/`).
+- Cada desenho tem um **fundo liso pastel**. No aparelho, o círculo da foto (raio 33) é pintado na cor desse fundo e o desenho de 40×40 vai no meio, então não há recorte.
+- **Créditos só no código** (`firmware/tools/gerar_avatares.py`, `firmware/src/ui/avatar.cpp`), nunca na tela: Lorelei de Lisa Wischofsky (CC0 1.0) e Bottts de Pablo Stanley ("free for personal and commercial use").
+- **Conversão no PC:** `python tools/gerar_avatares.py` grava os 10 em RGB565 em `src/recursos/gerado/avatares.cpp` (31,2 KB de flash). **Embutidos no firmware**, porque a primeira conta é criada no setup, antes de qualquer download. O desenho vai direto da flash para a tela, linha a linha, sem buffer.
+- **Sorteio:** ao criar a conta, o sistema sorteia um dos 10, evitando os que outras contas já usam (com 10 desenhos e no máximo 10 contas, nenhum se repete). Guarda só o número (0 a 9) na NVS da conta.
+- Contas criadas antes, com os números 0 a 8, ficam com o desenho do mesmo número.
 
 **2. Tela de senha**
 
@@ -283,7 +286,7 @@ Abre depois do login e com **Opt + H**. Tem **três faixas**: a barra superior (
   - **Gradiente:** nas últimas **25 linhas** (y 110 a 134), por cima do wallpaper e por baixo do nome, um escurecimento que vai de **0% (em cima) a 20% de preto (embaixo)**. Ele é aplicado na leitura do fundo (`Fundo::gradiente`), então tudo o que é desenhado e apagado ali já sai com ele.
 - **Área dos ícones** (2026-12-20, aprovada no aparelho): grade de **4 colunas × 2 linhas**, centros das colunas em x 35, 84, 133 e 182 e das linhas em y 45 e 91. O seletor fica 4 px antes do quadro de 36 px do ícone.
   - Os apps ficam **de cima para baixo, coluna por coluna**. Conta nova: Meu M5, Lixeira, Arquivos (1ª coluna) e Terminal (2ª).
-  - Os ícones são os de **36 px** de `img/Icon/` (MyPC, TrashClean, folderfull, Terminal, AuriumRemote), com transparência sobre o wallpaper. App sem ícone ali: o ícone provisório de 24 px.
+  - Os ícones são os de **36 px** de `img/Icon/` (MyPC, TrashClean, folderfull, Terminal, AuriumRemote, settings e shop, para as Configurações e a Loja), com transparência sobre o wallpaper. App sem ícone ali: o ícone provisório de 24 px.
   - **O "+" é o nono ícone**, fora da grade, embaixo à direita (centro em x 214, y 91; `MoreAppDashboard.png`). Enter nele abre a **grade de todos os apps**, e o Enter num app ali **o põe na área de trabalho** (na próxima casa livre) em vez de abrir. **Cabem 8 apps** (mais o "+"): numa conta que tinha mais, os que passam de 8 não aparecem.
   - A lista fica nas preferências da conta (`area_trabalho` em `/usuarios/<usuario>/config/`).
 - **Faixa do nome:** o nome do item em foco (app, "Adicionar app", "Lançador", "Notificações", "Atualização do sistema", "Wi-Fi: <rede>"), Roboto Medium 12, branco, centralizado em x = 120, topo em y = 119.
@@ -292,6 +295,7 @@ Abre depois do login e com **Opt + H**. Tem **três faixas**: a barra superior (
   - **Tab** passa pelos grupos: ícones → **Launcher** → **apps abertos** → **caixa de status** → ícones. Grupos vazios são pulados. **▲ na linha de cima** dos ícones vai para o **Launcher** (2026-12-20). Na barra, **← / →** andam por ela inteira como uma fila só (Launcher → apps abertos → caixa de status), passando de um grupo para o outro; **Enter** abre (Launcher: grade de todos os apps; app aberto: volta para ele, maximizado; download e Wi-Fi: as telas acima); **Esc**, **Del** ou **↓** voltam aos ícones.
   - **Segurar Enter (~0,6 s)** abre o menu de opções do app [ainda não existe].
   - O carrossel de 3 ícones de 2026-12-17 saiu.
+- **Menu do Launcher** (protótipo de 2026-12-20, aprovado no aparelho): **Enter no Launcher da barra** abre um painel à esquerda (x 0 a 119, abaixo da barra; fundo branco, tema escuro `#333333`), com o resto da área escurecido 40%. Itens com ícone de 12 px (Material Symbols preenchidos de `img/launcher/`, x = 14) e texto em Roboto 12 (o em foco em Roboto Medium 12, x = 30): **Apps** (a lista de todos os apps no mesmo painel, em ordem alfabética: ícone de **20 px** em x 16, reduzido dos de 36 px de `img/Icon/`, e o nome em Roboto 12 em x = 46, **4 por tela** com 24 px entre elas e o ▼ em x 60, y 120; Enter abre o app, Esc volta ao menu; apps sem desenho ainda usam o quadrado provisório de 24 px), **Notificações** ("Em breve" por enquanto), **Brilho** (abre Tela e bloqueio), **Volume** (a barra de volume), **Wi-Fi/Bluetooth** (a tela Wi-Fi) e **Configurações**. **5 por tela** (topos em y 22, 39, 56, 73 e 89), rolando; um **▼** (6×5, x 57, y 111) avisa que há mais embaixo e vira ▲ no fim. O **⏻** (12×12, x 104, y 119) troca o painel pelo **de energia, no mesmo lugar** (Desligar, Reiniciar, Dormir, Bloquear); Esc nele volta ao menu. ↑ / ↓ (ou Tab) andam, → vai ao ⏻, Enter escolhe, Esc, Del ou ← fecham. O toque no Opt continua abrindo direto a grade.
 - **Launcher = todos os apps** (decidido em 2026-12-17): abre a lista com **todos os apps instalados**. Na área de trabalho ela abre com:
   - **Enter no Launcher** da barra (ou no "+", para adicionar);
   - **um toque no Opt** (apertar e soltar sem outra tecla).
@@ -795,7 +799,7 @@ Menu principal, nesta ordem:
 - **Item "Usuários" no menu de Configurações** (decidido em 2026-12-18): é o **último item** do menu, depois de Sistema.
   - **Minha conta** (todas as contas):
     - **Nome** que aparece na tela (o `<usuario>` interno não muda);
-    - **Foto da conta**: escolher um dos 9 desenhos padrão [ABERTO: usar uma foto própria];
+    - **Foto da conta**: escolher um dos 10 desenhos padrão [ABERTO: usar uma foto própria];
     - atalho para a senha da conta (Criar, Alterar ou Remover senha, 9.9).
   - **Contas do aparelho** (só administrador):
     - lista das contas, com o tipo (administrador ou usuário);
@@ -1170,10 +1174,10 @@ Fluxo do Instalador de Pacotes:
 - Criar no DNS do `roothub.com.br` o **CNAME `aurium` → GitHub Pages** do projeto, quando o repositório público existir (ver 12.1)
 - Preencher nome do titular, ano e cidade do foro nos textos de `docs/licenca/`
 - **Saúde da bateria** (9.12): confirmar se o carregador do Cardputer-Adv pode ser controlado pelo firmware (no clássico não pode) e medir como o clássico detecta que está carregando.
-- Tela de bloqueio (seção 5): **foto da conta**. Os 9 desenhos padrão estão definidos (`img/perfil.png`). A troca é em Configurações → Usuários → Minha conta (9.13), entre os 9 desenhos. Falta: se a pessoa pode usar uma foto própria (e como ela chega ao aparelho).
+- Tela de bloqueio (seção 5): **foto da conta**. Os 10 desenhos padrão do DiceBear estão no firmware (2026-12-20). Falta: a tela de escolher o desenho em Configurações → Usuários → Minha conta (9.13), que ainda mostra "em construção", e se a pessoa pode usar uma foto própria (e como ela chega ao aparelho).
 - **Dormir** (seção 5): medir quanto de bateria o Cardputer clássico gasta dormindo e confirmar como o Cardputer-Adv dorme e acorda.
 - Confirmar se o **Cardputer-Adv tem relógio com bateria** (9.5). Se tiver, a "hora não acertada" só acontece no clássico.
-- **Licença de `img/perfil.png`:** a imagem tem a marca-d'água do **Dreamstime** (banco de imagens pago) e veio de um arquivo com o número de catálogo dele. Antes de gravá-la no firmware ou de pôr no repositório público, **comprar uma licença que permita distribuir dentro de software** ou trocar por desenhos próprios ou de licença livre.
+- **`img/perfil.png`** (os 9 animais com a marca-d'água do Dreamstime) saiu do uso em 2026-12-20, trocado pelos desenhos do DiceBear. Não pôr a imagem no repositório nem no firmware.
 - Testar pelo Gadgetbridge o play/pause e a chegada do nome da música, a resposta a mensagens e o envio de arquivos (as notificações, a hora e os comandos de música já funcionam; ver 9.1).
 
 ## 15. Estado do desenvolvimento (levantado em 2026-12-19)
@@ -1216,7 +1220,7 @@ Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvi
 - **Aurium Remote:** ID de 9 dígitos e acesso ao M5 pelo PC pela internet (Cloudflare Worker), sempre com o pop-up de Decisão no aparelho (seção 3).
 
 ### Provisório ou incompleto
-- **Fotos das contas:** círculo colorido com a inicial no lugar dos 9 animais (licença, seção 14).
+- **Fotos das contas:** os 10 desenhos do DiceBear já aparecem (2026-12-20), mas a escolha em Usuários → Minha conta ainda mostra "em construção".
 - **Configurações:** Bluetooth só mostra a chave ("em construção"); em Aplicativos, Buscar atualização, Desinstalar e Idioma do app ainda não fazem nada; em Armazenamento, o Gerenciador de tarefas e o Armazenamento USB não existem.
 - **Aurium Update e downloads do setup:** HTTPS direto do GitHub com o SHA-256 gravado no firmware. Com o repositório privado, os dois falham (404). Falta o índice assinado do `aurium.roothub.com.br`.
 - **Área de trabalho:** o menu de opções do app (segurar Enter) e a lista de notificações (Opt + N) não existem; a bolinha de notificação e o ícone de download só são testados pelo comando `barra`.

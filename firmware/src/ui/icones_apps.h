@@ -9,5 +9,6 @@ namespace icones_apps {
 
 const uint8_t* grande(const char* id);
 const uint8_t* pequeno(const char* id);
+const uint8_t* lista(const char* id);  // 20 px, para a lista de apps do menu do Launcher
 
 }  // namespace icones_apps

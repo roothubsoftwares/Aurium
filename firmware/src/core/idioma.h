@@ -15,6 +15,19 @@ enum class T : unsigned char {
     SenhaIncorreta,
     TenteDeNovoEm,      // "Tente de novo em %d s."
     SenhaNaoConfere,    // corpo do pop-up de senha errada
+    Sair,
+    Reiniciar,
+    ProgramasFechados,  // aviso de Sair, Desligar e Reiniciar com uma conta aberta
+    PodeDesligar,       // tela de desligar (2026-12-20)
+    PodeLigarG0,        // tela de dormir
+    Bloquear,           // painel de energia com a conta aberta
+    LanApps,            // menu do Launcher (2026-12-20)
+    LanNotificacoes,
+    LanBrilho,
+    LanVolume,
+    LanWifiBt,
+    LanConfiguracoes,
+    EmBreve,
     Ok,
     Sim,
     Nao,

@@ -1,16 +1,24 @@
 #include "tela_login.h"
 
 #include <Arduino.h>
+#include <math.h>
 #include "../core/config.h"
 #include "../core/contas.h"
 #include "../core/idioma.h"
 #include "../core/sistema.h"
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
+#include "../recursos/gerado/recursos.h"
+#include "avatar.h"
 #include "cores.h"
 #include "fundo.h"
+#include "icone_alfa.h"
 #include "popup.h"
+#include "seletor.h"
+#include "tela_energia.h"
 #include "texto.h"
+
+extern const uint8_t avatares[];  // ui/avatar.cpp (desenhos de 40x40)
 
 namespace tela_login {
 
@@ -20,25 +28,28 @@ using teclado::Tecla;
 using texto::Alinha;
 using texto::Fonte;
 
-constexpr int FOTO_X = 120, FOTO_Y = 44, FOTO_R = 33;
-constexpr int CAMPO_X = 38, CAMPO_Y = 85, CAMPO_W = 164, CAMPO_H = 20;
+// Layout (protótipo de 2026-12-20). Escolha: foto em (120, 57), nome embaixo, setas só com
+// outras contas. Senha: foto em (120, 41), nome, caixa com borda na cor de destaque, Ok,
+// Sair embaixo à esquerda. As duas: o botão ⏻ embaixo à direita.
+constexpr int FOTO_X = 120, FOTO_R = 20, FOTO_Y_ESCOLHA = 57, FOTO_Y_SENHA = 41;
+constexpr int NOME_Y_ESCOLHA = 83, NOME_Y_SENHA = 68;
+constexpr int CAMPO_X = 70, CAMPO_Y = 89, CAMPO_W = 100, CAMPO_H = 18;
+constexpr int OK_X = 179, OK_Y = 91, SAIR_X = 7, SAIR_Y = 118;
+constexpr int ENERGIA_X = 221, ENERGIA_Y = 118, ENERGIA_TAM = 12;
+constexpr int SETA_Y = 67;
 constexpr uint16_t COR_PONTOS = 0x2104;  // #222222
 constexpr int SENHA_MAX = 32;
 constexpr uint32_t PISCAR_MS = 500;
 
-// PROVISÓRIO: os 9 desenhos de img/perfil.png ainda não podem entrar no firmware (licença
-// do banco de imagens, seção 14). Até lá, cada desenho é um círculo de uma cor com a
-// inicial do nome.
-constexpr uint16_t COR_AVATAR[9] = {0x8410, 0xFB20, 0x6B4D, 0xFB56, 0xC618,
-                                    0xA285, 0x2104, 0xFD20, 0x7BEF};
-
 enum class Modo { Escolha, Senha };
+enum class Foco { Conta, Campo, Ok, Sair, Energia };
 
 struct Estado {
     Modo modo = Modo::Escolha;
+    Foco foco = Foco::Conta;
     int conta = 0;
     Fundo fundo;
-    texto::Caixa nome, botao;
+    bool escuro = false;
     char senha[SENHA_MAX + 1] = "";
     int tam = 0;
     bool cursorVisivel = true;
@@ -47,78 +58,94 @@ struct Estado {
     bool revelando = false;
     uint32_t revelouEm = 0;
     bool desbloqueio = false;  // tela de senha do desbloqueio (pós-login), não a do boot
-    texto::Caixa trocarPerfil;
 };
 
 // 9.3: cada conta tem o próprio wallpaper de bloqueio, lido antes do login. O tema dela
-// também: os pop-ups da tela de senha (senha errada, trocar de perfil) já saem no tema da
-// conta mostrada, e não no claro de antes do login.
-Fundo fundoDaConta(int i) {
-    const config::Conta c = config::lerConta(contas::conta(i).id);
+// também: os pop-ups e o painel de energia já saem no tema da conta mostrada.
+Fundo fundoDaConta(Estado& e) {
+    const config::Conta c = config::lerConta(contas::conta(e.conta).id);
     popup::temaEscuro(c.temaEscuro);
+    e.escuro = c.temaEscuro;
     return fundo::dePreferencia(c.fundoBloqueio, fundo::bloqueioPadrao());
 }
 
-// Primeira letra do nome em maiúscula (ASCII e Latin-1).
-void inicial(const char* nome, char* out) {
-    const uint8_t* p = (const uint8_t*)nome;
-    if (*p >= 0xC3 && *p < 0xE0 && (p[1] & 0xC0) == 0x80) {  // 2 bytes (á, é, ç...)
-        uint32_t cp = ((p[0] & 0x1F) << 6) | (p[1] & 0x3F);
-        if (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) cp -= 0x20;
-        out[0] = 0xC0 | (cp >> 6);
-        out[1] = 0x80 | (cp & 0x3F);
-        out[2] = 0;
-        return;
-    }
-    char c = *p ? (char)*p : '?';
-    if (c >= 'a' && c <= 'z') c = c - 'a' + 'A';
-    out[0] = c;
-    out[1] = 0;
+inline uint16_t troca(uint16_t v) { return (uint16_t)(v << 8 | v >> 8); }
+
+uint16_t misturar(uint16_t a, uint16_t b, int k) {  // k/256 de b sobre a
+    const int r = (a >> 11) + ((((b >> 11) - (a >> 11)) * k) >> 8);
+    const int g = ((a >> 5) & 63) + (((((b >> 5) & 63) - ((a >> 5) & 63)) * k) >> 8);
+    const int bl = (a & 31) + ((((b & 31) - (a & 31)) * k) >> 8);
+    return (uint16_t)(r << 11 | g << 5 | bl);
 }
 
-void desenharFoto(int i) {
-    const auto& c = contas::conta(i);
-    uint16_t corFoto = COR_AVATAR[c.avatar % 9];
-    hal::tela().fillCircle(FOTO_X, FOTO_Y, FOTO_R, corFoto);
-    char ini[4];
-    inicial(c.nome, ini);
-    int h = texto::altura(Fonte::R18);
-    texto::desenhar(Fundo::cor(corFoto), Fonte::R18, ini, FOTO_X, FOTO_Y - h / 2, cor::BRANCO,
-                    Alinha::Centro);
-}
-
-void desenharSetas() {
+// A foto é redonda (2026-12-20): os 38x38 do meio do desenho de 40x40, recortados num
+// círculo de diâmetro 38 com a borda suavizada sobre o wallpaper. Linha a linha, sem
+// buffer grande.
+void desenharFoto(Estado& e, int cy) {
+    constexpr int D = FOTO_R * 2 - 2;  // 38
+    const int n = contas::conta(e.conta).avatar % avatar::QUANTIDADE;
+    const uint8_t* img = avatares + (size_t)n * avatar::TAMANHO * avatar::TAMANHO * 2;
+    const int off = (avatar::TAMANHO - D) / 2;
+    const int x0 = FOTO_X - D / 2, y0 = cy - D / 2;
+    const float raio = D / 2.0f, c = (D - 1) / 2.0f;
+    uint16_t linha[D];
     auto& t = hal::tela();
-    t.fillTriangle(5, 44, 19, 31, 19, 57, cor::BRANCO);
-    t.fillTriangle(235, 44, 221, 31, 221, 57, cor::BRANCO);
+    for (int l = 0; l < D; l++) {
+        fundo::ler(e.fundo, x0, y0 + l, D, 1, linha);  // big-endian
+        const uint8_t* p = img + ((size_t)(l + off) * avatar::TAMANHO + off) * 2;
+        for (int k = 0; k < D; k++) {
+            const float dx = k - c, dy = l - c;
+            const float d = sqrtf(dx * dx + dy * dy);
+            const float cob = raio + 0.5f - d;  // 1 dentro, 0 fora, suave na borda
+            if (cob <= 0) continue;
+            const uint16_t px = (uint16_t)(p[k * 2] << 8 | p[k * 2 + 1]);
+            const int a = cob >= 1 ? 256 : (int)(cob * 256);
+            linha[k] = troca(misturar(troca(linha[k]), px, a));
+        }
+        t.pushImage(x0, y0 + l, D, 1, (const lgfx::swap565_t*)linha);
+    }
 }
 
-texto::Caixa desenharBotao(const Fundo& f, idioma::T rotulo) {
-    // Canto inferior direito a 5 px das bordas (termina em 235, 130).
-    int y = 130 - texto::altura(Fonte::R14);
-    return texto::desenhar(f, Fonte::R14, idioma::tr(rotulo), 235, y, cor::BRANCO, Alinha::Direita);
+void desenharEnergia(const Estado& e) {
+    icone_alfa::mascara(ic_energia, ENERGIA_TAM, ENERGIA_TAM, ENERGIA_X, ENERGIA_Y, cor::BRANCO, e.fundo);
 }
 
-void apagar(const Fundo& f, const texto::Caixa& c) { fundo::restaurar(f, c.x, c.y, c.w, c.h); }
+// O seletor (▶) do item em foco, sobre o wallpaper (o campo não tem: tem o cursor).
+void seletorFoco(Estado& e, bool ligado) {
+    int x, cy;
+    switch (e.foco) {
+        case Foco::Ok: x = OK_X; cy = OK_Y + 7; break;
+        case Foco::Sair: x = SAIR_X + 3; cy = SAIR_Y + 7; break;  // colado na borda: 1 px do texto
+        case Foco::Energia: x = ENERGIA_X; cy = ENERGIA_Y + ENERGIA_TAM / 2; break;
+        default: return;
+    }
+    if (ligado) seletor::triangulo(x, cy);
+    else fundo::restaurar(e.fundo, x - seletor::RECUO, cy - 3, seletor::LARGURA, seletor::ALTURA);
+}
+
+void mudarFoco(Estado& e, Foco f) {
+    seletorFoco(e, false);
+    e.foco = f;
+    seletorFoco(e, true);
+}
 
 // --- Tela 1: escolher a conta -----------------------------------------------------------
 
-void desenharEscolha(Estado& e, bool fundoInteiro) {
-    e.fundo = fundoDaConta(e.conta);
-    if (fundoInteiro) {
-        fundo::desenhar(e.fundo);
-    } else {
-        // Saindo da senha: só o que muda (dirty rectangles).
-        fundo::restaurar(e.fundo, 5, 5, 9, 17);                          // seta de voltar
-        fundo::restaurar(e.fundo, CAMPO_X, CAMPO_Y, CAMPO_W, CAMPO_H);  // campo
-        apagar(e.fundo, e.botao);
+void desenharEscolha(Estado& e) {
+    e.fundo = fundoDaConta(e);
+    fundo::desenhar(e.fundo);
+    desenharFoto(e, FOTO_Y_ESCOLHA);
+    if (contas::quantidade() > 1) {  // as setas só com outras contas
+        auto& t = hal::tela();
+        t.fillTriangle(11, SETA_Y, 14, SETA_Y - 3, 14, SETA_Y + 3, cor::BRANCO);
+        t.fillTriangle(225, SETA_Y, 222, SETA_Y - 3, 222, SETA_Y + 3, cor::BRANCO);
     }
-    desenharFoto(e.conta);
-    if (contas::quantidade() > 1) desenharSetas();
-    e.nome = texto::desenhar(e.fundo, Fonte::R18, contas::conta(e.conta).nome, 120, 86, cor::BRANCO,
-                             Alinha::Centro);
-    e.botao = desenharBotao(e.fundo, idioma::T::Selecionar);
+    texto::desenhar(e.fundo, Fonte::M12, contas::conta(e.conta).nome, 120, NOME_Y_ESCOLHA, cor::BRANCO,
+                    Alinha::Centro);
+    desenharEnergia(e);
     e.modo = Modo::Escolha;
+    if (e.foco != Foco::Energia) e.foco = Foco::Conta;
+    seletorFoco(e, true);
 }
 
 // --- Tela 2: senha ------------------------------------------------------------------------
@@ -126,6 +153,7 @@ void desenharEscolha(Estado& e, bool fundoInteiro) {
 void desenharCampo(Estado& e) {
     auto& t = hal::tela();
     t.fillRect(CAMPO_X, CAMPO_Y, CAMPO_W, CAMPO_H, cor::BRANCO);
+    t.drawRect(CAMPO_X, CAMPO_Y, CAMPO_W, CAMPO_H, seletor::cor());  // a cor de destaque da conta
     // Um "•" por caractere (o último aparece por 2 s); se não couber, mostra só os últimos.
     char pontos[SENHA_MAX * 3 + 2] = "";
     int n = e.tam;
@@ -138,42 +166,34 @@ void desenharCampo(Estado& e) {
             pontos[k] = e.senha[e.tam - 1];
             pontos[k + 1] = 0;
         }
-        if (n == 0 || texto::largura(Fonte::R14, pontos) <= CAMPO_W - 10) break;
+        if (n == 0 || texto::largura(Fonte::R12, pontos) <= CAMPO_W - 10) break;
         n--;
     }
     const Fundo branco = Fundo::cor(cor::BRANCO);
-    int h = texto::altura(Fonte::R14);
+    int h = texto::altura(Fonte::R12);
     int y = CAMPO_Y + (CAMPO_H - h) / 2;
     texto::Caixa c;
     c.x = CAMPO_X + 4;
-    if (n > 0) c = texto::desenhar(branco, Fonte::R14, pontos, CAMPO_X + 4, y, COR_PONTOS);
+    if (n > 0) c = texto::desenhar(branco, Fonte::R12, pontos, CAMPO_X + 4, y, COR_PONTOS);
     int xc = n > 0 ? c.x + c.w + 1 : CAMPO_X + 4;
-    if (e.cursorVisivel) t.drawFastVLine(xc, CAMPO_Y + 4, CAMPO_H - 8, COR_PONTOS);
+    if (e.cursorVisivel && e.foco == Foco::Campo) t.drawFastVLine(xc, CAMPO_Y + 4, CAMPO_H - 8, COR_PONTOS);
 }
 
-void desenharSenha(Estado& e, bool fundoInteiro) {
-    e.fundo = fundoDaConta(e.conta);
-    if (fundoInteiro) {
-        fundo::desenhar(e.fundo);
-        desenharFoto(e.conta);
-    } else {
-        // Vindo da escolha: a foto fica; troca nome, setas e "Selecionar".
-        apagar(e.fundo, e.nome);
-        fundo::restaurar(e.fundo, 5, 31, 15, 27);
-        fundo::restaurar(e.fundo, 221, 31, 15, 27);
-        apagar(e.fundo, e.botao);
-    }
-    // Seta de voltar: no boot, só com mais de uma conta; no desbloqueio, volta ao bloqueio.
-    if (contas::quantidade() > 1 || e.desbloqueio) hal::tela().fillTriangle(5, 13, 13, 5, 13, 21, cor::BRANCO);
-    if (e.desbloqueio && contas::quantidade() > 1)
-        e.trocarPerfil = texto::desenhar(e.fundo, Fonte::R12, idioma::tr(idioma::T::TrocarPerfil), CAMPO_X, 110,
-                                         cor::BRANCO);
+void desenharSenha(Estado& e) {
+    e.fundo = fundoDaConta(e);
+    fundo::desenhar(e.fundo);
+    desenharFoto(e, FOTO_Y_SENHA);
+    texto::desenhar(e.fundo, Fonte::M12, contas::conta(e.conta).nome, 120, NOME_Y_SENHA, cor::BRANCO,
+                    Alinha::Centro);
     e.tam = 0;
     e.senha[0] = 0;
     e.cursorVisivel = true;
     e.piscouEm = millis();
+    e.foco = Foco::Campo;
     desenharCampo(e);
-    e.botao = desenharBotao(e.fundo, idioma::T::Entrar);
+    texto::desenhar(e.fundo, Fonte::M12, idioma::tr(idioma::T::Ok), OK_X, OK_Y, cor::BRANCO);
+    texto::desenhar(e.fundo, Fonte::M12, idioma::tr(idioma::T::Sair), SAIR_X, SAIR_Y, cor::BRANCO);
+    desenharEnergia(e);
     e.modo = Modo::Senha;
 }
 
@@ -185,6 +205,7 @@ void limparSenha(Estado& e) {
 
 // Confere a senha. Errada: pop-up de erro, limpa o campo e redesenha a tela.
 bool tentarEntrar(Estado& e) {
+    if (e.tam == 0) return false;
     uint32_t espera = contas::esperaRestanteMs(e.conta);
     bool ok = espera == 0 && contas::conferirSenha(e.conta, e.senha);
     limparSenha(e);
@@ -195,24 +216,71 @@ bool tentarEntrar(Estado& e) {
     if (espera > 0) snprintf(m2, sizeof(m2), idioma::tr(idioma::T::TenteDeNovoEm), (int)((espera + 999) / 1000));
     snprintf(msg, sizeof(msg), "%s%s%s", idioma::tr(idioma::T::SenhaNaoConfere), m2[0] ? " " : "", m2);
     popup::mostrar(popup::Categoria::Erro, idioma::tr(idioma::T::SenhaIncorreta), msg);
-    desenharSenha(e, true);
+    desenharSenha(e);
     return false;
 }
 
+// O botão ⏻: o painel de energia. Só volta se a pessoa desistiu (aí redesenha a tela).
+void abrirEnergia(Estado& e) {
+    const tela_energia::Escolha esc = tela_energia::menu(e.escuro);
+    tela_energia::executar(esc, e.desbloqueio ? contas::conta(e.conta).id : nullptr);
+    if (e.modo == Modo::Escolha) {
+        desenharEscolha(e);
+    } else {
+        desenharSenha(e);
+        mudarFoco(e, Foco::Energia);
+        desenharCampo(e);
+    }
+}
+
 // O que a tela de senha faz com uma tecla.
-enum class Acao { Nada, Entrou, Voltar };
+enum class Acao { Nada, Entrou, Voltar, Sair };
 
 Acao tratarSenha(Estado& e, const teclado::Evento& ev) {
-    const bool podeVoltar = e.desbloqueio || contas::quantidade() > 1;
-    if ((ev.ehEsc() || ev.tecla == Tecla::Esquerda) && podeVoltar) {
+    if (ev.ehEsc()) {
         limparSenha(e);
         return Acao::Voltar;
     }
-    if (ev.tecla == Tecla::Enter) return tentarEntrar(e) ? Acao::Entrou : Acao::Nada;
+    if (ev.tecla == Tecla::Tab) {
+        const Foco prox = e.foco == Foco::Campo ? Foco::Ok : e.foco == Foco::Ok ? Foco::Sair
+                        : e.foco == Foco::Sair ? Foco::Energia : Foco::Campo;
+        mudarFoco(e, prox);
+        desenharCampo(e);
+        return Acao::Nada;
+    }
+    // Setas (com o Fn, porque a caixa de texto digita ; . , /).
+    if (ev.tecla == Tecla::Cima || ev.tecla == Tecla::Baixo || ev.tecla == Tecla::Esquerda ||
+        ev.tecla == Tecla::Direita) {
+        Foco f = e.foco;
+        const Tecla t = ev.tecla;
+        switch (e.foco) {
+            case Foco::Campo: f = t == Tecla::Direita ? Foco::Ok : t == Tecla::Baixo ? Foco::Sair : f; break;
+            case Foco::Ok:
+                f = (t == Tecla::Esquerda || t == Tecla::Cima) ? Foco::Campo : t == Tecla::Baixo ? Foco::Energia : f;
+                break;
+            case Foco::Sair: f = t == Tecla::Cima ? Foco::Campo : t == Tecla::Direita ? Foco::Energia : f; break;
+            case Foco::Energia: f = t == Tecla::Cima ? Foco::Ok : t == Tecla::Esquerda ? Foco::Sair : f; break;
+            default: break;
+        }
+        if (f != e.foco) {
+            mudarFoco(e, f);
+            desenharCampo(e);
+        }
+        return Acao::Nada;
+    }
+    if (ev.tecla == Tecla::Enter) {
+        switch (e.foco) {
+            case Foco::Sair: limparSenha(e); return Acao::Sair;
+            case Foco::Energia: abrirEnergia(e); return Acao::Nada;
+            default: return tentarEntrar(e) ? Acao::Entrou : Acao::Nada;
+        }
+    }
+    const bool digita = ev.tecla == Tecla::Caractere || ev.tecla == Tecla::Espaco;
+    if (e.foco != Foco::Campo && (digita || ev.tecla == Tecla::Del)) mudarFoco(e, Foco::Campo);
     if (ev.tecla == Tecla::Del) {
         if (e.tam > 0) e.senha[--e.tam] = 0;
         e.revelando = false;
-    } else if ((ev.tecla == Tecla::Caractere || ev.tecla == Tecla::Espaco) && e.tam < SENHA_MAX) {
+    } else if (digita && e.tam < SENHA_MAX) {
         e.senha[e.tam++] = ev.c;
         e.senha[e.tam] = 0;
         e.revelando = true;
@@ -236,18 +304,37 @@ void piscarCursor(Estado& e) {
     desenharCampo(e);
 }
 
+// Na escolha não há caixa de texto: as setas valem com ou sem o Fn.
+Tecla setaEscolha(const teclado::Evento& ev) {
+    if (ev.tecla != Tecla::Caractere) return ev.tecla;
+    switch (ev.c) {
+        case ';': case ':': return Tecla::Cima;
+        case '.': case '>': return Tecla::Baixo;
+        case ',': case '<': return Tecla::Esquerda;
+        case '/': case '?': return Tecla::Direita;
+        default: return Tecla::Nenhuma;
+    }
+}
+
+// "Sair" com a conta aberta: avisa que os programas serão fechados. true se aceitou.
+bool confirmarSair(Estado& e) {
+    if (popup::mostrar(popup::Categoria::Alerta, idioma::tr(idioma::T::Sair),
+                       idioma::tr(idioma::T::ProgramasFechados)) != popup::Escolha::Sim) {
+        desenharSenha(e);
+        return false;
+    }
+    tela_energia::fecharProgramas(contas::conta(e.conta).id);
+    return true;
+}
+
 }  // namespace
 
 int executar() {
     const int n = contas::quantidade();
     Estado e;
     e.conta = 0;
-    if (n == 1) {
-        if (!contas::conta(0).temSenha) return 0;  // uma conta sem senha: direto
-        desenharSenha(e, true);
-    } else {
-        desenharEscolha(e, true);
-    }
+    // Ao ligar e ao sair de uma conta: sempre a escolha de conta (2026-12-20).
+    desenharEscolha(e);
 
     for (;;) {
         sistema::tick();
@@ -255,17 +342,28 @@ int executar() {
         while (teclado::proximo(ev)) {
             if (ev.tipo != teclado::Tipo::Tecla) continue;  // atalhos com Opt: depois
             if (e.modo == Modo::Escolha) {
-                if (ev.tecla == Tecla::Esquerda || ev.tecla == Tecla::Direita) {
-                    e.conta = (e.conta + (ev.tecla == Tecla::Direita ? 1 : n - 1)) % n;
-                    desenharEscolha(e, true);  // muda o wallpaper: a tela inteira
-                } else if (ev.tecla == Tecla::Enter) {
-                    if (!contas::conta(e.conta).temSenha) return e.conta;
-                    desenharSenha(e, false);
+                const Tecla t = setaEscolha(ev);
+                if ((t == Tecla::Esquerda || t == Tecla::Direita) && e.foco == Foco::Conta && n > 1) {
+                    e.conta = (e.conta + (t == Tecla::Direita ? 1 : n - 1)) % n;
+                    desenharEscolha(e);  // muda o wallpaper: a tela inteira
+                } else if (t == Tecla::Tab) {
+                    mudarFoco(e, e.foco == Foco::Energia ? Foco::Conta : Foco::Energia);
+                } else if ((t == Tecla::Baixo || t == Tecla::Direita) && e.foco == Foco::Conta) {
+                    mudarFoco(e, Foco::Energia);
+                } else if ((t == Tecla::Cima || t == Tecla::Esquerda || ev.ehEsc()) && e.foco == Foco::Energia) {
+                    mudarFoco(e, Foco::Conta);
+                } else if (t == Tecla::Enter) {
+                    if (e.foco == Foco::Energia) abrirEnergia(e);
+                    else if (!contas::conta(e.conta).temSenha) return e.conta;
+                    else desenharSenha(e);
                 }
             } else {
                 Acao a = tratarSenha(e, ev);
                 if (a == Acao::Entrou) return e.conta;
-                if (a == Acao::Voltar) desenharEscolha(e, false);
+                if (a == Acao::Voltar || a == Acao::Sair) {
+                    e.foco = Foco::Conta;
+                    desenharEscolha(e);
+                }
             }
         }
         if (e.modo == Modo::Senha) piscarCursor(e);
@@ -276,7 +374,7 @@ Desbloqueio senhaDesbloqueio(int conta) {
     Estado e;
     e.conta = conta;
     e.desbloqueio = true;
-    desenharSenha(e, true);
+    desenharSenha(e);
     sistema::limparBloqueio();
     for (;;) {
         sistema::tick();
@@ -287,17 +385,16 @@ Desbloqueio senhaDesbloqueio(int conta) {
         }
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
-            if (ev.tipo == teclado::Tipo::Atalho && ev.tecla == Tecla::Esc) {
-                if (contas::quantidade() > 1) {
-                    limparSenha(e);
-                    return Desbloqueio::TrocarPerfil;
-                }
+            if (ev.tipo == teclado::Tipo::Atalho && ev.tecla == Tecla::Esc) {  // Opt + Esc = Sair
+                limparSenha(e);
+                if (confirmarSair(e)) return Desbloqueio::TrocarPerfil;
                 continue;
             }
             if (ev.tipo != teclado::Tipo::Tecla) continue;
             Acao a = tratarSenha(e, ev);
             if (a == Acao::Entrou) return Desbloqueio::Entrou;
             if (a == Acao::Voltar) return Desbloqueio::Voltou;
+            if (a == Acao::Sair && confirmarSair(e)) return Desbloqueio::TrocarPerfil;
         }
         piscarCursor(e);
     }

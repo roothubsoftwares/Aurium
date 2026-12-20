@@ -16,7 +16,7 @@ struct Conta {
     char id[24];      // identificador interno, sem espaço nem acento
     char nome[40];    // nome mostrado na tela (UTF-8)
     bool admin;
-    uint8_t avatar;   // 0 a 8 (desenhos padrão)
+    uint8_t avatar;   // 0 a 9 (desenhos padrão, ui/avatar.h)
     bool temSenha;
 };
 

@@ -110,18 +110,21 @@ void gerarId(const char* nome, char* id, size_t tam) {
     }
 }
 
+// Fotos padrão (ui/avatar.h): 10 desenhos, um para cada conta possível (2026-12-20).
+constexpr int NUM_AVATARES = 10;
+
 uint8_t sortearAvatar() {
-    bool usado[9] = {false};
-    int livres = 9;
+    bool usado[NUM_AVATARES] = {false};
+    int livres = NUM_AVATARES;
     for (int i = 0; i < g_n; i++) {
-        if (g_reg[i].c.avatar < 9 && !usado[g_reg[i].c.avatar]) {
+        if (g_reg[i].c.avatar < NUM_AVATARES && !usado[g_reg[i].c.avatar]) {
             usado[g_reg[i].c.avatar] = true;
             livres--;
         }
     }
-    if (livres == 0) return esp_random() % 9;  // com 10 contas, um se repete
+    if (livres == 0) return esp_random() % NUM_AVATARES;  // não acontece: 10 desenhos, 10 contas
     int escolha = esp_random() % livres;
-    for (int a = 0; a < 9; a++) {
+    for (int a = 0; a < NUM_AVATARES; a++) {
         if (!usado[a] && escolha-- == 0) return a;
     }
     return 0;

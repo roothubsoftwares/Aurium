@@ -1,0 +1,62 @@
+[
+ {
+  "n": 0,
+  "tipo": "menina",
+  "arquivo": "avatar0.png",
+  "url": "https://api.dicebear.com/9.x/lorelei/png?seed=95xteij4&size=40&hair=variant23&beardProbability=0&backgroundColor=fde68a"
+ },
+ {
+  "n": 1,
+  "tipo": "menina",
+  "arquivo": "avatar1.png",
+  "url": "https://api.dicebear.com/9.x/lorelei/png?seed=pg5ukt24&size=40&hair=variant35&beardProbability=0&backgroundColor=d1d4f9"
+ },
+ {
+  "n": 2,
+  "tipo": "menina",
+  "arquivo": "avatar2.png",
+  "url": "https://api.dicebear.com/9.x/lorelei/png?seed=i6bucut7&size=40&hair=variant15&beardProbability=0&backgroundColor=c1f0c1"
+ },
+ {
+  "n": 3,
+  "tipo": "menino",
+  "arquivo": "avatar3.png",
+  "url": "https://api.dicebear.com/9.x/lorelei/png?seed=b7iiwuzj&size=40&hair=variant07&earringsProbability=0&hairAccessoriesProbability=0&backgroundColor=c0aede"
+ },
+ {
+  "n": 4,
+  "tipo": "menino",
+  "arquivo": "avatar4.png",
+  "url": "https://api.dicebear.com/9.x/lorelei/png?seed=hws5yfb4&size=40&hair=variant04&earringsProbability=0&hairAccessoriesProbability=0&backgroundColor=b6e3f4"
+ },
+ {
+  "n": 5,
+  "tipo": "menino",
+  "arquivo": "avatar5.png",
+  "url": "https://api.dicebear.com/9.x/lorelei/png?seed=ev9y8spq&size=40&hair=variant02&earringsProbability=0&hairAccessoriesProbability=0&backgroundColor=a7f3d0"
+ },
+ {
+  "n": 6,
+  "tipo": "robo",
+  "arquivo": "avatar6.png",
+  "url": "https://api.dicebear.com/9.x/bottts/png?seed=a3vcry6j&size=40&backgroundColor=ffdfbf"
+ },
+ {
+  "n": 7,
+  "tipo": "robo",
+  "arquivo": "avatar7.png",
+  "url": "https://api.dicebear.com/9.x/bottts/png?seed=edm2y326&size=40&backgroundColor=ffd5dc"
+ },
+ {
+  "n": 8,
+  "tipo": "robo",
+  "arquivo": "avatar8.png",
+  "url": "https://api.dicebear.com/9.x/bottts/png?seed=carnhj4e&size=40&backgroundColor=bae6fd"
+ },
+ {
+  "n": 9,
+  "tipo": "robo",
+  "arquivo": "avatar9.png",
+  "url": "https://api.dicebear.com/9.x/bottts/png?seed=xnx3s3rn&size=40&backgroundColor=fbcfe8"
+ }
+]
