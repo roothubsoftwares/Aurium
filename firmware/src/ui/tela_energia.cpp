@@ -24,7 +24,7 @@ using teclado::Tecla;
 using texto::Fonte;
 
 // Painel (protótipo de 2026-12-20): x 136 a 239, a tela de trás escurecida 40%.
-constexpr int PAINEL_X = 136, TEXTO_X = 152, ITEM_Y0 = 6, PASSO = 19;
+constexpr int PAINEL_X = 136, ICONE_X = 150, TEXTO_X = 164, ITEM_Y0 = 6, PASSO = 19;
 // Tela de desligar: fundo #333333, letreiro e mensagem em #999999.
 constexpr uint16_t COR_FUNDO = 0x3186, COR_TEXTO = 0x9CD3;
 constexpr int LETREIRO_Y = 59, MSG_Y = 116;
@@ -121,16 +121,18 @@ Escolha painel(bool escuro, bool comBloquear, int px, int py, int pw, bool escur
     const uint16_t corTexto = escuro ? 0xE73C : 0x3186;
     if (escurecerResto) escurecer(0, 0, px, t.height());
     t.fillRect(px, py, pw, t.height() - py, fundo);
-    const int textoX = px + (TEXTO_X - PAINEL_X), y0 = py + ITEM_Y0;
+    const int textoX = px + (TEXTO_X - PAINEL_X), iconeX = px + (ICONE_X - PAINEL_X), y0 = py + ITEM_Y0;
+    static const uint8_t* const ICONES[4] = {en_desligar, en_reiniciar, en_dormir, en_bloquear};
     const Escolha itens[4] = {Escolha::Desligar, Escolha::Reiniciar, Escolha::Dormir, Escolha::Bloquear};
     const int n = comBloquear ? 4 : 3;
     const Fundo f = Fundo::cor(fundo);
     int foco = 0;
     auto desenhar = [&](int i, bool emFoco) {
         const int y = y0 + i * PASSO;
-        t.fillRect(textoX - seletor::RECUO, y, px + pw - textoX + seletor::RECUO, PASSO - 1, fundo);
+        t.fillRect(iconeX - seletor::RECUO, y, px + pw - iconeX + seletor::RECUO, PASSO - 1, fundo);
+        icone_alfa::mascara(ICONES[i], 10, 10, iconeX, y + 1, corTexto, fundo);
         texto::desenhar(f, emFoco ? Fonte::M12 : Fonte::R12, rotulo(itens[i]), textoX, y, corTexto);
-        seletor::desenhar(textoX, y, Fonte::R12, emFoco, fundo);
+        seletor::desenhar(iconeX, y, Fonte::R12, emFoco, fundo);
     };
     for (int i = 0; i < n; i++) desenhar(i, i == foco);
     Serial.println("[energia] menu");

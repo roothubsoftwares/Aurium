@@ -22,6 +22,7 @@ const Par PARES[] = {
     {"remote", ic_remote, ic_remote_p, ic_remote_20},
     {"configuracoes", ic_config, ic_config_p, ic_config_20},
     {"loja", ic_loja, ic_loja_p, ic_loja_20},
+    {"editor", ic_editor, ic_editor_p, ic_editor_20},
 };
 const Par* achar(const char* id) {
     for (const Par& p : PARES)

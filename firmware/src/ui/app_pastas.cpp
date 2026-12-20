@@ -660,7 +660,7 @@ void sairSelecao(Estado& e) {
     for (int i = 0; i < g_n; i++) g_itens[i].marcado = false;
 }
 
-void guardar(Estado& e, bool mover) {
+void guardar(Estado& e, bool mover, bool avisar = true) {
     int idx[MAX_ITENS];
     const int n = alvos(e, idx);
     if (!n) return;
@@ -673,6 +673,7 @@ void guardar(Estado& e, bool mover) {
     strlcpy(g_clip.pasta, e.caminho, sizeof(g_clip.pasta));
     strlcpy(g_clip.conta, config::idConta(), sizeof(g_clip.conta));
     sairSelecao(e);
+    if (!avisar) return;
     popup::mostrar(popup::Categoria::Info, mover ? L("Mover", "Move", "Mover") : L("Copiar", "Copy", "Copiar"),
                    e.lixeira ? L("Abra a pasta de destino nos Arquivos e escolha Colar no menu de opções.",
                                  "Open the destination folder in Files and choose Paste in the options menu.",
@@ -942,8 +943,31 @@ void detalhes(Estado& e) {
 
 // --- Menu ⋮ (protótipo de 2026-12-20) -------------------------------------------------------
 // Painel à direita (x 136 a 239) com a janela atrás escurecida; 6 itens por tela, rola.
-enum class Acao : int8_t { Nenhuma = -1, Colar, NovaPasta, Selecionar, Mover, Excluir, Copiar, Renomear, Atalho, Detalhes, Restaurar };
-constexpr int MENU_X = 136, MENU_TEXTO_X = 152, MENU_CY0 = 26, MENU_PASSO = 19, MENU_LINHAS = 6;
+enum class Acao : int8_t {
+    Nenhuma = -1, Colar, NovaPasta, Selecionar, SelecionarTudo, Mover, Excluir, Recortar, Copiar, Renomear, Atalho,
+    Detalhes, Restaurar, ExcluirDefinitivo
+};
+// Ícone de 10 px em x 150 (como no painel de energia) e o texto em x 164.
+constexpr int MENU_X = 136, MENU_ICONE_X = 150, MENU_TEXTO_X = 164, MENU_CY0 = 26, MENU_PASSO = 19, MENU_LINHAS = 6;
+
+const uint8_t* iconeAcao(Acao a, const Estado& e) {
+    switch (a) {
+        case Acao::Colar: return mn_colar;
+        case Acao::NovaPasta: return mn_nova_pasta;
+        case Acao::Selecionar: return e.selecionando ? mn_desselecionar : mn_selecionar;
+        case Acao::SelecionarTudo: return mn_selecionar_tudo;
+        case Acao::Mover: return mn_mover;
+        case Acao::Excluir: return mn_excluir;
+        case Acao::Recortar: return mn_recortar;
+        case Acao::Copiar: return mn_copiar;
+        case Acao::Renomear: return mn_renomear;
+        case Acao::Atalho: return mn_atalho;
+        case Acao::Detalhes: return mn_detalhes;
+        case Acao::Restaurar: return mn_restaurar;
+        case Acao::ExcluirDefinitivo: return mn_excluir_def;
+        default: return nullptr;
+    }
+}
 
 const char* nomeAcao(Acao a, const Estado& e) {
     switch (a) {
@@ -951,8 +975,11 @@ const char* nomeAcao(Acao a, const Estado& e) {
         case Acao::NovaPasta: return L("Nova pasta", "New folder", "Nueva carpeta");
         case Acao::Selecionar: return e.selecionando ? L("Sair da seleção", "Stop selecting", "Salir de la selección")
                                                      : L("Selecionar", "Select", "Seleccionar");
+        case Acao::SelecionarTudo: return L("Selecionar tudo", "Select all", "Seleccionar todo");
         case Acao::Mover: return L("Mover", "Move", "Mover");
         case Acao::Excluir: return L("Excluir", "Delete", "Eliminar");
+        case Acao::Recortar: return L("Recortar", "Cut", "Cortar");
+        case Acao::ExcluirDefinitivo: return L("Excluir definitivo", "Delete forever", "Eliminar definitivamente");
         case Acao::Copiar: return L("Copiar", "Copy", "Copiar");
         case Acao::Renomear: return L("Renomear", "Rename", "Renombrar");
         case Acao::Atalho: return L("Adicionar à tela inicial", "Add to home screen", "Añadir a inicio");
@@ -969,8 +996,10 @@ bool acaoAtiva(Acao a, const Estado& e) {
     switch (a) {
         case Acao::Colar: return aqui;
         case Acao::NovaPasta: return aqui;
-        case Acao::Selecionar: return e.caminho[0] && g_n;
-        case Acao::Mover: case Acao::Excluir: return n && aqui;
+        case Acao::Selecionar: return (e.lixeira || e.caminho[0]) && g_n;
+        case Acao::SelecionarTudo: return (e.lixeira || e.caminho[0]) && g_n;
+        case Acao::Mover: case Acao::Excluir: case Acao::Recortar: return n && aqui;
+        case Acao::ExcluirDefinitivo: return n > 0;
         case Acao::Renomear: return n == 1 && aqui;
         case Acao::Copiar: return n > 0;
         case Acao::Atalho: return n == 1;
@@ -982,20 +1011,23 @@ bool acaoAtiva(Acao a, const Estado& e) {
 
 // curto: só as ações de um item (a Lixeira, com Enter ou Opt num item).
 Acao menu(Estado& e, bool curto) {
-    Acao itens[10];
+    Acao itens[14];
     int n = 0;
     if (e.lixeira) {
-        itens[n++] = Acao::Excluir;
-        if (!curto) itens[n++] = Acao::Selecionar;
+        itens[n++] = Acao::ExcluirDefinitivo;
+        if (!curto) {
+            itens[n++] = Acao::Selecionar;
+            itens[n++] = Acao::SelecionarTudo;
+        }
         itens[n++] = Acao::Restaurar;
         itens[n++] = Acao::Mover;
     } else {
         if (g_clip.n && !strcmp(g_clip.conta, config::idConta())) itens[n++] = Acao::Colar;
-        for (Acao a : {Acao::NovaPasta, Acao::Selecionar, Acao::Mover, Acao::Excluir, Acao::Copiar, Acao::Renomear,
-                       Acao::Atalho, Acao::Detalhes})
+        for (Acao a : {Acao::NovaPasta, Acao::Selecionar, Acao::SelecionarTudo, Acao::Mover, Acao::Excluir,
+                       Acao::Recortar, Acao::Copiar, Acao::Renomear, Acao::Atalho, Acao::Detalhes})
             itens[n++] = a;
     }
-    bool ativo[10];
+    bool ativo[14];
     int foco = -1;
     for (int i = 0; i < n; i++) {
         ativo[i] = acaoAtiva(itens[i], e);
@@ -1012,9 +1044,11 @@ Acao menu(Estado& e, bool curto) {
             const int i = topo + l, cy = MENU_CY0 + l * MENU_PASSO;
             char buf[48];
             cortar(Fonte::R12, nomeAcao(itens[i], e), buf, sizeof(buf), 240 - MENU_TEXTO_X - 2);
-            texto::desenhar(Fundo::cor(corFundo()), i == foco ? Fonte::M12 : Fonte::R12, buf, MENU_TEXTO_X, cy - 7,
-                            ativo[i] ? corTexto() : corApagada());
-            if (i == foco) seletor::desenharEm(MENU_TEXTO_X, cy, true, corFundo());
+            const uint16_t c = ativo[i] ? corTexto() : corApagada();
+            if (const uint8_t* ic = iconeAcao(itens[i], e))
+                icone_alfa::mascara(ic, 10, 10, MENU_ICONE_X, cy - 5, c, corFundo());
+            texto::desenhar(Fundo::cor(corFundo()), i == foco ? Fonte::M12 : Fonte::R12, buf, MENU_TEXTO_X, cy - 7, c);
+            if (i == foco) seletor::desenharEm(MENU_ICONE_X, cy, true, corFundo());
         }
     };
     desenhar();
@@ -1060,8 +1094,15 @@ void executarMenu(Estado& e, bool curto = false) {
                 e.zona = Zona::Lista;
             }
             break;
+        case Acao::SelecionarTudo:
+            e.selecionando = true;
+            e.zona = Zona::Lista;
+            for (int i = 0; i < g_n; i++) g_itens[i].marcado = true;
+            break;
         case Acao::Mover: guardar(e, true); break;
+        case Acao::Recortar: guardar(e, true, false); break;  // como o Ctrl + X: guarda sem o aviso
         case Acao::Copiar: guardar(e, false); break;
+        case Acao::ExcluirDefinitivo: excluir(e); break;
         case Acao::Excluir:
             if (e.lixeira) excluir(e);  // na Lixeira, apaga de vez
             else paraLixeira(e);

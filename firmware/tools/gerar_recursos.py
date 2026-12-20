@@ -76,11 +76,13 @@ ICONES_ALFA = [
     # Configurações e Loja (2026-12-20)
     ("ic_config", "settings.png"), ("ic_config_p", "settings9.png"),
     ("ic_loja", "shop.png"), ("ic_loja_p", "shop9.png"),
+    ("ic_editor", "TextEditor.png"), ("ic_editor_p", "TextEditor9.png"),  # editor de texto (2026-12-20)
     # lista de apps do menu do Launcher (2026-12-20): os de 36 px reduzidos para 20
     ("ic_meu_m5_20", "MyPC.png", (20, 20)), ("ic_terminal_20", "Terminal.png", (20, 20)),
     ("ic_lixeira_20", "TrashClean.png", (20, 20)), ("ic_lixeira_cheia_20", "TrashFull.png", (20, 20)),
     ("ic_arquivos_20", "folderfull.png", (20, 20)), ("ic_remote_20", "AuriumRemote.png", (20, 20)),
     ("ic_config_20", "settings.png", (20, 20)), ("ic_loja_20", "shop.png", (20, 20)),
+    ("ic_editor_20", "TextEditor.png", (20, 20)),
 ]
 
 
@@ -124,6 +126,17 @@ MASCARAS = [
     ("ic_energia", "power.svg", (12, 12)),
     # Menu do Launcher (Material Symbols preenchidos, 2026-12-20)
     ("lan_apps", "launcher/apps.svg", (12, 12)),
+    # painel de energia (2026-12-20)
+    ("en_desligar", "power.svg", (10, 10)), ("en_reiniciar", "refresh.svg", (10, 10)),
+    ("en_dormir", "bedtime.svg", (10, 10)), ("en_bloquear", "lock.svg", (10, 10)),
+    # menu ⋮ das pastas e da Lixeira (2026-12-20)
+    ("mn_colar", "menu/content_paste.svg", (10, 10)), ("mn_nova_pasta", "create_new_folder.svg", (10, 10)),
+    ("mn_selecionar", "select.svg", (10, 10)), ("mn_desselecionar", "menu/deselect.svg", (10, 10)),
+    ("mn_selecionar_tudo", "select_all.svg", (10, 10)), ("mn_mover", "drag_pan.svg", (10, 10)),
+    ("mn_excluir", "delete.svg", (10, 10)), ("mn_excluir_def", "delete_forever.svg", (10, 10)),
+    ("mn_recortar", "content_cut.svg", (10, 10)), ("mn_copiar", "copy.svg", (10, 10)),
+    ("mn_renomear", "edit_line.svg", (10, 10)), ("mn_atalho", "menu/add_to_home_screen.svg", (10, 10)),
+    ("mn_detalhes", "menu/info_menu.svg", (10, 10)), ("mn_restaurar", "undo.svg", (10, 10)),
     ("lan_notificacoes", "launcher/chat_bubble.svg", (12, 12)),
     ("lan_brilho", "launcher/brightness_5.svg", (12, 12)),
     ("lan_volume", "launcher/volume_up.svg", (12, 12)),
