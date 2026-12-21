@@ -1,8 +1,12 @@
 #include "app_configuracoes.h"
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <Preferences.h>
 #include <SD.h>
+#include "../core/drives.h"
+#include "../core/ota.h"
+#include "../core/assinatura.h"
 #include <functional>
 #include "esp_task_wdt.h"
 #include "../core/apps.h"
@@ -13,14 +17,20 @@
 #include "../core/idioma.h"
 #include "../core/relogio.h"
 #include "../core/sistema.h"
+#include "../core/tarefas.h"
 #include "../core/wifi.h"
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
+#include "app_pastas.h"
 #include "barra.h"
+#include "fundo.h"
 #include "campo.h"
+#include "icone_alfa.h"
+#include "icones_apps.h"
 #include "popup.h"
 #include "seletor.h"
 #include "texto.h"
+#include "../recursos/gerado/recursos.h"
 
 namespace configuracoes {
 
@@ -43,13 +53,15 @@ const char* L(const char* pt, const char* en, const char* es) {
     }
 }
 
-// Cores (seção 9, "Layout e controles"), pelo tema da conta.
-constexpr uint16_t AZUL = 0x0476;   // #008EB5
+// Cores pelo tema da conta, as da janela de pastas (protótipo de 2026-12-20). A chave, o ✓
+// e as barras usam a cor padrão (seletor::cor), que a conta pode trocar.
 constexpr uint16_t CINZA = 0xA514;  // #A1A1A1
 bool escuro() { return config::conta().temaEscuro; }
-uint16_t corFundo() { return escuro() ? 0x3186 : 0xE73C; }
+uint16_t corFundo() { return escuro() ? 0x3186 : 0xFFFF; }
 uint16_t corTexto() { return escuro() ? 0xE73C : 0x3186; }
 uint16_t corValor() { return escuro() ? 0xA514 : 0x83EF; }
+uint16_t corLinha() { return escuro() ? 0x7BEF : 0x9CD3; }
+uint16_t corDestaque() { return seletor::cor(); }
 Fundo fundoTela() { return Fundo::cor(corFundo()); }
 
 int g_conta = 0;
@@ -58,8 +70,27 @@ Saida g_saida = Saida::Fechar;
 
 const contas::Conta& eu() { return contas::conta(g_conta); }
 
-// Espera a próxima tecla normal. Trata os atalhos do sistema e o bloqueio por tempo.
-// Devolve false quando o app tem de fechar (g_sair).
+// Numa caixa de texto as teclas ; . , / digitam; fora delas são as setas, com ou sem o
+// Fn (como na área de trabalho, 2026-12-20).
+int g_digitando = 0;
+struct Digitando {
+    Digitando() { g_digitando++; }
+    ~Digitando() { g_digitando--; }
+};
+
+void setasSemFn(teclado::Evento& ev) {
+    if (g_digitando || ev.tecla != Tecla::Caractere) return;
+    switch (ev.c) {
+        case ';': case ':': ev.tecla = Tecla::Cima; break;
+        case '.': case '>': ev.tecla = Tecla::Baixo; break;
+        case ',': case '<': ev.tecla = Tecla::Esquerda; break;
+        case '/': case '?': ev.tecla = Tecla::Direita; break;
+    }
+}
+
+// Espera a próxima tecla normal. Trata os atalhos do sistema. O bloqueio (tempo sem uso
+// ou Opt + L) abre por cima desta tela e volta para ela (sistema::tick); só a troca de
+// perfil fecha as Configurações. Devolve false quando o app tem de fechar (g_sair).
 bool esperar(teclado::Evento& ev, const std::function<void()>& enquanto = nullptr) {
     for (;;) {
         if (g_sair) return false;
@@ -73,23 +104,73 @@ bool esperar(teclado::Evento& ev, const std::function<void()>& enquanto = nullpt
         if (enquanto) enquanto();
         while (teclado::proximo(ev)) {
             if (ev.tipo == teclado::Tipo::Atalho) {
-                if (ev.c == 'l') { g_sair = true; g_saida = Saida::Bloquear; return false; }
-                if (ev.c == 'h' || ev.c == 'q') { g_sair = true; g_saida = Saida::Fechar; return false; }
+                if (ev.c == 'l') sistema::pedirBloqueio();
+                if (ev.c == 'h') { g_sair = true; g_saida = Saida::Minimizar; return false; }
+                if (ev.c == 'q') { g_sair = true; g_saida = Saida::Fechar; return false; }
                 continue;
             }
-            if (ev.tipo == teclado::Tipo::Tecla) return true;
+            if (ev.tipo == teclado::Tipo::Tecla) { setasSemFn(ev); return true; }
         }
     }
 }
 
 bool voltar(const teclado::Evento& ev) { return ev.ehEsc() || ev.tecla == Tecla::Del; }
 
+// --- Cabeçalho (protótipo de 2026-12-20): o caminho ("Configurações/Wi-Fi") e a busca,
+// como na janela de pastas, com Minimizar e Fechar na barra superior.
+constexpr int CAB_Y = 15, LINHA_Y = 29, CAMINHO_X = 5, SEP_X = 225, BUSCA_X = 226;
+constexpr int TRILHA_MAX = 6;
+char g_trilha[TRILHA_MAX][40];
+int g_nTrilha = 0;
+
+void desenharCaminho() {
+    char c[200];
+    strlcpy(c, L("Configurações", "Settings", "Ajustes"), sizeof(c));
+    for (int i = 0; i < g_nTrilha; i++) { strlcat(c, "/", sizeof(c)); strlcat(c, g_trilha[i], sizeof(c)); }
+    // Não coube: o começo vira "…/" e fica o fim do caminho.
+    const int larg = SEP_X - 3 - CAMINHO_X;
+    const char* p = c;
+    char curto[204];
+    while (texto::largura(Fonte::R12, p) > larg) {
+        const char* b = strchr(p + 1, '/');
+        if (!b) break;
+        p = b + 1;
+        snprintf(curto, sizeof(curto), "…/%s", p);
+        if (texto::largura(Fonte::R12, curto) <= larg) { p = curto; break; }
+    }
+    hal::tela().fillRect(0, CAB_Y, SEP_X, LINHA_Y - CAB_Y, corFundo());
+    texto::desenhar(fundoTela(), Fonte::R12, p, CAMINHO_X, CAB_Y, corTexto());
+    // O fundo do texto (com o "ç" e o "g" embaixo) pode passar da faixa: a linha volta.
+    hal::tela().drawFastHLine(0, LINHA_Y, SEP_X, corLinha());
+}
+
+void desenharCabecalho() {
+    auto& t = hal::tela();
+    t.fillRect(0, CAB_Y, 240, LINHA_Y - CAB_Y, corFundo());
+    t.drawFastVLine(SEP_X, CAB_Y, LINHA_Y - CAB_Y, corLinha());
+    icone_alfa::mascara(jan_buscar, 14, 14, BUSCA_X, CAB_Y, corTexto(), corFundo());
+    t.drawFastHLine(0, LINHA_Y, 240, corLinha());
+    desenharCaminho();
+}
+
 void limparTela() {
-    hal::tela().fillRect(0, 15, 240, 120, corFundo());
+    hal::tela().fillRect(0, CAB_Y, 240, 135 - CAB_Y, corFundo());
+    desenharCabecalho();
     barra::desenhar();
 }
 
-void titulo(const char* t) { texto::desenhar(fundoTela(), Fonte::R18, t, 10, 20, corTexto()); }
+// O nome da tela entra no caminho: se já está nele, o caminho volta até ele (a tela de
+// cima voltou); senão, é uma tela nova embaixo da última. nullptr = o menu principal.
+void titulo(const char* t) {
+    if (!t) g_nTrilha = 0;
+    else {
+        int k = 0;
+        while (k < g_nTrilha && strcmp(g_trilha[k], t)) k++;
+        if (k < g_nTrilha) g_nTrilha = k + 1;
+        else if (g_nTrilha < TRILHA_MAX) strlcpy(g_trilha[g_nTrilha++], t, sizeof(g_trilha[0]));
+    }
+    desenharCaminho();
+}
 
 // Texto cortado com "…" para caber em 'largura'.
 void cortar(Fonte f, const char* in, char* out, size_t tam, int largura) {
@@ -123,6 +204,9 @@ struct Linha {
     int8_t chave = -1;    // -1 sem chave; 0 desligada; 1 ligada
     bool marcado = false; // ✓ (tela de escolha)
     bool status = false;  // texto informativo, não dá para selecionar
+    bool secao = false;   // título de uma parte da tela ("Redes disponíveis"), em x 8
+    bool compacta = false; // linha de 12 px, em Roboto 12 (as redes do Wi-Fi)
+    const uint8_t* icone = nullptr;  // 9x9, antes do texto (menu principal)
 };
 
 constexpr int MAX_LINHAS = 40;
@@ -138,60 +222,171 @@ Linha& add(const char* rotulo, const char* valor = "", int8_t chave = -1) {
     l.chave = chave;
     return l;
 }
+Linha& secao(const char* rotulo) { Linha& l = add(rotulo); l.secao = true; l.status = true; return l; }
 
 struct Rolagem { int foco = 0, topo = 0; };
 
-constexpr int TOPO_MENU[4] = {22, 48, 74, 100};  // menu principal: Roboto 18
-constexpr int TOPO_SUB[4] = {45, 64, 83, 102};   // submenu: Roboto 14
+// Medidas do protótipo de 2026-12-20 (Roboto Medium 12): menu principal com o seletor em
+// x 11, o ícone de 9 px em x 23 e o texto em x 36, 19 px entre as linhas; submenus com o
+// texto em x 23 e 18 px; títulos de parte em x 8; linhas compactas de 12 px em x 24.
+constexpr int LISTA_Y_MENU = 34, LISTA_Y_SUB = 37;
+constexpr int ICONE_TAM = 9, ICONE_X = 23, TEXTO_ICONE_X = 36, TEXTO_X = 23, SECAO_X = 8;
+constexpr int SELETOR_X = 20;  // o seletor fica em x 11 a 15 (desenharEm recua 9 px)
+// Submenu com ícone (o Wi-Fi e as redes, protótipo de 2026-12-20): seletor em x 8, ícone em
+// x 20 e o texto em x 32 (as redes, em x 33).
+constexpr int SUB_SELETOR_X = 17, SUB_ICONE_X = 20, SUB_TEXTO_X = 32, SUB_COMPACTA_X = 33;
+constexpr int FIM_X = 228;     // onde terminam a chave, o ✓ e o valor
+
+int alturaLinha(const Linha& l, bool principal) {
+    if (l.compacta) return 12;
+    if (l.secao) return 17;
+    return principal ? 19 : 18;
+}
 
 void desenharChave(int cy, bool ligada) {
     auto& t = hal::tela();
-    t.fillRoundRect(208, cy - 6, 22, 12, 6, ligada ? AZUL : CINZA);
-    t.fillCircle(ligada ? 224 : 214, cy, 4, 0xFFFF);
+    t.fillRoundRect(FIM_X - 16, cy - 4, 16, 8, 4, ligada ? corDestaque() : CINZA);
+    t.fillCircle(ligada ? FIM_X - 5 : FIM_X - 12, cy, 2, 0xFFFF);
 }
 
 void desenharCheck(int cy) {
     auto& t = hal::tela();
     for (int d = 0; d < 2; d++) {  // duas linhas de 2 px
-        t.drawLine(219, cy + d, 222, cy + 3 + d, AZUL);
-        t.drawLine(222, cy + 3 + d, 229, cy - 4 + d, AZUL);
+        t.drawLine(FIM_X - 10, cy + d, FIM_X - 7, cy + 3 + d, corDestaque());
+        t.drawLine(FIM_X - 7, cy + 3 + d, FIM_X, cy - 4 + d, corDestaque());
     }
 }
 
-int ultimoSelecionavel() {
-    int u = g_n - 1;
-    while (u > 0 && g_l[u].status) u--;
-    return u;
+bool selecionavel(int i) { return i >= 0 && i < g_n && !g_l[i].status; }
+int primeiroSelecionavel() { for (int i = 0; i < g_n; i++) if (selecionavel(i)) return i; return 0; }
+int ultimoSelecionavel() { for (int i = g_n - 1; i >= 0; i--) if (selecionavel(i)) return i; return 0; }
+int vizinho(int i, int d) {
+    for (int k = i + d; k >= 0 && k < g_n; k += d) if (selecionavel(k)) return k;
+    return i;
+}
+
+// Põe o foco à vista: o topo sobe até ele ou desce até a linha dele caber.
+void rolarAteFoco(Rolagem& r, bool principal) {
+    const int y0 = principal ? LISTA_Y_MENU : LISTA_Y_SUB;
+    if (r.foco < r.topo) r.topo = r.foco;
+    // Um título de parte logo acima do foco aparece junto.
+    if (r.topo == r.foco && r.topo > 0 && g_l[r.topo - 1].secao) r.topo--;
+    for (;;) {
+        int y = y0;
+        for (int i = r.topo; i < r.foco; i++) y += alturaLinha(g_l[i], principal);
+        if (y + alturaLinha(g_l[r.foco], principal) <= 135 || r.topo >= r.foco) break;
+        r.topo++;
+    }
 }
 
 void desenharLinhas(Rolagem& r, bool principal) {
-    const int* tops = principal ? TOPO_MENU : TOPO_SUB;
-    const Fonte f = principal ? Fonte::R18 : Fonte::R14;
-    hal::tela().fillRect(0, tops[0] - 3, 240, 135 - (tops[0] - 3), corFundo());
-    if (r.foco < r.topo) r.topo = r.foco;
-    if (r.foco >= r.topo + 4) r.topo = r.foco - 3;
+    const int y0 = principal ? LISTA_Y_MENU : LISTA_Y_SUB;
+    hal::tela().fillRect(0, LINHA_Y + 1, 240, 135 - LINHA_Y - 1, corFundo());
+    // Foco fora da lista (-1, na busca ou na barra): a rolagem fica onde estava. Antes o
+    // topo ia para -1 e a lista lia g_l[-1] (travava na Bateria, 2026-12-20).
+    if (g_n && r.foco >= 0) rolarAteFoco(r, principal);
+    if (r.topo < 0) r.topo = 0;
     const Fundo fd = fundoTela();
-    for (int v = 0; v < 4; v++) {
-        int i = r.topo + v;
-        if (i >= g_n) break;
+    int y = y0;
+    for (int i = r.topo; i < g_n; i++) {
         const Linha& l = g_l[i];
-        const int t = tops[v];
-        const int cy = principal ? t + 9 : t + 8;
-        int fimRotulo = 230;
-        if (l.chave >= 0) fimRotulo = 200;
-        else if (l.marcado) fimRotulo = 212;
+        const int h = alturaLinha(l, principal);
+        if (y + h > 135 + 3) break;
+        const Fonte f = l.compacta ? Fonte::R12 : Fonte::M12;
+        const int cy = y + 7;
+        int x = l.secao ? SECAO_X : l.compacta ? SUB_COMPACTA_X : l.icone ? TEXTO_ICONE_X : TEXTO_X;
+        int xIcone = ICONE_X;
+        if (!principal && l.icone) { xIcone = SUB_ICONE_X; x = l.compacta ? SUB_COMPACTA_X : SUB_TEXTO_X; }
+        int fimRotulo = FIM_X;
+        if (l.chave >= 0) fimRotulo = FIM_X - 22;
+        else if (l.marcado) fimRotulo = FIM_X - 14;
         else if (l.valor[0]) fimRotulo = 150;
         char buf[64];
-        cortar(f, l.rotulo, buf, sizeof(buf), fimRotulo - 24);
-        texto::Caixa cx = texto::desenhar(fd, f, buf, 24, t, l.status ? corValor() : corTexto());
+        if (l.icone) icone_alfa::mascara(l.icone, ICONE_TAM, ICONE_TAM, xIcone, l.compacta ? y + 2 : y + 3, corTexto(), corFundo());
+        cortar(f, l.rotulo, buf, sizeof(buf), fimRotulo - x);
+        texto::Caixa cx = texto::desenhar(fd, f, buf, x, y, l.status && !l.secao ? corValor() : corTexto());
         if (l.chave >= 0) desenharChave(cy, l.chave);
         else if (l.marcado) desenharCheck(cy);
         else if (l.valor[0]) {
-            cortar(Fonte::R14, l.valor, buf, sizeof(buf), 230 - (cx.x + cx.w + 8));
-            texto::desenhar(fd, Fonte::R14, buf, 230, principal ? t + 2 : t, corValor(), Alinha::Direita);
+            cortar(Fonte::R12, l.valor, buf, sizeof(buf), FIM_X - (cx.x + cx.w + 8));
+            texto::desenhar(fd, Fonte::R12, buf, FIM_X, y, corValor(), Alinha::Direita);
         }
-        if (i == r.foco) seletor::desenhar(24, t, f, true, corFundo());
+        if (i == r.foco && selecionavel(i))
+            seletor::desenhar(principal ? SELETOR_X : SUB_SELETOR_X, y, f, true, corFundo());
+        y += h;
     }
+}
+
+// Onde está o foco: na lista, na busca ou nos botões Minimizar e Fechar da barra.
+enum class Zona : uint8_t { Lista, Buscar, Minimizar, Fechar };
+
+void focoZona(Zona z, bool ativo) {
+    if (z == Zona::Buscar) hal::tela().drawRect(BUSCA_X, CAB_Y, 13, 14, ativo ? corDestaque() : corFundo());
+    if (z == Zona::Minimizar || z == Zona::Fechar) {
+        barra::Foco f;
+        if (ativo) f.item = z == Zona::Minimizar ? barra::Item::Minimizar : barra::Item::Fechar;
+        barra::definirFoco(f);
+    }
+}
+
+void emBreveBusca() {
+    aviso(popup::Categoria::Info, L("Localizar", "Search", "Buscar"), idioma::tr(idioma::T::EmBreve));
+}
+
+// --- A faixa da janela (2026-12-20): a 🔍, o Minimizar e o Fechar, iguais em todas as telas
+// das Configurações. Cada tela cuida só do conteúdo dela; quando o foco sai dele (▲ no topo
+// ou o Tab depois do último item), chama janelaEntrar e passa as teclas para janelaTecla até
+// ela devolver Tela.
+//   🔍: ▲ vai ao _; ▼, ◀ ou Esc voltam para a tela; Enter mostra "Em breve" (layout depois).
+//   _ e X: ◀ e ▶ passam entre eles; ▼ ou Esc voltam à 🔍; Enter minimiza ou fecha.
+//   Tab: 🔍 → _ → X → a tela.
+enum class RJanela : uint8_t { Fica, Tela, Sair };
+
+void janelaMudar(Zona& z, Zona nova) {
+    if (nova == z) return;
+    focoZona(z, false);
+    z = nova;
+    focoZona(z, true);
+}
+
+void janelaEntrar(Zona& z, Zona nova = Zona::Buscar) { janelaMudar(z, nova); }
+
+// 'redesenhar' refaz a tela inteira depois do pop-up da busca (sem o seletor da tela).
+RJanela janelaTecla(Zona& z, const teclado::Evento& ev, const std::function<void()>& redesenhar) {
+    const Tecla t = ev.tecla;
+    if (t == Tecla::Tab) {
+        if (z == Zona::Buscar) janelaMudar(z, Zona::Minimizar);
+        else if (z == Zona::Minimizar) janelaMudar(z, Zona::Fechar);
+        else { janelaMudar(z, Zona::Lista); return RJanela::Tela; }
+        return RJanela::Fica;
+    }
+    switch (z) {
+        case Zona::Buscar:
+            if (t == Tecla::Cima) janelaMudar(z, Zona::Minimizar);
+            else if (t == Tecla::Baixo || t == Tecla::Esquerda || voltar(ev)) { janelaMudar(z, Zona::Lista); return RJanela::Tela; }
+            else if (t == Tecla::Enter) {
+                emBreveBusca();
+                if (g_sair) return RJanela::Sair;
+                redesenhar();
+                focoZona(z, true);
+            }
+            break;
+        case Zona::Minimizar:
+        case Zona::Fechar:
+            if (t == Tecla::Esquerda) janelaMudar(z, Zona::Minimizar);
+            else if (t == Tecla::Direita) janelaMudar(z, Zona::Fechar);
+            else if (t == Tecla::Baixo || voltar(ev)) janelaMudar(z, Zona::Buscar);
+            else if (t == Tecla::Enter) {
+                g_saida = z == Zona::Fechar ? Saida::Fechar : Saida::Minimizar;
+                g_sair = true;
+                focoZona(z, false);
+                z = Zona::Lista;
+                return RJanela::Sair;
+            }
+            break;
+        case Zona::Lista: return RJanela::Tela;
+    }
+    return RJanela::Fica;
 }
 
 // Mostra a lista g_l. Devolve o índice escolhido com Enter, -1 com Esc/Del e -2 ao sair.
@@ -199,24 +394,55 @@ void desenharLinhas(Rolagem& r, bool principal) {
 int lista(const char* tit, Rolagem& r, bool principal = false,
           const std::function<bool()>& atualizar = nullptr) {
     limparTela();
-    if (tit) titulo(tit);
-    if (r.foco > ultimoSelecionavel()) r.foco = ultimoSelecionavel();
-    if (r.foco < 0) r.foco = 0;
+    titulo(tit);
+    if (!selecionavel(r.foco)) r.foco = r.foco > ultimoSelecionavel() ? ultimoSelecionavel() : vizinho(r.foco, 1);
+    if (!selecionavel(r.foco)) r.foco = primeiroSelecionavel();
     desenharLinhas(r, principal);
+    Zona z = Zona::Lista;
+    // Redesenha a lista com o seletor só quando o foco está nela.
+    auto redesenhar = [&] {
+        if (z == Zona::Lista) { desenharLinhas(r, principal); return; }
+        const int f = r.foco;
+        r.foco = -1;
+        desenharLinhas(r, principal);
+        r.foco = f;
+    };
     for (;;) {
         teclado::Evento ev;
         bool ok = esperar(ev, [&] {
             if (atualizar && atualizar()) {
-                if (r.foco > ultimoSelecionavel()) r.foco = ultimoSelecionavel();
-                desenharLinhas(r, principal);
+                if (!selecionavel(r.foco)) r.foco = primeiroSelecionavel();
+                redesenhar();
             }
         });
-        if (!ok) return -2;
+        if (!ok) { focoZona(z, false); return -2; }
+        const Tecla t = ev.tecla;
+        if (z != Zona::Lista) {
+            auto refazer = [&] { limparTela(); titulo(tit); redesenhar(); };
+            const RJanela rj = janelaTecla(z, ev, refazer);
+            if (rj == RJanela::Sair) return -2;
+            if (rj == RJanela::Tela) redesenhar();  // o seletor volta para a lista
+            continue;
+        }
+        if (t == Tecla::Tab || (t == Tecla::Cima && (!g_n || vizinho(r.foco, -1) == r.foco))) {
+            // Sai da lista para a faixa da janela: o seletor some antes.
+            z = Zona::Buscar;
+            redesenhar();
+            z = Zona::Lista;
+            janelaEntrar(z);
+            continue;
+        }
         if (voltar(ev)) return -1;
-        if (g_n == 0) continue;
-        if (ev.tecla == Tecla::Cima && r.foco > 0) { r.foco--; desenharLinhas(r, principal); }
-        else if (ev.tecla == Tecla::Baixo && r.foco < ultimoSelecionavel()) { r.foco++; desenharLinhas(r, principal); }
-        else if (ev.tecla == Tecla::Enter && !g_l[r.foco].status) return r.foco;
+        if (!g_n) continue;
+        if (t == Tecla::Cima) {
+            r.foco = vizinho(r.foco, -1);
+            desenharLinhas(r, principal);
+        } else if (t == Tecla::Baixo) {
+            const int n = vizinho(r.foco, 1);
+            if (n != r.foco) { r.foco = n; desenharLinhas(r, principal); }
+        } else if (t == Tecla::Enter && selecionavel(r.foco)) {
+            return r.foco;
+        }
     }
 }
 
@@ -237,19 +463,27 @@ void barraValor(const char* tit, uint8_t& valor, int minimo, const std::function
     auto desenhar = [&] {
         auto& t = hal::tela();
         t.fillRect(20, 70, 200, 8, CINZA);
-        t.fillRect(20, 70, 200 * valor / 100, 8, AZUL);
+        t.fillRect(20, 70, 200 * valor / 100, 8, corDestaque());
         char v[8];
         snprintf(v, sizeof(v), "%d%%", valor);
         cx = texto::trocar(fundoTela(), cx, Fonte::R18, v, 120, 88, corTexto(), Alinha::Centro);
     };
     desenhar();
+    Zona jz = Zona::Lista;
     for (;;) {
         teclado::Evento ev;
         if (!esperar(ev)) break;
+        if (jz != Zona::Lista) {
+            const RJanela rj = janelaTecla(jz, ev, [&] { limparTela(); titulo(tit); cx = texto::Caixa(); desenhar(); });
+            if (rj == RJanela::Sair) break;
+            continue;
+        }
+        // ◀ / ▶ mudam o valor; ▲ e o Tab sobem para a faixa da janela (2026-12-20).
+        if (ev.tecla == Tecla::Cima || ev.tecla == Tecla::Tab) { janelaEntrar(jz); continue; }
         if (voltar(ev) || ev.tecla == Tecla::Enter) break;
         int novo = valor;
-        if (ev.tecla == Tecla::Cima || ev.tecla == Tecla::Direita) novo += 10;
-        else if (ev.tecla == Tecla::Baixo || ev.tecla == Tecla::Esquerda) novo -= 10;
+        if (ev.tecla == Tecla::Direita) novo += 10;
+        else if (ev.tecla == Tecla::Esquerda) novo -= 10;
         else continue;
         novo = constrain(novo, minimo, 100);
         if (novo == valor) continue;
@@ -278,9 +512,22 @@ bool pedirTexto(const char* tit, const char* rotulo, char* destino, int max, boo
     titulo(tit);
     campo::desenharCampo(c);
     if (dica) texto::desenhar(fundoTela(), Fonte::R12, dica, 120, 96, corValor(), Alinha::Centro);
+    Digitando dg;
+    Zona jz = Zona::Lista;
     for (;;) {
         teclado::Evento ev;
-        if (!esperar(ev, [&] { campo::piscar(c); })) { c.limpar(); return false; }
+        if (!esperar(ev, [&] { if (jz == Zona::Lista) campo::piscar(c); })) { c.limpar(); return false; }
+        if (jz != Zona::Lista) {
+            const RJanela rj = janelaTecla(jz, ev, [&] {
+                limparTela(); titulo(tit); campo::desenharCampo(c);
+                if (dica) texto::desenhar(fundoTela(), Fonte::R12, dica, 120, 96, corValor(), Alinha::Centro);
+            });
+            if (rj == RJanela::Sair) { g_digitando++; c.limpar(); return false; }
+            if (rj == RJanela::Tela) g_digitando++;  // de volta à caixa: as letras digitam de novo
+            continue;
+        }
+        // Fn + ▲ ou o Tab sobem para a faixa da janela; lá as setas valem sem o Fn.
+        if (ev.tecla == Tecla::Cima || ev.tecla == Tecla::Tab) { g_digitando--; janelaEntrar(jz); continue; }
         if (ev.ehEsc()) { c.limpar(); return false; }
         if (ev.tecla == Tecla::Enter) {
             if (c.tam == 0 && !vazioOk) continue;
@@ -430,21 +677,65 @@ bool conectarRede(const char* ssid, const char* senha) {
     return true;
 }
 
-void redesDisponiveis() {
-    const char* tit = L("Redes disponíveis", "Available networks", "Redes disponibles");
-    wifi::iniciarBusca();
+// Pede a senha da rede (o último caractere fica visível por 2 s, como no setup) e conecta.
+// true se conectou.
+bool conectarEscolhida(const wifi::Rede& n) {
+    if (n.aberta) return conectarRede(n.ssid, nullptr);
+    char senha[65] = "";
+    campo::Campo c;
+    c.rotulo = idioma::tr(idioma::T::Senha);
+    c.max = 63;
+    c.mascara = true;
+    c.revelar = true;
+    c.y = 55;
+    c.fundo = fundoTela();
+    c.corRotulo = corTexto();
+    limparTela();
+    titulo(n.ssid);
+    campo::desenharCampo(c);
+    bool enviar = false;
+    {
+        Digitando dg;
+        for (;;) {
+            teclado::Evento ev;
+            if (!esperar(ev, [&] { campo::piscar(c); })) break;
+            if (ev.ehEsc()) break;
+            if (ev.tecla == Tecla::Enter && c.tam > 0) { strlcpy(senha, c.buf, sizeof(senha)); enviar = true; break; }
+            campo::editar(c, ev);
+        }
+    }
+    c.limpar();
+    if (g_sair) return false;
+    const bool ok = enviar && conectarRede(n.ssid, senha);
+    memset(senha, 0, sizeof(senha));
+    return ok;
+}
+
+// Wi-Fi (protótipo de 2026-12-20): a chave e, com ele ligado, as redes disponíveis na mesma
+// tela. As redes salvas ficam só para o sistema (conectar sozinho), sem aparecer aqui.
+void itemWifi(const char* tit) {
     Rolagem r;
-    bool buscando = true;
+    config::Aparelho& a = config::aparelho();
+    bool buscando = false;
+    if (a.wifiLigado) { wifi::iniciarBusca(); buscando = true; }
+    constexpr int PRIMEIRA_REDE = 2;  // 0 = a chave, 1 = "Redes disponíveis"
     auto montar = [&] {
         novaLista();
+        add("Wi-Fi", "", a.wifiLigado).icone = cf_wifi;
+        if (!a.wifiLigado) return;
+        secao(L("Redes disponíveis", "Available networks", "Redes disponibles"));
+        const char* conectada = wifi::conectadaEm();
         for (int i = 0; i < wifi::quantidadeRedes(); i++) {
             const wifi::Rede& n = wifi::rede(i);
-            const char* conectada = wifi::conectadaEm();
-            add(n.ssid, conectada && !strcmp(conectada, n.ssid) ? L("Conectada", "Connected", "Conectada")
-                        : n.aberta ? L("Aberta", "Open", "Abierta") : "");
+            Linha& l = add(n.ssid, conectada && !strcmp(conectada, n.ssid) ? L("Conectada", "Connected", "Conectada") : "");
+            l.compacta = true;
+            // Força do sinal: 3 barras a partir de -60 dBm, 2 a partir de -75, senão 1.
+            l.icone = n.rssi >= -60 ? wf_sinal3 : n.rssi >= -75 ? wf_sinal2 : wf_sinal1;
         }
-        if (buscando) add(idioma::tr(idioma::T::BuscandoRedes)).status = true;
-        else if (g_n == 0) add(L("Nenhuma rede encontrada", "No networks found", "No se encontraron redes")).status = true;
+        Linha* st = nullptr;
+        if (buscando) st = &add(idioma::tr(idioma::T::BuscandoRedes));
+        else if (g_n == PRIMEIRA_REDE) st = &add(L("Nenhuma rede encontrada", "No networks found", "No se encontraron redes"));
+        if (st) { st->status = true; st->compacta = true; }
     };
     montar();
     for (;;) {
@@ -453,108 +744,26 @@ void redesDisponiveis() {
             return false;
         });
         if (e < 0) return;
-        if (e >= wifi::quantidadeRedes()) continue;
-        const wifi::Rede n = wifi::rede(e);
-        if (n.aberta) {
-            if (conectarRede(n.ssid, nullptr)) return;
-        } else {
-            char senha[65] = "";
-            // Como no setup: o último caractere fica visível por 2 s (seção 10, tela 3).
-            campo::Campo c;
-            c.rotulo = idioma::tr(idioma::T::Senha);
-            c.max = 63;
-            c.mascara = true;
-            c.revelar = true;
-            c.y = 55;
-            c.fundo = fundoTela();
-            c.corRotulo = corTexto();
-            limparTela();
-            titulo(n.ssid);
-            campo::desenharCampo(c);
-            bool enviar = false;
-            for (;;) {
-                teclado::Evento ev;
-                if (!esperar(ev, [&] { campo::piscar(c); })) break;
-                if (ev.ehEsc()) break;
-                if (ev.tecla == Tecla::Enter && c.tam > 0) { strlcpy(senha, c.buf, sizeof(senha)); enviar = true; break; }
-                campo::editar(c, ev);
-            }
-            c.limpar();
+        if (e == 0) {
+            a.wifiLigado = !a.wifiLigado;
+            config::salvar();
+            if (a.wifiLigado) { wifi::conectarSalvas(); wifi::iniciarBusca(); buscando = true; }
+            else { wifi::desligar(); buscando = false; }
+        } else if (e - PRIMEIRA_REDE < wifi::quantidadeRedes()) {
+            const wifi::Rede n = wifi::rede(e - PRIMEIRA_REDE);
+            conectarEscolhida(n);
             if (g_sair) return;
-            bool ok = enviar && conectarRede(n.ssid, senha);
-            memset(senha, 0, sizeof(senha));
-            if (ok) return;
         }
-        if (g_sair) return;
         montar();
     }
 }
 
-void redesSalvas() {
-    const char* tit = L("Redes salvas", "Saved networks", "Redes guardadas");
-    Rolagem r;
-    for (;;) {
-        novaLista();
-        char ssid[33];
-        for (int i = 0; wifi::redeSalva(i, ssid); i++) add(ssid);
-        if (g_n == 0) add(L("Nenhuma rede salva", "No saved networks", "No hay redes guardadas")).status = true;
-        int e = lista(tit, r);
-        if (e < 0 || !wifi::redeSalva(e, ssid)) return;
-        novaLista();
-        add(L("Esquecer", "Forget", "Olvidar"));
-        add(L("Subir", "Move up", "Subir"));
-        add(L("Descer", "Move down", "Bajar"));
-        Rolagem r2;
-        int a = lista(ssid, r2);
-        if (a == 0) {
-            if (popup::mostrar(popup::Categoria::Decisao, L("Esquecer a rede?", "Forget the network?", "¿Olvidar la red?"),
-                               ssid) == popup::Escolha::Sim)
-                wifi::esquecerRede(e);
-        } else if (a == 1 && e > 0) { wifi::moverRede(e, -1); r.foco = e - 1; }
-        else if (a == 2) { wifi::moverRede(e, +1); r.foco = e + 1; }
-        if (g_sair) return;
-    }
-}
-
-void itemWifi(const char* tit) {
-    Rolagem r;
-    config::Aparelho& a = config::aparelho();
-    for (;;) {
-        novaLista();
-        add("Wi-Fi", "", a.wifiLigado);
-        if (a.wifiLigado) {
-            const char* conectada = wifi::conectadaEm();
-            add(L("Redes disponíveis", "Available networks", "Redes disponibles"), conectada ? conectada : "");
-            char n[8];
-            snprintf(n, sizeof(n), "%d", wifi::redesSalvas());
-            add(L("Redes salvas", "Saved networks", "Redes guardadas"), n);
-        }
-        int e = lista(tit, r);
-        if (e < 0) return;
-        if (e == 0) {
-            a.wifiLigado = !a.wifiLigado;
-            config::salvar();
-            if (a.wifiLigado) wifi::conectarSalvas();
-            else wifi::desligar();
-        } else if (e == 1) redesDisponiveis();
-        else redesSalvas();
-        if (g_sair) return;
-    }
-}
-
 // ==========================================================================================
-// 9.3 Personalizar
+// 9.3 Personalizar (protótipos de 2026-12-20): Tela de fundo, Cores, Brilho, Tela de
+// bloqueio e Modo desenvolvedor
 // ==========================================================================================
 
 struct OpcaoCor { const char* nome[3]; int32_t cor; };
-const OpcaoCor FUNDOS[] = {
-    {{"Padrão", "Default", "Predeterminado"}, config::COR_PADRAO},
-    {{"Azul", "Blue", "Azul"}, 0x0476},
-    {{"Verde", "Green", "Verde"}, 0x2BE6},
-    {{"Roxo", "Purple", "Morado"}, 0x68D3},
-    {{"Grafite", "Graphite", "Grafito"}, 0x3186},
-    {{"Preto", "Black", "Negro"}, 0x0000},
-};
 const OpcaoCor BARRAS[] = {
     {{"Azul (padrão)", "Blue (default)", "Azul (predeterminado)"}, 0x0476},
     {{"Branco", "White", "Blanco"}, 0xFFFF},
@@ -579,45 +788,792 @@ int32_t escolherCor(const char* tit, const OpcaoCor* ops, int n, int32_t atual) 
     return e < 0 ? atual : ops[e].cor;
 }
 
-void itemPersonalizar(const char* tit) {
+uint16_t rgb565(uint32_t rgb) {
+    return (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
+}
+
+// As 18 cores sólidas do protótipo (6 x 3).
+const uint32_t CORES[18] = {
+    0xFF8C00, 0xD13438, 0xC30052, 0xBF0077, 0x881798, 0x744DA9,
+    0x10893E, 0x107C10, 0x018574, 0x2D7D9A, 0x0099BC, 0x3A96DD,
+    0x567C73, 0x7E735F, 0x4C4A48, 0x515C6B, 0x000000, 0xF2F2F2,
+};
+
+// Tela escura atrás de um painel: cada canal a 60% (a tela de trás escurecida 40%).
+void escurecerTela(int x, int y, int w, int h) {
+    auto& t = hal::tela();
+    constexpr int FAIXA = 8;
+    uint16_t* buf = (uint16_t*)malloc(w * FAIXA * 2);
+    if (!buf) return;
+    for (int yy = y; yy < y + h; yy += FAIXA) {
+        const int hh = (y + h - yy) < FAIXA ? (y + h - yy) : FAIXA;
+        t.readRect(x, yy, w, hh, buf);  // swap565
+        for (int i = 0; i < w * hh; i++) {
+            const uint16_t v = (buf[i] >> 8) | (buf[i] << 8);
+            const uint16_t r = ((v >> 11) * 3) / 5, g = (((v >> 5) & 63) * 3) / 5, b = ((v & 31) * 3) / 5;
+            const uint16_t o = (r << 11) | (g << 5) | b;
+            buf[i] = (o >> 8) | (o << 8);
+        }
+        t.pushImage(x, yy, w, hh, (const lgfx::swap565_t*)buf);
+    }
+    free(buf);
+}
+
+// --- Converter uma imagem do SD num wallpaper .raw -----------------------------------------
+
+// Largura e altura pelo cabeçalho do arquivo (PNG, JPEG ou BMP).
+bool tamanhoImagem(const char* caminho, int& w, int& h) {
+    File f = app_pastas::disco(caminho).open(app_pastas::caminhoNoDisco(caminho), FILE_READ);
+    if (!f) return false;
+    uint8_t c[26];
+    bool ok = false;
+    if (f.read(c, 26) == 26) {
+        if (c[0] == 0x89 && c[1] == 'P' && c[2] == 'N' && c[3] == 'G') {
+            w = (c[16] << 24) | (c[17] << 16) | (c[18] << 8) | c[19];
+            h = (c[20] << 24) | (c[21] << 16) | (c[22] << 8) | c[23];
+            ok = true;
+        } else if (c[0] == 'B' && c[1] == 'M') {
+            w = (int32_t)(c[18] | (c[19] << 8) | (c[20] << 16) | (c[21] << 24));
+            h = (int32_t)(c[22] | (c[23] << 8) | (c[24] << 16) | (c[25] << 24));
+            if (h < 0) h = -h;
+            ok = true;
+        } else if (c[0] == 0xFF && c[1] == 0xD8) {
+            // Anda pelos marcadores até o SOF (início do quadro), que tem o tamanho.
+            uint32_t pos = 2;
+            for (int k = 0; k < 64 && !ok; k++) {
+                uint8_t m[9];
+                f.seek(pos);
+                if (f.read(m, 4) != 4 || m[0] != 0xFF) break;
+                const uint8_t tipo = m[1];
+                const uint16_t len = (m[2] << 8) | m[3];
+                if (tipo >= 0xC0 && tipo <= 0xC3) {
+                    if (f.read(m, 5) != 5) break;
+                    h = (m[1] << 8) | m[2];
+                    w = (m[3] << 8) | m[4];
+                    ok = true;
+                }
+                pos += 2 + len;
+            }
+        }
+    }
+    f.close();
+    return ok && w > 0 && h > 0 && w <= 8192 && h <= 8192;
+}
+
+// Desenha a imagem cobrindo a tela inteira (corta as sobras, sem distorcer) e guarda o que
+// ficou na tela em 'destino', em faixas: a tela devolve os pixels (seção 5, "Pop-up"), então
+// não precisa de framebuffer. true se deu certo.
+bool converterImagem(const char* origem, const char* destino) {
+    int w = 0, h = 0;
+    if (!tamanhoImagem(origem, w, h)) return false;
+    const float s = fmaxf(240.0f / w, 135.0f / h);
+    auto& t = hal::tela();
+    t.fillScreen(0x0000);
+    const char* ext = strrchr(origem, '.');
+    bool ok = false;
+    const uint32_t t0 = millis();
+    if (ext && !strcasecmp(ext, ".png")) ok = t.drawPngFile(app_pastas::disco(origem), app_pastas::caminhoNoDisco(origem), 0, 0, 240, 135, 0, 0, s, s, lgfx::datum_t::middle_center);
+    else if (ext && !strcasecmp(ext, ".bmp")) ok = t.drawBmpFile(app_pastas::disco(origem), app_pastas::caminhoNoDisco(origem), 0, 0, 240, 135, 0, 0, s, s, lgfx::datum_t::middle_center);
+    else ok = t.drawJpgFile(app_pastas::disco(origem), app_pastas::caminhoNoDisco(origem), 0, 0, 240, 135, 0, 0, s, s, lgfx::datum_t::middle_center);
+    Serial.printf("[fundo] %dx%d escala %.3f: %s em %lu ms\n", w, h, s, ok ? "ok" : "FALHOU", millis() - t0);
+    if (!ok) return false;
+    char tmp[80];
+    snprintf(tmp, sizeof(tmp), "%s.part", destino);
+    constexpr int FAIXA = 8;
+    uint16_t* buf = (uint16_t*)malloc(240 * FAIXA * 2);
+    fs::FS& fsd = drives::de(destino);  // a imagem própria fica no C: (core/drives.h)
+    File f = fsd.open(tmp, FILE_WRITE);
+    ok = buf && f;
+    for (int y = 0; ok && y < 135; y += FAIXA) {
+        const int hh = 135 - y < FAIXA ? 135 - y : FAIXA;
+        t.readRect(0, y, 240, hh, buf);  // swap565 = a ordem do .raw
+        ok = f.write((const uint8_t*)buf, 240 * hh * 2) == (size_t)(240 * hh * 2);
+    }
+    if (f) f.close();
+    free(buf);
+    if (ok) {
+        if (drives::existe(destino)) fsd.remove(destino);
+        ok = fsd.rename(tmp, destino);
+    }
+    if (!ok) fsd.remove(tmp);
+    return ok;
+}
+
+// --- Escolha a cor (protótipo de 2026-12-20, com a matiz a mais) ----------------------------
+
+void hsvParaRgb(int h, int s, int v, uint8_t& r, uint8_t& g, uint8_t& b) {
+    h %= 360;
+    const int reg = h / 60, f = (h % 60) * 255 / 60;
+    const int p = v * (255 - s) / 255, q = v * (255 - s * f / 255) / 255, t = v * (255 - s * (255 - f) / 255) / 255;
+    switch (reg) {
+        case 0: r = v; g = t; b = p; break;
+        case 1: r = q; g = v; b = p; break;
+        case 2: r = p; g = v; b = t; break;
+        case 3: r = p; g = q; b = v; break;
+        case 4: r = t; g = p; b = v; break;
+        default: r = v; g = p; b = q; break;
+    }
+}
+
+void rgbParaHsv(uint8_t r, uint8_t g, uint8_t b, int& h, int& s, int& v) {
+    const int mx = max(r, max(g, b)), mn = min(r, min(g, b)), d = mx - mn;
+    v = mx;
+    s = mx ? d * 255 / mx : 0;
+    if (!d) { h = 0; return; }
+    if (mx == r) h = (60 * (g - b) / d + 360) % 360;
+    else if (mx == g) h = 60 * (b - r) / d + 120;
+    else h = 60 * (r - g) / d + 240;
+}
+
+// Devolve a cor escolhida (RGB565) ou -1 com Esc.
+int32_t escolhaDaCor(uint16_t inicial) {
+    constexpr int PREV_X = 10, PREV_Y = 37, PREV_W = 110, PREV_H = 65;
+    constexpr int HEX_X = 144, HEX_Y = 40, HEX_W = 84, HEX_H = 18;
+    constexpr int TRILHO_X = 144, TRILHO_W = 84, MATIZ_CY = 72, BRILHO_CY = 92;
+    constexpr int LINHA2_Y = 109, BOTAO_Y = 116, BOTAO_FIM = 230;
+    uint8_t r = ((inicial >> 11) & 31) * 255 / 31, g = ((inicial >> 5) & 63) * 255 / 63, b = (inicial & 31) * 255 / 31;
+    int H, S, V;
+    rgbParaHsv(r, g, b, H, S, V);
+    char hex[7];
+    snprintf(hex, sizeof(hex), "%02X%02X%02X", r, g, b);
+    int nHex = 6;
+    enum Foco { Hex, Matiz, Brilho, Botao, Nada } foco = Hex;  // Nada: na faixa da janela
+    Foco voltarPara = Hex;
+    Zona jz = Zona::Lista;
+    auto& tl = hal::tela();
+    auto cor24 = [&] { hsvParaRgb(H, S, V, r, g, b); };
+    auto c565 = [&] { return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)); };
+    auto desenharPrevia = [&] {
+        tl.fillRect(PREV_X, PREV_Y, PREV_W, PREV_H, c565());
+        tl.drawRect(PREV_X, PREV_Y, PREV_W, PREV_H, corLinha());
+    };
+    auto desenharHex = [&] {
+        tl.fillRect(HEX_X, HEX_Y, HEX_W, HEX_H, corFundo());
+        tl.drawRect(HEX_X, HEX_Y, HEX_W, HEX_H, corDestaque());
+        char t[8];
+        snprintf(t, sizeof(t), "#%.*s", nHex, hex);
+        texto::Caixa c = texto::desenhar(fundoTela(), Fonte::R12, t, HEX_X + 5, HEX_Y + 3, corTexto());
+        if (foco == Hex) tl.drawFastVLine(c.x + c.w + 1, HEX_Y + 4, 10, corTexto());  // cursor
+    };
+    auto desenharTrilho = [&](int cy, bool matiz) {
+        tl.fillRect(TRILHO_X - 5, cy - 5, TRILHO_W + 10, 11, corFundo());
+        uint8_t rr, gg, bb;
+        for (int i = 0; i < TRILHO_W; i++) {
+            if (matiz) hsvParaRgb(i * 359 / (TRILHO_W - 1), 255, 255, rr, gg, bb);
+            else hsvParaRgb(H, S, 255 - i * 255 / (TRILHO_W - 1), rr, gg, bb);  // da cor ao preto
+            tl.drawFastVLine(TRILHO_X + i, cy - 2, 4, ((rr & 0xF8) << 8) | ((gg & 0xFC) << 3) | (bb >> 3));
+        }
+        const int k = matiz ? H * (TRILHO_W - 1) / 359 : (255 - V) * (TRILHO_W - 1) / 255;
+        tl.fillCircle(TRILHO_X + k, cy, 4, corDestaque());
+        tl.drawCircle(TRILHO_X + k, cy, 4, 0xFFFF);
+    };
+    auto desenharBotao = [&] {
+        tl.fillRect(150, LINHA2_Y + 1, 90, 135 - LINHA2_Y - 1, corFundo());
+        texto::Caixa c = texto::desenhar(fundoTela(), Fonte::M12, L("Escolher", "Choose", "Elegir"), BOTAO_FIM, BOTAO_Y,
+                                         corDestaque(), Alinha::Direita);
+        if (foco == Botao) seletor::desenhar(c.x, BOTAO_Y, Fonte::M12, true, corFundo());
+    };
+    auto desenharSeletores = [&] {
+        seletor::desenharEm(HEX_X - 2, HEX_Y + HEX_H / 2, foco == Hex, corFundo());
+        seletor::desenharEm(TRILHO_X - 4, MATIZ_CY, foco == Matiz, corFundo());
+        seletor::desenharEm(TRILHO_X - 4, BRILHO_CY, foco == Brilho, corFundo());
+    };
+    auto tudo = [&] {
+        limparTela();
+        auto& t = hal::tela();
+        t.fillRect(0, CAB_Y, SEP_X, LINHA_Y - CAB_Y, corFundo());
+        texto::desenhar(fundoTela(), Fonte::R12, L("Escolha a cor", "Choose the color", "Elige el color"), CAMINHO_X, CAB_Y, corTexto());
+        t.drawFastHLine(0, LINHA_Y, SEP_X, corLinha());
+        desenharPrevia();
+        desenharHex();
+        desenharTrilho(MATIZ_CY, true);
+        desenharTrilho(BRILHO_CY, false);
+        t.drawFastHLine(0, LINHA2_Y, 240, corLinha());
+        desenharBotao();
+        desenharSeletores();
+    };
+    auto mudouCor = [&](bool deHex) {
+        if (!deHex) { cor24(); snprintf(hex, sizeof(hex), "%02X%02X%02X", r, g, b); nHex = 6; }
+        desenharPrevia();
+        desenharHex();
+        desenharTrilho(MATIZ_CY, true);
+        desenharTrilho(BRILHO_CY, false);
+        desenharSeletores();
+    };
+    tudo();
+    int32_t res = -1;
+    for (;;) {
+        teclado::Evento ev;
+        // Na caixa do código as letras digitam (as setas pedem o Fn).
+        if (foco == Hex) g_digitando++;
+        const bool ok = esperar(ev);
+        if (foco == Hex) g_digitando--;
+        if (!ok) break;
+        const Tecla t = ev.tecla;
+        const Foco antes = foco;
+        if (jz != Zona::Lista) {
+            const RJanela rj = janelaTecla(jz, ev, tudo);
+            if (rj == RJanela::Sair) break;
+            if (rj == RJanela::Tela) {
+                foco = t == Tecla::Tab ? Hex : voltarPara;
+                desenharHex(); desenharBotao(); desenharSeletores();
+            }
+            continue;
+        }
+        auto paraJanela = [&] {
+            voltarPara = foco;
+            foco = Nada;
+            desenharHex(); desenharBotao(); desenharSeletores();
+            janelaEntrar(jz);
+        };
+        if (ev.ehEsc()) break;
+        if (t == Tecla::Tab) {
+            if (foco == Botao) { paraJanela(); continue; }
+            foco = (Foco)(foco + 1);
+        } else if (foco == Hex && t == Tecla::Cima) {
+            paraJanela();
+            continue;
+        } else if (foco == Hex) {
+            if (t == Tecla::Caractere && isxdigit((unsigned char)ev.c) && nHex < 6) {
+                hex[nHex++] = (char)toupper(ev.c);
+                hex[nHex] = 0;
+                if (nHex == 6) {
+                    const uint32_t v = strtoul(hex, nullptr, 16);
+                    r = v >> 16; g = (v >> 8) & 255; b = v & 255;
+                    rgbParaHsv(r, g, b, H, S, V);
+                    mudouCor(true);
+                } else desenharHex();
+            } else if (t == Tecla::Del) {
+                if (nHex > 0) hex[--nHex] = 0;
+                desenharHex();
+            } else if (t == Tecla::Enter || t == Tecla::Baixo) {
+                if (nHex < 6) { snprintf(hex, sizeof(hex), "%02X%02X%02X", r, g, b); nHex = 6; }
+                foco = t == Tecla::Enter ? Botao : Matiz;
+            } else if (t == Tecla::Direita) foco = Matiz;
+        } else if (foco == Matiz || foco == Brilho) {
+            if (voltar(ev)) break;
+            if (t == Tecla::Cima) foco = foco == Matiz ? Hex : Matiz;
+            else if (t == Tecla::Baixo) foco = foco == Matiz ? Brilho : Botao;
+            else if (t == Tecla::Esquerda || t == Tecla::Direita) {
+                const int d = t == Tecla::Direita ? 1 : -1;
+                if (foco == Matiz) H = (H + d * 6 + 360) % 360;
+                else V = constrain(V - d * 12, 0, 255);  // → vai para o preto
+                if (foco == Brilho && S == 0 && V == 0) { /* preto puro */ }
+                mudouCor(false);
+            } else if (t == Tecla::Enter) foco = Botao;
+        } else {  // Botao
+            if (voltar(ev)) break;
+            if (t == Tecla::Enter) { res = c565(); break; }
+            if (t == Tecla::Cima || t == Tecla::Esquerda) foco = Brilho;
+        }
+        if (foco != antes) { desenharHex(); desenharBotao(); desenharSeletores(); }
+    }
+    return res;
+}
+
+// --- Tela de fundo (área de trabalho ou bloqueio) -------------------------------------------
+
+constexpr int TF_TIT_Y = 34, TF_ICONE_X = 20, TF_TEXTO_X = 32, TF_SELETOR_X = 17;
+constexpr int MINI_X0 = 37, MINI_PASSO_X = 47, MINI_Y0 = 49, MINI_PASSO_Y = 31;
+constexpr int COR_X0 = 37, COR_PASSO_X = 29, COR_Y0 = 48, COR_PASSO_Y = 22, COR_TAM = 12;
+constexpr int TF_ESC_Y = 118;
+
+// Painel ⋮ à direita (protótipo): Imagem e Cor sólida. Devolve 0, 1 ou -1.
+int painelModo(bool cor) {
+    constexpr int PX = 113, ICONE_X = 131, TEXTO_X = 141;
+    escurecerTela(0, 0, PX, 135);
+    auto& t = hal::tela();
+    int foco = cor ? 1 : 0;
+    auto desenhar = [&] {
+        t.fillRect(PX, 0, 240 - PX, 135, corFundo());
+        const uint8_t* ic[2] = {ps_imagem, ps_cores};
+        const char* nm[2] = {L("Imagem", "Picture", "Imagen"), L("Cor sólida", "Solid color", "Color sólido")};
+        for (int i = 0; i < 2; i++) {
+            const int y = 6 + i * 19;
+            icone_alfa::mascara(ic[i], 9, 9, ICONE_X, y + 3, corTexto(), corFundo());
+            texto::desenhar(fundoTela(), i == foco ? Fonte::M12 : Fonte::R12, nm[i], TEXTO_X, y, corTexto());
+            if (i == foco) seletor::desenharEm(ICONE_X, y + 7, true, corFundo());
+        }
+    };
+    desenhar();
+    for (;;) {
+        teclado::Evento ev;
+        if (!esperar(ev)) return -1;
+        if (voltar(ev) || ev.tecla == Tecla::Esquerda) return -1;
+        if (ev.tecla == Tecla::Enter) return foco;
+        if (ev.tecla == Tecla::Cima || ev.tecla == Tecla::Baixo || ev.tecla == Tecla::Tab) { foco ^= 1; desenhar(); }
+    }
+}
+
+void telaFundo(const char* tit, bool bloqueio) {
+    config::Conta& c = config::conta();
+    int32_t& pref = bloqueio ? c.fundoBloqueio : c.fundoArea;
+    bool modoCor = pref >= 0;
+    // Foco: -1 = a linha do título (com o ⋮), 0.. = a grade, 100 = Escolher.
+    // NADA: o foco está na faixa da janela (🔍, _ ou X; ver janelaTecla).
+    constexpr int NADA = -5, TITULO = -1, ESCOLHER = 100;
+    int foco = TITULO, voltarPara = TITULO;
+    Zona jz = Zona::Lista;
+    auto& t = hal::tela();
+    auto nGrade = [&] { return modoCor ? 18 : fundo::N_WALLPAPERS; };
+    auto colunas = [&] { return modoCor ? 6 : 3; };
+    auto atual = [&]() -> int {  // o item da grade que está valendo
+        if (modoCor) { for (int i = 0; i < 18; i++) if (pref >= 0 && rgb565(CORES[i]) == pref) return i; return -1; }
+        int img = fundo::imagemDaPref(pref);
+        if (pref == config::COR_PADRAO) img = bloqueio ? 1 : 0;
+        return img;
+    };
+    auto celula = [&](int i, int& x, int& y, int& w, int& h) {
+        const int col = i % colunas(), lin = i / colunas();
+        if (modoCor) { x = COR_X0 + col * COR_PASSO_X; y = COR_Y0 + lin * COR_PASSO_Y; w = h = COR_TAM; }
+        else { x = MINI_X0 + col * MINI_PASSO_X; y = MINI_Y0 + lin * MINI_PASSO_Y; w = fundo::MINI_L; h = fundo::MINI_A; }
+    };
+    auto desenharCelula = [&](int i) {
+        int x, y, w, h;
+        celula(i, x, y, w, h);
+        const bool emFoco = i == foco, valendo = i == atual();
+        if (modoCor) {
+            // O seletor fica antes da cor em foco.
+            seletor::desenharEm(x, y + h / 2, emFoco, corFundo());
+            t.fillRect(x - 2, y - 2, w + 4, h + 4, corFundo());
+            t.fillRect(x, y, w, h, rgb565(CORES[i]));
+            if (CORES[i] == 0xF2F2F2 || (escuro() && CORES[i] == 0)) t.drawRect(x, y, w, h, corLinha());
+            if (valendo) t.drawRect(x - 2, y - 2, w + 4, h + 4, corTexto());
+        } else {
+            t.fillRect(x - 2, y - 2, w + 4, h + 4, corFundo());
+            t.pushImage(x, y, w, h, (const lgfx::swap565_t*)fundo::miniatura(i));
+            // Em foco: contorno de 2 px na cor de destaque; a que vale: 1 px na cor do texto.
+            if (emFoco) { t.drawRect(x - 2, y - 2, w + 4, h + 4, corDestaque()); t.drawRect(x - 1, y - 1, w + 2, h + 2, corDestaque()); }
+            else if (valendo) t.drawRect(x - 1, y - 1, w + 2, h + 2, corTexto());
+        }
+    };
+    auto desenharTitulo = [&] {
+        t.fillRect(0, TF_TIT_Y - 1, 240, 15, corFundo());
+        icone_alfa::mascara(modoCor ? ps_cores : ps_imagem, 9, 9, TF_ICONE_X, TF_TIT_Y + 3, corTexto(), corFundo());
+        texto::desenhar(fundoTela(), Fonte::M12, modoCor ? L("Cor sólida", "Solid color", "Color sólido")
+                                                         : L("Imagem de fundo", "Background picture", "Imagen de fondo"),
+                        TF_TEXTO_X, TF_TIT_Y, corTexto());
+        // ▼ de lista suspensa na ponta direita da linha (protótipo; Enter abre Imagem / Cor sólida).
+        t.fillTriangle(227, TF_TIT_Y + 4, 233, TF_TIT_Y + 4, 230, TF_TIT_Y + 8, corTexto());
+        if (foco == TITULO) seletor::desenhar(TF_SELETOR_X, TF_TIT_Y, Fonte::M12, true, corFundo());
+    };
+    auto desenharEscolher = [&] {
+        t.fillRect(0, TF_ESC_Y - 2, 240, 135 - TF_ESC_Y + 2, corFundo());
+        icone_alfa::mascara(ps_escolher, 9, 9, TF_ICONE_X, TF_ESC_Y + 3, corTexto(), corFundo());
+        texto::desenhar(fundoTela(), Fonte::M12, L("Escolher", "Choose", "Elegir"), TF_TEXTO_X, TF_ESC_Y, corTexto());
+        if (foco == ESCOLHER) seletor::desenhar(TF_SELETOR_X, TF_ESC_Y, Fonte::M12, true, corFundo());
+    };
+    auto tudo = [&] {
+        limparTela();
+        titulo(tit);
+        desenharTitulo();
+        for (int i = 0; i < nGrade(); i++) desenharCelula(i);
+        desenharEscolher();
+    };
+    auto aplicar = [&](int32_t nova) {
+        const int antes = atual();
+        pref = nova;
+        config::salvarConta();
+        if (antes >= 0) desenharCelula(antes);
+        if (atual() >= 0) desenharCelula(atual());
+    };
+    auto trocarFoco = [&](int novo) {
+        const int velho = foco;
+        foco = novo;
+        if (velho == TITULO || novo == TITULO) desenharTitulo();
+        if (velho == ESCOLHER || novo == ESCOLHER) desenharEscolher();
+        if (velho >= 0 && velho < ESCOLHER) desenharCelula(velho);
+        if (novo >= 0 && novo < ESCOLHER) desenharCelula(novo);
+    };
+    auto paraJanela = [&](Zona z) {  // o seletor da tela some e o foco vai para a faixa
+        voltarPara = foco;
+        trocarFoco(NADA);
+        janelaEntrar(jz, z);
+    };
+    tudo();
+    for (;;) {
+        teclado::Evento ev;
+        if (!esperar(ev)) return;
+        const Tecla k = ev.tecla;
+        if (jz != Zona::Lista) {
+            const RJanela rj = janelaTecla(jz, ev, tudo);
+            if (rj == RJanela::Sair) return;
+            if (rj == RJanela::Tela) trocarFoco(k == Tecla::Tab ? TITULO : voltarPara);
+            continue;
+        }
+        if (voltar(ev)) return;
+        const int n = nGrade(), cols = colunas();
+        if (k == Tecla::Tab) {
+            if (foco == ESCOLHER) paraJanela(Zona::Buscar);
+            else trocarFoco(foco == TITULO ? 0 : ESCOLHER);
+        } else if (foco == TITULO) {
+            if (k == Tecla::Baixo) trocarFoco(0);
+            else if (k == Tecla::Direita) paraJanela(Zona::Buscar);
+            else if (k == Tecla::Cima) paraJanela(Zona::Minimizar);
+            else if (k == Tecla::Enter) {
+                const int m = painelModo(modoCor);
+                if (m >= 0 && (m == 1) != modoCor) { modoCor = m == 1; }
+                tudo();
+            }
+        } else if (foco == ESCOLHER) {
+            if (k == Tecla::Cima) trocarFoco(n - 1 - (n - 1) % cols);
+            else if (k == Tecla::Enter) {
+                if (modoCor) {
+                    const int32_t novaCor = escolhaDaCor(pref >= 0 ? (uint16_t)pref : corDestaque());
+                    if (novaCor >= 0) { pref = novaCor; config::salvarConta(); }
+                } else {
+                    char origem[160], destino[80];
+                    if (app_pastas::escolherImagem(origem, sizeof(origem))) {
+                        fundo::caminhoProprio(config::idConta(), bloqueio, destino, sizeof(destino));
+                        char pasta[64];
+                        snprintf(pasta, sizeof(pasta), "/usuarios/%s/config", config::idConta());
+                        arquivos::criarPastas(pasta);
+                        if (converterImagem(origem, destino)) {
+                            pref = fundo::PREF_PROPRIA;
+                            config::salvarConta();
+                            barra::desenhar();
+                            delay(1200);  // a imagem fica um pouco na tela
+                        } else {
+                            barra::desenhar();
+                            aviso(popup::Categoria::Erro, L("Imagem", "Picture", "Imagen"),
+                                  L("Não foi possível usar esta imagem.", "This picture could not be used.",
+                                    "No se pudo usar esta imagen."));
+                        }
+                    }
+                }
+                if (g_sair) return;
+                tudo();
+            }
+        } else {
+            const int col = foco % cols;
+            if (k == Tecla::Esquerda && foco > 0) trocarFoco(foco - 1);
+            else if (k == Tecla::Direita && foco + 1 < n) trocarFoco(foco + 1);
+            else if (k == Tecla::Cima) trocarFoco(foco >= cols ? foco - cols : TITULO);
+            else if (k == Tecla::Baixo) trocarFoco(foco + cols < n ? foco + cols : ESCOLHER);
+            else if (k == Tecla::Enter) aplicar(modoCor ? (int32_t)rgb565(CORES[foco]) : fundo::prefImagem(foco));
+            (void)col;
+        }
+        if (g_sair) return;
+    }
+}
+
+void alternarDesenvolvedor() {
+    config::Aparelho& a = config::aparelho();
+    if (!a.modoDesenvolvedor &&
+        popup::mostrar(popup::Categoria::Alerta, L("Modo desenvolvedor", "Developer mode", "Modo desarrollador"),
+                       L("Permite instalar apps não assinados neste aparelho.",
+                         "Allows installing unsigned apps on this device.",
+                         "Permite instalar apps sin firma en este equipo.")) != popup::Escolha::Sim)
+        return;
+    a.modoDesenvolvedor = !a.modoDesenvolvedor;
+    config::salvar();
+}
+
+void itemCores(const char* tit) {
     Rolagem r;
     config::Conta& c = config::conta();
-    constexpr int NF = sizeof(FUNDOS) / sizeof(FUNDOS[0]), NB = sizeof(BARRAS) / sizeof(BARRAS[0]);
+    constexpr int NB = sizeof(BARRAS) / sizeof(BARRAS[0]);
     for (;;) {
-        const char* fArea = L("Fundo da área de trabalho", "Desktop background", "Fondo del escritorio");
-        const char* fBloq = L("Wallpaper de bloqueio", "Lock screen wallpaper", "Fondo de bloqueo");
         const char* fBarra = L("Cor da barra superior", "Top bar color", "Color de la barra");
         novaLista();
-        add(fArea, nomeCor(FUNDOS, NF, c.fundoArea));
-        add(fBloq, nomeCor(FUNDOS, NF, c.fundoBloqueio));
-        add(L("Porcentagem da bateria", "Battery percentage", "Porcentaje de batería"), "", c.porcentagem);
         add(L("Tema escuro", "Dark theme", "Tema oscuro"), "", c.temaEscuro);
         add(fBarra, nomeCor(BARRAS, NB, c.corBarra));
         int e = lista(tit, r);
         if (e < 0) return;
-        switch (e) {
-            case 0: c.fundoArea = escolherCor(fArea, FUNDOS, NF, c.fundoArea); break;
-            case 1: c.fundoBloqueio = escolherCor(fBloq, FUNDOS, NF, c.fundoBloqueio); break;
-            case 2: c.porcentagem = !c.porcentagem; break;
-            case 3: c.temaEscuro = !c.temaEscuro; break;
-            case 4: c.corBarra = (uint16_t)escolherCor(fBarra, BARRAS, NB, c.corBarra); break;
-        }
+        if (e == 0) c.temaEscuro = !c.temaEscuro;
+        else c.corBarra = (uint16_t)escolherCor(fBarra, BARRAS, NB, c.corBarra);
         config::salvarConta();
         if (g_sair) return;
     }
 }
 
+void itemPersonalizar(const char* tit) {
+    Rolagem r;
+    config::Aparelho& a = config::aparelho();
+    for (;;) {
+        const char* fundoT = L("Tela de fundo", "Background", "Fondo de pantalla");
+        const char* cores = L("Cores", "Colors", "Colores");
+        const char* brilho = L("Brilho", "Brightness", "Brillo");
+        const char* bloq = L("Tela de bloqueio", "Lock screen", "Pantalla de bloqueo");
+        const char* dev = L("Modo desenvolvedor", "Developer mode", "Modo desarrollador");
+        novaLista();
+        add(fundoT).icone = ps_imagem;
+        add(cores).icone = ps_cores;
+        add(brilho).icone = ps_brilho;
+        add(bloq).icone = ps_bloqueio;
+        if (eu().admin) add(dev, "", a.modoDesenvolvedor).icone = ps_dev;  // só administrador (9.13)
+        int e = lista(tit, r);
+        if (e < 0) return;
+        switch (e) {
+            case 0: telaFundo(fundoT, false); break;
+            case 1: itemCores(cores); break;
+            case 2: barraValor(brilho, a.brilho, 10, [](uint8_t v) { sistema::definirBrilho(v * 255 / 100); }); break;
+            case 3: telaFundo(bloq, true); break;
+            case 4: alternarDesenvolvedor(); break;
+        }
+        if (g_sair) return;
+    }
+}
+
 // ==========================================================================================
-// 9.4 Aplicativos
+// Bateria (2026-12-20): a carga, a porcentagem na barra e a saúde da bateria (9.12)
 // ==========================================================================================
+
+void itemBateria(const char* tit) {
+    Rolagem r;
+    config::Conta& c = config::conta();
+    config::Aparelho& a = config::aparelho();
+    for (;;) {
+        char carga[8] = "--";
+        const int pct = hal::bateriaPorcento();
+        if (pct >= 0) snprintf(carga, sizeof(carga), "%d%%", pct);
+        novaLista();
+        add(L("Carga", "Charge", "Carga"), carga).status = true;
+        add(L("Porcentagem na barra", "Percentage in the bar", "Porcentaje en la barra"), "", c.porcentagem);
+        // Só um administrador muda; os outros veem o estado (9.12).
+        Linha& sb = add(L("Saúde da bateria", "Battery health", "Salud de la batería"), "", a.saudeBateria);
+        if (!eu().admin) sb.status = true;
+        int e = lista(tit, r);
+        if (e < 0) return;
+        if (e == 1) { c.porcentagem = !c.porcentagem; config::salvarConta(); barra::desenhar(); }
+        else if (e == 2) { a.saudeBateria = !a.saudeBateria; config::salvar(); }
+        if (g_sair) return;
+    }
+}
+
+// ==========================================================================================
+// 9.4 Aplicativos (protótipo de 2026-12-20): a lista dos apps e, para cada um, uma tela com
+// versão, armazenamento, uso de rede, notificações, Desinstalar e Buscar atualização.
+// ==========================================================================================
+
+uint64_t tamanhoPasta(const char* caminho, fs::FS& fs = SD);
+
+// Notificações por app, da conta: /usuarios/<conta>/config/apps.json, {"<app>": {"notif": false}}.
+// Por enquanto só a chave (as notificações ainda não existem).
+void arqAppsConta(char* out, size_t tam) { snprintf(out, tam, "/usuarios/%s/config/apps.json", config::idConta()); }
+
+bool notificacoesLigadas(const char* id) {
+    char p[80];
+    arqAppsConta(p, sizeof(p));
+    if (!drives::existe(p)) return true;
+    File f = drives::de(p).open(p, FILE_READ);
+    if (!f) return true;
+    JsonDocument doc;
+    const bool ok = !deserializeJson(doc, f);
+    f.close();
+    return ok ? (doc[id]["notif"] | true) : true;
+}
+
+void definirNotificacoes(const char* id, bool ligadas) {
+    char p[80];
+    arqAppsConta(p, sizeof(p));
+    JsonDocument doc;
+    fs::FS& fs = drives::de(p);
+    File f = drives::existe(p) ? fs.open(p, FILE_READ) : File();
+    if (f) { deserializeJson(doc, f); f.close(); }
+    doc[id]["notif"] = ligadas;
+    {
+        String pasta = p;
+        arquivos::criarPastas(pasta.substring(0, pasta.lastIndexOf('/')).c_str());
+    }
+    f = fs.open(p, FILE_WRITE);
+    if (f) { serializeJson(doc, f); f.close(); }
+}
+
+void desinstalarApp(const char* id, const char* nome) {
+    char tit[64];
+    snprintf(tit, sizeof(tit), L("Desinstalar %s?", "Uninstall %s?", "¿Desinstalar %s?"), nome);
+    if (popup::mostrar(popup::Categoria::Decisao, tit,
+                       L("O app será removido para todas as contas do aparelho.",
+                         "The app will be removed for every account on this device.",
+                         "La app se quitará para todas las cuentas del equipo."), true) != popup::Escolha::Sim)
+        return;
+    // Os dados do app ficam, a não ser que a pessoa peça (7.1).
+    const bool dados = popup::mostrar(popup::Categoria::Decisao, L("Dados do app", "App data", "Datos de la app"),
+                                      L("Apagar também os dados do app em todas as contas?",
+                                        "Also delete the app's data in every account?",
+                                        "¿Borrar también los datos de la app en todas las cuentas?")) == popup::Escolha::Sim;
+    char p[96];
+    snprintf(p, sizeof(p), "/apps/%s", id);
+    const bool ok = drives::apagarPasta(apps::disco(id), p);  // C: ou cartão
+    for (int i = 0; i < contas::quantidade(); i++) {
+        snprintf(p, sizeof(p), "/usuarios/%s/tmp/%s", contas::conta(i).id, id);
+        if (drives::montado(p) && drives::existe(p)) arquivos::apagarRecursivo(p);
+        if (dados) {
+            snprintf(p, sizeof(p), "/usuarios/%s/data/%s", contas::conta(i).id, id);
+            if (SD.exists(p)) arquivos::apagarRecursivo(p);
+        }
+    }
+    tarefas::remover(config::idConta(), id);
+    Serial.printf("[apps] %s desinstalado (%s)%s\n", id, ok ? "ok" : "com falha", dados ? " com os dados" : "");
+    apps::recarregar();
+    aviso(ok ? popup::Categoria::Sucesso : popup::Categoria::Erro, L("Desinstalar", "Uninstall", "Desinstalar"),
+          ok ? L("O app foi desinstalado.", "The app was uninstalled.", "La app se desinstaló.")
+             : L("Não foi possível apagar todos os arquivos do app.", "Some of the app's files could not be deleted.",
+                 "No se pudieron borrar todos los archivos de la app."));
+}
+
+// Devolve true se o app foi desinstalado (a lista tem de ser refeita).
+bool telaApp(int indice) {
+    const apps::App ap = apps::app(indice);
+    char id[24], nome[48];
+    strlcpy(id, ap.id, sizeof(id));
+    strlcpy(nome, apps::nome(indice), sizeof(nome));
+    // Versão, tamanho e rede: os apps em Lua pelo manifesto; os nativos são do sistema.
+    char versao[24] = AURIUM_VERSAO, tamanho[24], rede[32];
+    bool usaRede = !strcmp(id, "remote") || !strcmp(id, "loja") || !strcmp(id, "configuracoes");
+    if (ap.lua) {
+        char p[96];
+        File f = apps::abrir(id, "manifest.json");
+        if (f) {
+            JsonDocument doc;
+            if (!deserializeJson(doc, f)) {
+                strlcpy(versao, doc["versao"] | "?", sizeof(versao));
+                usaRede = false;
+                for (JsonVariant v : doc["permissoes"].as<JsonArray>()) if (!strcmp(v | "", "net")) usaRede = true;
+            }
+            f.close();
+        }
+        snprintf(p, sizeof(p), "/apps/%s", id);
+        formatarBytes(tamanhoPasta(p, apps::disco(id)), tamanho, sizeof(tamanho));
+    } else {
+        strlcpy(tamanho, L("Parte do sistema", "Part of the system", "Parte del sistema"), sizeof(tamanho));
+    }
+    strlcpy(rede, usaRede ? L("Utiliza", "Uses", "Utiliza") : L("Não utiliza", "Does not use", "No utiliza"), sizeof(rede));
+    bool notif = notificacoesLigadas(id);
+    // Desinstalar: só administrador (9.13) e só os apps instalados (os nativos não saem).
+    const bool podeDesinstalar = eu().admin && ap.lua;
+
+    constexpr int ICONE_X = 10, ICONE_Y = 33, NOME_X = 36, NOME_Y = 32, VERSAO_Y = 46;
+    constexpr int LIN_X = 10, LIN_Y0 = 64, LIN_PASSO = 15, BOT_Y = 116;
+    enum Foco { Local, Notif, Desinstalar, Buscar, Nada };  // Nada: na faixa da janela
+    // Local (2026-12-21): Enter na linha do armazenamento leva o app para o outro disco (só
+    // administrador, só apps em Lua e com os dois discos).
+    const bool podeMover = eu().admin && ap.lua && hal::sdMontado() && drives::cMontado();
+    Foco foco = podeMover ? Local : Notif, voltarPara = foco;
+    const Foco primeiro = foco;
+    Zona jz = Zona::Lista;
+    auto& t = hal::tela();
+    const Fundo fd = fundoTela();
+    const char* tDesinst = L("Desinstalar", "Uninstall", "Desinstalar");
+    const char* tBuscar = L("Buscar atualização", "Check for update", "Buscar actualización");
+    auto desenharLinha = [&](int l, const char* rot, const char* val, int chave) {
+        const int y = LIN_Y0 + l * LIN_PASSO;
+        t.fillRect(0, y - 1, 240, LIN_PASSO, corFundo());
+        texto::desenhar(fd, Fonte::R12, rot, LIN_X, y, corTexto());
+        if (chave >= 0) desenharChave(y + 7, chave);
+        else texto::desenhar(fd, Fonte::R12, val, FIM_X, y, corTexto(), Alinha::Direita);
+        if ((l == 2 && foco == Notif) || (l == 0 && foco == Local)) seletor::desenhar(LIN_X, y, Fonte::R12, true, corFundo());
+    };
+    auto desenharBotoes = [&] {
+        t.fillRect(0, BOT_Y - 2, 240, 135 - BOT_Y + 2, corFundo());
+        if (podeDesinstalar) {
+            texto::desenhar(fd, Fonte::M12, tDesinst, LIN_X, BOT_Y, 0xB800);  // #BA0000
+            if (foco == Desinstalar) seletor::desenhar(LIN_X, BOT_Y, Fonte::M12, true, corFundo());
+        }
+        texto::Caixa c = texto::desenhar(fd, Fonte::M12, tBuscar, FIM_X, BOT_Y, corDestaque(), Alinha::Direita);
+        if (foco == Buscar) seletor::desenhar(c.x, BOT_Y, Fonte::M12, true, corFundo());
+    };
+    char tamLocal[48];
+    auto armaz = [&] {
+        if (ap.lua) snprintf(tamLocal, sizeof(tamLocal), "%s (%s)", tamanho, ap.noC ? "C:" : "D:");
+        else strlcpy(tamLocal, tamanho, sizeof(tamLocal));
+        desenharLinha(0, L("Armazenamento", "Storage", "Almacenamiento"), tamLocal, -1);
+    };
+    auto desenharFoco = [&] {
+        armaz();
+        desenharLinha(2, L("Notificações", "Notifications", "Notificaciones"), "", notif);
+        desenharBotoes();
+    };
+    auto tudo = [&] {
+        limparTela();
+        titulo(nome);
+        const uint8_t* ic = icones_apps::lista(id);
+        if (ic) icone_alfa::desenhar(ic, ICONE_X, ICONE_Y, fd);
+        else t.fillRoundRect(ICONE_X, ICONE_Y, 20, 20, 4, ap.cor);
+        char b[64];
+        cortar(Fonte::M12, nome, b, sizeof(b), FIM_X - NOME_X);
+        texto::desenhar(fd, Fonte::M12, b, NOME_X, NOME_Y, corTexto());
+        snprintf(b, sizeof(b), "%s %s", L("Versão:", "Version:", "Versión:"), versao);
+        texto::desenhar(fd, Fonte::R12, b, NOME_X, VERSAO_Y, corValor());
+        desenharLinha(1, L("Uso de rede", "Network use", "Uso de red"), rede, -1);
+        desenharFoco();
+    };
+    tudo();
+    for (;;) {
+        teclado::Evento ev;
+        if (!esperar(ev)) return false;
+        const Tecla k = ev.tecla;
+        const Foco antes = foco;
+        if (jz != Zona::Lista) {
+            const RJanela rj = janelaTecla(jz, ev, tudo);
+            if (rj == RJanela::Sair) return false;
+            if (rj == RJanela::Tela) { foco = k == Tecla::Tab ? primeiro : voltarPara; desenharFoco(); }
+            continue;
+        }
+        if (voltar(ev)) return false;
+        auto paraJanela = [&] {
+            voltarPara = foco;
+            foco = Nada;
+            desenharFoco();
+            janelaEntrar(jz);
+        };
+        if (k == Tecla::Tab && foco == Buscar) { paraJanela(); continue; }
+        if (k == Tecla::Cima && foco == primeiro) { paraJanela(); continue; }
+        if (k == Tecla::Tab && foco == Local) foco = Notif;
+        else if (k == Tecla::Baixo && foco == Local) foco = Notif;
+        else if (k == Tecla::Cima && foco == Notif) foco = Local;
+        else if (k == Tecla::Tab) foco = foco == Notif ? (podeDesinstalar ? Desinstalar : Buscar) : Buscar;
+        else if (k == Tecla::Baixo && foco == Notif) foco = podeDesinstalar ? Desinstalar : Buscar;
+        else if (k == Tecla::Cima && foco != Notif) foco = Notif;
+        else if (k == Tecla::Direita && foco == Desinstalar) foco = Buscar;
+        else if (k == Tecla::Esquerda && foco == Buscar && podeDesinstalar) foco = Desinstalar;
+        else if (k == Tecla::Enter) {
+            if (foco == Notif) { notif = !notif; definirNotificacoes(id, notif); }
+            else if (foco == Local) {
+                const bool paraC = !ap.noC;
+                if (popup::mostrar(popup::Categoria::Decisao, nome,
+                                   paraC ? L("Mover o app para a memória interna (C:)? Ele abre mesmo sem o cartão.",
+                                             "Move the app to internal storage (C:)? It opens even without the card.",
+                                             "¿Mover la app a la memoria interna (C:)? Se abre incluso sin la tarjeta.")
+                                         : L("Mover o app para o cartão SD (D:)? Sem o cartão, ele não aparece.",
+                                             "Move the app to the SD card (D:)? Without the card, it won't show up.",
+                                             "¿Mover la app a la tarjeta SD (D:)? Sin la tarjeta, no aparece.")) == popup::Escolha::Sim) {
+                    mensagem(nome, L("Movendo…", "Moving…", "Moviendo…"));
+                    if (!apps::mover(id, paraC))
+                        aviso(popup::Categoria::Erro, nome, L("Não foi possível mover (falta espaço?).", "Couldn't move (out of space?).",
+                                                              "No se pudo mover (¿falta espacio?)."));
+                    return true;  // a lista de apps mudou: volta para ela
+                }
+                if (g_sair) return false;
+                tudo();
+                continue;
+            }
+            else if (foco == Buscar) {
+                aviso(popup::Categoria::Info, tBuscar, idioma::tr(idioma::T::EmBreve));  // vem depois
+                if (g_sair) return false;
+                tudo();
+                continue;
+            } else {
+                desinstalarApp(id, nome);
+                if (g_sair) return true;
+                if (apps::procurar(id) < 0) return true;
+                tudo();
+                continue;
+            }
+        } else continue;
+        if (foco != antes || k == Tecla::Enter) desenharFoco();
+    }
+}
 
 void itemAplicativos(const char* tit) {
     Rolagem r;
     for (;;) {
         novaLista();
         for (int i = 0; i < apps::quantidade(); i++) add(apps::nome(i));
-        if (lista(tit, r) < 0) return;
-        emConstrucao();  // Buscar atualização, Desinstalar e Idioma do app vêm com o motor de apps
+        const int e = lista(tit, r);
+        if (e < 0) return;
+        if (telaApp(e) && r.foco >= apps::quantidade()) r.foco = 0;
         if (g_sair) return;
     }
 }
@@ -676,10 +1632,30 @@ void acertarDataHora(const char* tit) {
         campo::desenharCampo(hora);
     };
     desenhar();
+    Digitando dg;
+    Zona jz = Zona::Lista;
+    int voltarPara = 0;
+    auto mudarCampo = [&](int novo) {  // -1: nenhum (o foco está na faixa da janela)
+        ativo = novo;
+        data.ativo = ativo == 0; campo::desenharConteudo(data);
+        hora.ativo = ativo == 1; campo::desenharConteudo(hora);
+    };
     for (;;) {
-        campo::Campo& c = ativo == 0 ? data : hora;
+        campo::Campo& c = ativo == 1 ? hora : data;
         teclado::Evento ev;
-        if (!esperar(ev, [&] { campo::piscar(c); })) return;
+        if (!esperar(ev, [&] { if (ativo >= 0) campo::piscar(c); })) return;
+        if (jz != Zona::Lista) {
+            const RJanela rj = janelaTecla(jz, ev, desenhar);
+            if (rj == RJanela::Sair) { g_digitando++; return; }
+            if (rj == RJanela::Tela) { g_digitando++; mudarCampo(ev.tecla == Tecla::Tab ? 0 : voltarPara); }
+            continue;
+        }
+        // Fn + ▲ / ▼ andam entre a data e a hora; ▲ na data e o Tab na hora sobem para a
+        // faixa da janela (lá as setas valem sem o Fn).
+        const bool sobe = (ev.tecla == Tecla::Cima && ativo == 0) || (ev.tecla == Tecla::Tab && ativo == 1);
+        if (sobe) { voltarPara = ativo; mudarCampo(-1); g_digitando--; janelaEntrar(jz); continue; }
+        if (ev.tecla == Tecla::Cima) { mudarCampo(0); continue; }
+        if (ev.tecla == Tecla::Baixo || ev.tecla == Tecla::Tab) { mudarCampo(1); continue; }
         if (ev.ehEsc()) return;
         if (ev.tecla == Tecla::Enter) {
             if (ativo == 0) {
@@ -868,8 +1844,8 @@ void itemTela(const char* tit) {
 // 9.10 Armazenamento
 // ==========================================================================================
 
-uint64_t tamanhoPasta(const char* caminho) {
-    File d = SD.open(caminho);
+uint64_t tamanhoPasta(const char* caminho, fs::FS& fs) {
+    File d = fs.open(caminho);
     if (!d) return 0;
     if (!d.isDirectory()) { uint64_t s = d.size(); d.close(); return s; }
     uint64_t total = 0;
@@ -878,7 +1854,7 @@ uint64_t tamanhoPasta(const char* caminho) {
         if (f.isDirectory()) {
             String p = f.path();
             f.close();
-            total += tamanhoPasta(p.c_str());
+            total += tamanhoPasta(p.c_str(), fs);
         } else {
             total += f.size();
             f.close();
@@ -889,32 +1865,35 @@ uint64_t tamanhoPasta(const char* caminho) {
 }
 
 void itemArmazenamento(const char* tit) {
-    if (!hal::sdMontado()) {
-        aviso(popup::Categoria::Erro, tit, L("Cartão SD não encontrado.", "SD card not found.", "No se encontró la tarjeta SD."));
-        return;
-    }
-    mensagem(tit, L("Calculando…", "Calculating…", "Calculando…"));
-    uint32_t t0 = millis();
-    esp_task_wdt_reset();
-    const uint64_t total = SD.totalBytes();
-    esp_task_wdt_reset();
-    const uint64_t usado = SD.usedBytes();
-    const uint64_t sistemaB = tamanhoPasta("/system");
-    const uint64_t appsB = tamanhoPasta("/apps");
-    const uint64_t docsB = tamanhoPasta("/usuarios");
-    const uint64_t soma = sistemaB + appsB + docsB;
-    const uint64_t outrosB = usado > soma ? usado - soma : 0;
-    const uint64_t livre = total > usado ? total - usado : 0;
-    Serial.printf("[armazenamento] calculado em %lu ms\n", millis() - t0);
-
+    // Dois discos (2026-12-21): a memória interna (C:) e o cartão (D:); ← / → trocam.
+    int disco = 0;
+    uint64_t total = 0, usado = 0, livre = 0;
     struct Cat { const char* nome; uint64_t b; uint16_t cor; };
-    const Cat cats[5] = {
-        {L("Sistema", "System", "Sistema"), sistemaB, AZUL},
-        {L("Apps", "Apps", "Apps"), appsB, 0xFE00},
-        {L("Documentos", "Documents", "Documentos"), docsB, 0x4508},
-        {L("Outros", "Other", "Otros"), outrosB, CINZA},
-        {L("Livre", "Free", "Libre"), livre, (uint16_t)(escuro() ? 0x528A : 0xFFFF)},
+    Cat cats[5];
+    auto calcular = [&] {
+        mensagem(tit, L("Calculando…", "Calculating…", "Calculando…"));
+        uint32_t t0 = millis();
+        esp_task_wdt_reset();
+        const bool c = disco == 0;
+        fs::FS& fs = c ? drives::c() : (fs::FS&)SD;
+        const bool ok = c ? drives::cMontado() : hal::sdMontado();
+        total = !ok ? 0 : c ? drives::cTotal() : SD.totalBytes();
+        esp_task_wdt_reset();
+        usado = !ok ? 0 : c ? drives::cUsado() : SD.usedBytes();
+        const uint64_t sistemaB = ok ? tamanhoPasta("/system", fs) + (c ? tamanhoPasta("/config", fs) : 0) : 0;
+        const uint64_t appsB = ok ? tamanhoPasta("/apps", fs) : 0;
+        const uint64_t docsB = ok ? tamanhoPasta("/usuarios", fs) : 0;
+        const uint64_t soma = sistemaB + appsB + docsB;
+        const uint64_t outrosB = usado > soma ? usado - soma : 0;
+        livre = total > usado ? total - usado : 0;
+        Serial.printf("[armazenamento] %s calculado em %lu ms\n", c ? "C:" : "D:", millis() - t0);
+        cats[0] = {L("Sistema", "System", "Sistema"), sistemaB, 0x0476};
+        cats[1] = {L("Apps", "Apps", "Apps"), appsB, 0xFE00};
+        cats[2] = {L("Documentos", "Documents", "Documentos"), docsB, 0x4508};
+        cats[3] = {L("Outros", "Other", "Otros"), outrosB, CINZA};
+        cats[4] = {L("Livre", "Free", "Libre"), livre, (uint16_t)(escuro() ? 0x528A : 0xFFFF)};
     };
+    calcular();
     const char* ops[2] = {L("Gerenciador de tarefas", "Task manager", "Administrador de tareas"),
                           L("Armazenamento USB", "USB storage", "Almacenamiento USB")};
     constexpr int TOPO_OP[2] = {101, 118};
@@ -952,18 +1931,40 @@ void itemArmazenamento(const char* tit) {
         char l1[16], l2[16];
         formatarBytes(livre, l1, sizeof(l1));
         formatarBytes(total, l2, sizeof(l2));
-        snprintf(linha, sizeof(linha), L("Livre: %s de %s", "Free: %s of %s", "Libre: %s de %s"), l1, l2);
+        if (!total)
+            snprintf(linha, sizeof(linha), "%s", disco ? L("D: cartão SD não encontrado", "D: SD card not found", "D: tarjeta SD no encontrada")
+                                                       : L("C: memória interna com erro", "C: internal storage error", "C: error en la memoria interna"));
+        else
+            snprintf(linha, sizeof(linha), L("%s livre: %s de %s", "%s free: %s of %s", "%s libre: %s de %s"),
+                     disco ? "D:" : "C:", l1, l2);
         texto::desenhar(fd, Fonte::R12, linha, 20, 86, corValor());
+        // ◀ ▶ à direita da linha: há outro disco para ver.
+        texto::desenhar(fd, Fonte::R12, disco ? "< C:" : "D: >", 196, 86, corValor());
         for (int i = 0; i < 2; i++) texto::desenhar(fd, Fonte::R14, ops[i], 24, TOPO_OP[i], corTexto());
         marcador();
     };
     desenhar();
+    Zona jz = Zona::Lista;
+    int voltarPara = 0;
     for (;;) {
         teclado::Evento ev;
         if (!esperar(ev)) return;
+        if (jz != Zona::Lista) {
+            const RJanela rj = janelaTecla(jz, ev, [&] { limparTela(); titulo(tit); desenhar(); });
+            if (rj == RJanela::Sair) return;
+            if (rj == RJanela::Tela) { foco = ev.tecla == Tecla::Tab ? 0 : voltarPara; marcador(); }
+            continue;
+        }
         if (voltar(ev)) return;
-        if (ev.tecla == Tecla::Cima || ev.tecla == Tecla::Baixo) { foco = 1 - foco; marcador(); }
-        else if (ev.tecla == Tecla::Enter) {
+        const bool sobe = (ev.tecla == Tecla::Cima && foco == 0) || (ev.tecla == Tecla::Tab && foco == 1);
+        if (sobe) { voltarPara = foco; foco = -1; marcador(); janelaEntrar(jz); continue; }
+        if (ev.tecla == Tecla::Cima) { foco = 0; marcador(); }
+        else if (ev.tecla == Tecla::Baixo || ev.tecla == Tecla::Tab) { foco = 1; marcador(); }
+        else if ((ev.tecla == Tecla::Esquerda && disco == 1) || (ev.tecla == Tecla::Direita && disco == 0)) {
+            disco = 1 - disco;
+            calcular();
+            desenhar();
+        } else if (ev.tecla == Tecla::Enter) {
             emConstrucao();  // gerenciador (seção 8) e USB MSC ainda não existem
             if (g_sair) return;
             desenhar();
@@ -975,14 +1976,75 @@ void itemArmazenamento(const char* tit) {
 // 9.11 Aurium Update
 // ==========================================================================================
 
+// O pacote do sistema copiado para o cartão (2026-12-21): /instalar/aurium.bin e o .sig ao lado.
+constexpr const char* ARQ_SISTEMA = "/instalar/aurium.bin";
+
+void progressoOta(int, uint32_t feito, uint32_t total) {
+    auto& t = hal::tela();
+    const int w = total ? (int)(200.0 * feito / total) : 0;
+    t.fillRect(20, 100, 200, 8, CINZA);
+    t.fillRect(20, 100, w, 8, seletor::cor());
+}
+
+void instalarSistema(const char* tit) {
+    assinatura::Manifesto m;
+    char sig[64];
+    snprintf(sig, sizeof(sig), "%s.sig", ARQ_SISTEMA);
+    if (assinatura::conferirManifesto(sig, &m) != assinatura::Resultado::Ok || strcmp(m.tipo, "sistema")) {
+        aviso(popup::Categoria::Erro, tit, L("O pacote do cartão não tem uma assinatura válida do Aurium.",
+                                             "The package on the card does not have a valid Aurium signature.",
+                                             "El paquete de la tarjeta no tiene una firma válida de Aurium."));
+        return;
+    }
+    char msg[200];
+    snprintf(msg, sizeof(msg), L("Instalar o Aurium OS %s?%s A versão atual (%s) continua guardada e o aparelho volta para ela se a nova não ligar.",
+                                 "Install Aurium OS %s?%s The current version (%s) is kept and the device goes back to it if the new one doesn't start.",
+                                 "¿Instalar Aurium OS %s?%s La versión actual (%s) se guarda y el equipo vuelve a ella si la nueva no arranca."),
+             m.versao, m.chaveTeste ? L(" (assinado com a chave de TESTE.)", " (signed with the TEST key.)", " (firmado con la clave de PRUEBA.)") : "",
+             AURIUM_VERSAO);
+    if (popup::mostrar(popup::Categoria::Decisao, tit, msg) != popup::Escolha::Sim) return;
+    mensagem(tit, L("Instalando… não desligue o aparelho.", "Installing… don't turn off the device.", "Instalando… no apagues el equipo."));
+    const ota::Resultado r = ota::instalar(ARQ_SISTEMA, progressoOta);
+    if (r != ota::Resultado::Ok) {
+        aviso(popup::Categoria::Erro, tit, L("Não foi possível instalar. Nada mudou no aparelho.", "Couldn't install. Nothing changed on the device.",
+                                             "No se pudo instalar. Nada cambió en el equipo."));
+        return;
+    }
+    aviso(popup::Categoria::Sucesso, tit, L("Instalado. O aparelho vai reiniciar na versão nova.", "Installed. The device will restart on the new version.",
+                                            "Instalado. El equipo se reiniciará en la versión nueva."));
+    ota::reiniciar();
+}
+
+void voltarVersao(const char* tit, const char* v) {
+    char msg[160];
+    snprintf(msg, sizeof(msg), L("Voltar para o Aurium OS %s? O aparelho vai reiniciar.", "Go back to Aurium OS %s? The device will restart.",
+                                 "¿Volver a Aurium OS %s? El equipo se reiniciará."), v);
+    if (popup::mostrar(popup::Categoria::Decisao, tit, msg) != popup::Escolha::Sim) return;
+    if (!ota::voltarAnterior()) {
+        aviso(popup::Categoria::Erro, tit, L("A versão anterior não está mais na flash.", "The previous version is no longer in flash.",
+                                             "La versión anterior ya no está en la flash."));
+        return;
+    }
+    ota::reiniciar();
+}
+
 void itemUpdate(const char* tit) {
     Rolagem r;
     config::Aparelho& a = config::aparelho();
     for (;;) {
+        // Instalar e voltar mexem no sistema: só administrador (9.13).
+        const bool admin = eu().admin;
+        const bool temPacote = admin && hal::sdMontado() && SD.exists(ARQ_SISTEMA);
+        char ant[16], rotAnt[64];
+        const bool temAnterior = admin && ota::versaoAnterior(ant, sizeof(ant));
+        snprintf(rotAnt, sizeof(rotAnt), L("Voltar para a %s", "Go back to %s", "Volver a la %s"), ant);
         novaLista();
         add(L("Procurar ao ligar", "Check at startup", "Buscar al encender"), "", a.procurarAtualizacoes);
         add(L("Buscar agora", "Check now", "Buscar ahora"));
         add(L("Histórico de atualizações", "Update history", "Historial de actualizaciones"));
+        int iPac = -1, iAnt = -1, n = 3;
+        if (temPacote) { add(L("Instalar do cartão SD", "Install from SD card", "Instalar desde la tarjeta SD")); iPac = n++; }
+        if (temAnterior) { add(rotAnt); iAnt = n++; }
         int e = lista(tit, r);
         if (e < 0) return;
         if (e == 0) { a.procurarAtualizacoes = !a.procurarAtualizacoes; config::salvar(); }
@@ -990,13 +2052,21 @@ void itemUpdate(const char* tit) {
             aviso(popup::Categoria::Erro, tit,
                   L("O servidor de atualizações ainda não existe.", "The update server does not exist yet.",
                     "El servidor de actualizaciones aún no existe."));
-        } else {
+        } else if (e == 2) {
             novaLista();
-            char v[32];
-            snprintf(v, sizeof(v), "Aurium OS %s", AURIUM_VERSAO);
+            char v[40];
+            snprintf(v, sizeof(v), "Aurium OS %s (%s)", AURIUM_VERSAO, ota::parteAtual());
             add(v, __DATE__);
+            if (temAnterior) {
+                snprintf(v, sizeof(v), "Aurium OS %s", ant);
+                add(v, L("anterior", "previous", "anterior"));
+            }
             Rolagem r2;
             lista(L("Histórico", "History", "Historial"), r2);
+        } else if (e == iPac) {
+            instalarSistema(tit);
+        } else if (e == iAnt) {
+            voltarVersao(tit, ant);
         }
         if (g_sair) return;
     }
@@ -1021,6 +2091,9 @@ void sobreDispositivo(const char* tit) {
         add("RAM", v);
         snprintf(v, sizeof(v), "%u MB", (unsigned)(ESP.getFlashChipSize() / (1024 * 1024)));
         add("Flash", v);
+        if (drives::cMontado()) formatarBytes(drives::cTotal(), v, sizeof(v));
+        else strlcpy(v, "--", sizeof(v));
+        add(L("Memória interna (C:)", "Internal storage (C:)", "Memoria interna (C:)"), v);
         if (hal::sdMontado()) formatarBytes(SD.totalBytes(), v, sizeof(v));
         else strlcpy(v, "--", sizeof(v));
         add(L("Cartão SD", "SD card", "Tarjeta SD"), v);
@@ -1102,6 +2175,7 @@ void recuperacao(const char* tit) {
             if (SD.exists(d)) arquivos::apagarRecursivo(d);
         }
     }
+    drives::formatarC();  // o C: inteiro: configurações e preferências de todas as contas
     Serial.println("[recuperacao] pronto; reiniciando na primeira inicializacao");
     Serial.flush();
     delay(300);
@@ -1127,18 +2201,8 @@ void itemSistema(const char* tit) {
         if (e < 0) return;
         if (e == 0) sobreDispositivo(sDisp);
         else if (e == 1) sobreAurium(sAur);
-        else if (e == 2) {
-            if (!a.modoDesenvolvedor &&
-                popup::mostrar(popup::Categoria::Alerta, dev,
-                               L("Permite instalar apps não assinados neste aparelho.",
-                                 "Allows installing unsigned apps on this device.",
-                                 "Permite instalar apps sin firma en este equipo.")) != popup::Escolha::Sim) {
-                // não liga
-            } else {
-                a.modoDesenvolvedor = !a.modoDesenvolvedor;
-                config::salvar();
-            }
-        } else if (e == 3) recuperacao(rec);
+        else if (e == 2) alternarDesenvolvedor();
+        else if (e == 3) recuperacao(rec);
         if (g_sair) return;
     }
 }
@@ -1291,13 +2355,14 @@ void itemUsuarios(const char* tit) {
 // Menu principal
 // ==========================================================================================
 
-enum Item { BT, WIFI, PERS, APPS, DATA, IDIOMA, ACESS, SOM, TELA, ARMAZ, UPDATE, SISTEMA, USUARIOS, N_ITENS };
+enum Item { BT, WIFI, PERS, BATERIA, APPS, DATA, IDIOMA, ACESS, SOM, TELA, ARMAZ, UPDATE, SISTEMA, USUARIOS, N_ITENS };
 
 const char* nomeItem(int i) {
     switch (i) {
         case BT: return "Bluetooth";
         case WIFI: return "Wi-Fi";
         case PERS: return L("Personalizar", "Personalize", "Personalizar");
+        case BATERIA: return L("Bateria", "Battery", "Batería");
         case APPS: return L("Aplicativos", "Apps", "Aplicaciones");
         case DATA: return L("Data e hora", "Date and time", "Fecha y hora");
         case IDIOMA: return L("Região e idioma", "Region and language", "Región e idioma");
@@ -1311,29 +2376,86 @@ const char* nomeItem(int i) {
     }
 }
 
+const uint8_t* iconeItem(int i) {
+    static const uint8_t* const ICONES[N_ITENS] = {cf_bluetooth, cf_wifi, cf_personalizar, cf_bateria, cf_apps, cf_data,
+                                                    cf_idioma, cf_acess, cf_som, cf_tela, cf_armaz,
+                                                    cf_update, cf_sistema, cf_usuarios};
+    return i >= 0 && i < N_ITENS ? ICONES[i] : nullptr;
+}
+
 }  // namespace
 
 static_assert(WIFI == ITEM_WIFI && UPDATE == ITEM_UPDATE, "itens de abertura direta");
+
+// Minimizar (seção 7): /usuarios/<conta>/tmp/configuracoes/state.json guarda o item em que
+// a janela estava (-1: o menu principal). Os abertos só listam apps com esse arquivo.
+void pastaEstado(char* out, size_t tam) { snprintf(out, tam, "/usuarios/%s/tmp/configuracoes", config::idConta()); }
+
+void salvarMinimizado(int item) {
+    char pasta[80], arq[100];
+    pastaEstado(pasta, sizeof(pasta));
+    snprintf(arq, sizeof(arq), "%s/state.json", pasta);
+    arquivos::criarPastas(pasta);
+    fs::FS& fs = drives::de(arq);
+    File f = fs.open(arq, FILE_WRITE);
+    if (!f) { Serial.println("[config] nao gravou o estado"); return; }
+    f.printf("{\"item\":%d}", item);
+    f.close();
+    Serial.printf("[config] minimizada em %s (item %d, %s)\n", arq, item, drives::existe(arq) ? "gravado" : "NAO gravado");
+}
+
+// -2 sem estado salvo.
+int lerMinimizado() {
+    char arq[100];
+    pastaEstado(arq, sizeof(arq));
+    strlcat(arq, "/state.json", sizeof(arq));
+    if (!drives::montado(arq) || !drives::existe(arq)) return -2;
+    File f = drives::de(arq).open(arq, FILE_READ);
+    if (!f) return -2;
+    char b[32] = "";
+    f.readBytes(b, sizeof(b) - 1);
+    f.close();
+    const char* p = strchr(b, ':');
+    const int item = p ? atoi(p + 1) : -1;
+    return item >= -1 && item < N_ITENS ? item : -1;
+}
+
+void apagarMinimizado() {
+    char pasta[80];
+    pastaEstado(pasta, sizeof(pasta));
+    if (drives::montado(pasta) && drives::existe(pasta)) arquivos::apagarRecursivo(pasta);
+    tarefas::remover(config::idConta(), "configuracoes");
+}
 
 Saida executar(int& conta, int direto) {
     g_conta = conta;
     g_sair = false;
     g_saida = Saida::Fechar;
+    g_nTrilha = 0;
     Serial.println("[config] Configuracoes abertas");
+    barra::definirJanela(true);
     Rolagem r;
+    // Voltando de minimizado (Enter no ícone dos abertos ou no app): reabre o item de antes.
+    int voltarEm = direto < 0 ? lerMinimizado() : -2;
+    if (voltarEm < 0) voltarEm = -1;
+    int ultimo = -1;
     for (;;) {
         int e = direto;
+        if (voltarEm >= 0) { e = voltarEm; voltarEm = -1; r.foco = e; }
         if (e < 0) {
             novaLista();
-            for (int i = 0; i < N_ITENS; i++) add(nomeItem(i));
+            for (int i = 0; i < N_ITENS; i++) add(nomeItem(i)).icone = iconeItem(i);
             e = lista(nullptr, r, true);
             if (e < 0) break;
         }
         const char* tit = nomeItem(e);
+        ultimo = e;
+        g_nTrilha = 0;
         switch (e) {
             case BT: itemBluetooth(tit); break;
             case WIFI: itemWifi(tit); break;
             case PERS: itemPersonalizar(tit); break;
+            case BATERIA: itemBateria(tit); break;
             case APPS: itemAplicativos(tit); break;
             case DATA: itemDataHora(tit); break;
             case IDIOMA: itemIdioma(); break;
@@ -1346,9 +2468,22 @@ Saida executar(int& conta, int direto) {
             case USUARIOS: itemUsuarios(tit); break;
         }
         if (g_sair || direto >= 0) break;
+        ultimo = -1;
+    }
+    barra::definirJanela(false);
+    barra::definirFoco({});
+    if (g_saida == Saida::Minimizar) {
+        salvarMinimizado(ultimo);
+        char resumo[64];
+        snprintf(resumo, sizeof(resumo), L("Em %s", "In %s", "En %s"),
+                 ultimo >= 0 ? nomeItem(ultimo) : L("Configurações", "Settings", "Ajustes"));
+        tarefas::registrar(config::idConta(), "configuracoes", resumo);
+    } else if (g_saida == Saida::Fechar) {
+        apagarMinimizado();
     }
     conta = g_conta;
-    Serial.printf("[config] Configuracoes fechadas (%s)\n", g_saida == Saida::Bloquear ? "bloquear" : "fechar");
+    Serial.printf("[config] Configuracoes fechadas (%s)\n", g_saida == Saida::Bloquear ? "bloquear"
+                                                             : g_saida == Saida::Minimizar ? "minimizar" : "fechar");
     return g_saida;
 }
 

@@ -186,7 +186,7 @@ Acao executar(int conta, bool rapida, bool deUmApp, char* idEscolhido, size_t ta
     strlcpy(e.conta, contas::conta(conta).id, sizeof(e.conta));
     e.indiceConta = conta;
     e.rapida = rapida;
-    e.fundo = fundo::dePreferencia(config::conta().fundoArea, fundo::areaDeTrabalhoPadrao());
+    e.fundo = fundo::daConta(config::conta().fundoArea, false, config::idConta());
     recarregar(e);
     Serial.printf("[tarefas] %s: %d app(s) aberto(s)\n", rapida ? "troca rapida" : "visao", e.n);
     if (rapida && e.n == 0) return Acao::Voltar;
@@ -210,7 +210,7 @@ Acao executar(int conta, bool rapida, bool deUmApp, char* idEscolhido, size_t ta
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
             if (ev.tipo == Tipo::Atalho) {
-                if (ev.c == 'l') return Acao::Bloquear;
+                if (ev.c == 'l') { sistema::pedirBloqueio(); continue; }  // abre por cima (sistema::tick)
                 if (ev.c == 'h') return Acao::AreaDeTrabalho;
                 if (ev.tecla == Tecla::Espaco) return Acao::Voltar;
                 if (ev.c == 'q' && e.n > 0) {

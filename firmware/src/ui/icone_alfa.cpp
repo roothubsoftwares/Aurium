@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include "icone_alfa.h"
 
 #include <M5GFX.h>
@@ -21,8 +22,24 @@ inline uint16_t troca(uint16_t v) { return (uint16_t)(v << 8 | v >> 8); }
 void desenhar(const uint8_t* d, int x, int y, const Fundo& f) {
     const int w = d[0], h = d[1];
     if (w > 40) return;  // ícones de até 40 px (os de img/Icon/ passaram a 36 em 2026-12-20)
-    uint16_t linha[40];
     auto& t = hal::tela();
+    // O fundo atrás do ícone inteiro numa leitura só (até 40 x 40 x 2 = 3,2 KB): antes era
+    // uma leitura por linha, e cada uma abria o .raw do wallpaper no SD de novo (2026-12-20:
+    // a área de trabalho abria o arquivo mais de 300 vezes e os ícones apareciam devagar).
+    uint16_t* bloco = (uint16_t*)malloc((size_t)w * h * 2);
+    if (bloco) {
+        fundo::ler(f, x, y, w, h, bloco);  // big-endian
+        const uint8_t* p = d + 4;
+        for (int i = 0; i < w * h; i++, p += 3) {
+            const uint16_t cor = (uint16_t)(p[0] << 8 | p[1]);
+            bloco[i] = troca(misturar(troca(bloco[i]), cor, p[2]));
+        }
+        t.pushImage(x, y, w, h, (const lgfx::swap565_t*)bloco);
+        free(bloco);
+        return;
+    }
+    // Sem RAM para o bloco: linha a linha, como antes.
+    uint16_t linha[40];
     for (int l = 0; l < h; l++) {
         fundo::ler(f, x, y + l, w, 1, linha);  // big-endian
         const uint8_t* p = d + 4 + (size_t)l * w * 3;
@@ -53,8 +70,17 @@ void mascara(const uint8_t* m, int w, int h, int x, int y, uint16_t cor, uint16_
 
 void mascara(const uint8_t* m, int w, int h, int x, int y, uint16_t cor, const Fundo& f) {
     if (w > 40) return;
-    uint16_t linha[40];
     auto& t = hal::tela();
+    // O fundo numa leitura só, como no desenhar acima.
+    uint16_t* bloco = (uint16_t*)malloc((size_t)w * h * 2);
+    if (bloco) {
+        fundo::ler(f, x, y, w, h, bloco);
+        for (int i = 0; i < w * h; i++) bloco[i] = troca(misturar(troca(bloco[i]), cor, m[i]));
+        t.pushImage(x, y, w, h, (const lgfx::swap565_t*)bloco);
+        free(bloco);
+        return;
+    }
+    uint16_t linha[40];
     for (int l = 0; l < h; l++) {
         fundo::ler(f, x, y + l, w, 1, linha);  // big-endian
         for (int c = 0; c < w; c++) linha[c] = troca(misturar(troca(linha[c]), cor, m[l * w + c]));

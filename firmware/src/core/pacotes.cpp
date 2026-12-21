@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 #include <SD.h>
+#include "arquivos.h"
+#include "drives.h"
 #include <WiFiClientSecure.h>
 #include "rede.h"
 #include <mbedtls/sha256.h>
@@ -19,24 +21,16 @@ const Item ITENS[] = {
 };
 constexpr int N = sizeof(ITENS) / sizeof(ITENS[0]);
 
-void criarPastas(const char* arquivo) {  // "/system/lang/fr.json" -> /system e /system/lang
-    char p[64];
-    strlcpy(p, arquivo, sizeof(p));
-    for (char* s = p + 1; *s; s++) {
-        if (*s != '/') continue;
-        *s = 0;
-        if (!SD.exists(p)) SD.mkdir(p);
-        *s = '/';
-    }
-}
-
 }  // namespace
 
 int quantidade() { return N; }
 const Item& item(int i) { return ITENS[i]; }
 
 bool instalar(const Item& it, void (*aviso)(void*, Etapa, size_t, size_t), void* ctx) {
-    if (!hal::sdMontado()) return false;
+    // O destino decide o drive (core/drives.h): os idiomas ficam no C:. O arquivo baixa ao lado
+    // dele, como .part, e só troca de nome depois de conferido.
+    if (!drives::montado(it.destino)) return false;
+    fs::FS& fs = drives::de(it.destino);
     aviso(ctx, Etapa::Conectando, 0, 0);
     WiFiClientSecure cli;
     cli.setCACert(RAIZ_ISRG_X1);
@@ -66,9 +60,13 @@ bool instalar(const Item& it, void (*aviso)(void*, Etapa, size_t, size_t), void*
         cli.stop();
         return false;
     }
-    if (!SD.exists("/cache")) SD.mkdir("/cache");
-    const char* parte = "/cache/pacote.part";
-    File f = SD.open(parte, FILE_WRITE);
+    {
+        String pasta = it.destino;
+        arquivos::criarPastas(pasta.substring(0, pasta.lastIndexOf('/')).c_str());
+    }
+    char parte[96];
+    snprintf(parte, sizeof(parte), "%s.part", it.destino);
+    File f = fs.open(parte, FILE_WRITE);
     if (!f) { cli.stop(); return false; }
     mbedtls_sha256_context sha;
     mbedtls_sha256_init(&sha);
@@ -104,13 +102,12 @@ bool instalar(const Item& it, void (*aviso)(void*, Etapa, size_t, size_t), void*
     if (!completo || strcmp(hex, it.sha256)) {
         Serial.printf("[pacotes] %s: %s (%u bytes)\n", it.nome, completo ? "hash diferente, recusado" : "incompleto",
                       (unsigned)lido);
-        SD.remove(parte);
+        fs.remove(parte);
         return false;
     }
     aviso(ctx, Etapa::Instalando, lido, total);
-    criarPastas(it.destino);
-    if (SD.exists(it.destino)) SD.remove(it.destino);
-    const bool ok = SD.rename(parte, it.destino);
+    if (drives::existe(it.destino)) fs.remove(it.destino);
+    const bool ok = fs.rename(parte, it.destino);
     Serial.printf("[pacotes] %s: %s (%u bytes, sha256 ok)\n", it.nome, ok ? "instalado" : "ERRO ao gravar",
                   (unsigned)lido);
     return ok;

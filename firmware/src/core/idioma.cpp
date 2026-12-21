@@ -5,6 +5,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <SD.h>
+#include "drives.h"
 #include "../hal/hal.h"
 
 namespace idioma {
@@ -192,8 +193,8 @@ Pacote* pacote(Lingua l) {
 bool carregarPacote(Pacote& p) {
     char caminho[32];
     snprintf(caminho, sizeof(caminho), "/system/lang/%s.json", p.codigo);
-    if (!hal::sdMontado() || !SD.exists(caminho)) return false;
-    File f = SD.open(caminho, FILE_READ);
+    if (!drives::cMontado() || !drives::existe(caminho)) return false;
+    File f = drives::c().open(caminho, FILE_READ);
     if (!f) return false;
     JsonDocument doc;
     DeserializationError erro = deserializeJson(doc, f);

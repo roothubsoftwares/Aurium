@@ -4,6 +4,8 @@
 #include <ArduinoJson.h>
 #include <SD.h>
 #include "../hal/hal.h"
+#include "arquivos.h"
+#include "drives.h"
 
 namespace tarefas {
 
@@ -16,15 +18,15 @@ void caminhoIndice(const char* conta, char* out, size_t tam) {
 bool temEstado(const char* conta, const char* app) {
     char c[96];
     snprintf(c, sizeof(c), "/usuarios/%s/tmp/%s/state.json", conta, app);
-    return SD.exists(c);
+    return drives::existe(c);
 }
 
 // Lê o índice como está no SD (sem conferir o estado de cada um).
 int ler(const char* conta, Tarefa* out, int max) {
     char c[64];
     caminhoIndice(conta, c, sizeof(c));
-    if (!SD.exists(c)) return 0;
-    File f = SD.open(c, FILE_READ);
+    if (!drives::existe(c)) return 0;
+    File f = drives::c().open(c, FILE_READ);
     if (!f) return 0;
     JsonDocument doc;
     bool ok = !deserializeJson(doc, f);
@@ -52,8 +54,11 @@ void gravar(const char* conta, const Tarefa* lista, int n) {
         t["id"] = lista[i].id;
         t["resumo"] = lista[i].resumo;
     }
-    if (SD.exists(c)) SD.remove(c);
-    File f = SD.open(c, FILE_WRITE);
+    char pasta[64];
+    snprintf(pasta, sizeof(pasta), "/usuarios/%s/tmp", conta);
+    arquivos::criarPastas(pasta);
+    if (drives::existe(c)) drives::c().remove(c);
+    File f = drives::c().open(c, FILE_WRITE);
     if (!f) return;
     serializeJson(doc, f);
     f.close();
@@ -62,7 +67,7 @@ void gravar(const char* conta, const Tarefa* lista, int n) {
 }  // namespace
 
 void registrar(const char* conta, const char* app, const char* resumo) {
-    if (!hal::sdMontado()) return;
+    if (!drives::cMontado()) return;
     Tarefa lista[MAX];
     int n = ler(conta, lista, MAX);
     Tarefa nova;
@@ -77,7 +82,7 @@ void registrar(const char* conta, const char* app, const char* resumo) {
 }
 
 void remover(const char* conta, const char* app) {
-    if (!hal::sdMontado()) return;
+    if (!drives::cMontado()) return;
     Tarefa lista[MAX];
     int n = ler(conta, lista, MAX), m = 0;
     for (int i = 0; i < n; i++)
@@ -86,7 +91,7 @@ void remover(const char* conta, const char* app) {
 }
 
 int listar(const char* conta, Tarefa* out, int max) {
-    if (!hal::sdMontado()) return 0;
+    if (!drives::cMontado()) return 0;
     Tarefa lista[MAX];
     int n = ler(conta, lista, MAX), m = 0;
     for (int i = 0; i < n && m < max; i++)

@@ -4,22 +4,27 @@
 #include <Preferences.h>
 #include <SD.h>
 #include "esp_random.h"
-#include "mbedtls/md.h"
-#include "mbedtls/pkcs5.h"
+#include "mbedtls/sha256.h"
 #include "../hal/hal.h"
 #include "arquivos.h"
+#include "drives.h"
 
 namespace contas {
 
 namespace {
 
 constexpr int TAM_SALT = 16, TAM_HASH = 32;
-constexpr int ITERACOES = 4096;
+// PBKDF2-HMAC-SHA256. 20.000 repetições levam ~0,95 s no Cardputer clássico (medido em 2026-12-20:
+// ~47 µs cada), para deixar lenta a quebra no PC de quem copiar a NVS. Hashes antigos, de 4.096
+// repetições (sem a chave "it" na NVS), são refeitos com o número novo no próximo login certo.
+constexpr uint32_t ITERACOES = 20000;
+constexpr uint32_t ITERACOES_ANTIGAS = 4096;
 
 struct Registro {
     Conta c;
     uint8_t salt[TAM_SALT];
     uint8_t hash[TAM_HASH];
+    uint32_t iter;  // repetições do PBKDF2 deste hash
     // Espera crescente (só na RAM por enquanto: reiniciar zera a contagem).
     int falhas;
     uint32_t liberaEm;
@@ -45,20 +50,68 @@ void salvar() {
         if (r.c.temSenha) {
             chave(k, i, "sl"); g_nvs.putBytes(k, r.salt, TAM_SALT);
             chave(k, i, "hs"); g_nvs.putBytes(k, r.hash, TAM_HASH);
+            chave(k, i, "it"); g_nvs.putUInt(k, r.iter);
         }
     }
     g_nvs.end();
 }
 
-bool calcularHash(const char* senha, const uint8_t* salt, uint8_t* saida) {
-    mbedtls_md_context_t ctx;
-    mbedtls_md_init(&ctx);
-    const mbedtls_md_info_t* info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-    bool ok = mbedtls_md_setup(&ctx, info, 1) == 0 &&
-              mbedtls_pkcs5_pbkdf2_hmac(&ctx, (const uint8_t*)senha, strlen(senha), salt, TAM_SALT,
-                                        ITERACOES, TAM_HASH, saida) == 0;
-    mbedtls_md_free(&ctx);
-    return ok;
+// PBKDF2-HMAC-SHA256 com 32 bytes de saída (um bloco). Os estados do HMAC (chave XOR ipad/opad)
+// são calculados uma vez e copiados a cada repetição: cada repetição custa só 4 compressões do SHA-256.
+bool pbkdf2Rapido(const char* senha, const uint8_t* salt, uint32_t repeticoes, uint8_t* saida) {
+    uint8_t k[64] = {0};
+    size_t n = strlen(senha);
+    mbedtls_sha256_context ipad, opad, c;
+    mbedtls_sha256_init(&ipad);
+    mbedtls_sha256_init(&opad);
+    mbedtls_sha256_init(&c);
+    if (n > 64) {
+        mbedtls_sha256((const uint8_t*)senha, n, k, 0);
+    } else {
+        memcpy(k, senha, n);
+    }
+    uint8_t bloco[64];
+    for (int i = 0; i < 64; i++) bloco[i] = k[i] ^ 0x36;
+    mbedtls_sha256_starts(&ipad, 0);
+    mbedtls_sha256_update(&ipad, bloco, 64);
+    for (int i = 0; i < 64; i++) bloco[i] = k[i] ^ 0x5c;
+    mbedtls_sha256_starts(&opad, 0);
+    mbedtls_sha256_update(&opad, bloco, 64);
+    memset(k, 0, sizeof(k));
+    memset(bloco, 0, sizeof(bloco));
+
+    uint8_t u[TAM_HASH], t[TAM_HASH];
+    static const uint8_t UM[4] = {0, 0, 0, 1};
+    // U1 = HMAC(senha, salt || 1)
+    mbedtls_sha256_clone(&c, &ipad);
+    mbedtls_sha256_update(&c, salt, TAM_SALT);
+    mbedtls_sha256_update(&c, UM, 4);
+    mbedtls_sha256_finish(&c, u);
+    mbedtls_sha256_clone(&c, &opad);
+    mbedtls_sha256_update(&c, u, TAM_HASH);
+    mbedtls_sha256_finish(&c, u);
+    memcpy(t, u, TAM_HASH);
+    for (uint32_t j = 1; j < repeticoes; j++) {
+        mbedtls_sha256_clone(&c, &ipad);
+        mbedtls_sha256_update(&c, u, TAM_HASH);
+        mbedtls_sha256_finish(&c, u);
+        mbedtls_sha256_clone(&c, &opad);
+        mbedtls_sha256_update(&c, u, TAM_HASH);
+        mbedtls_sha256_finish(&c, u);
+        for (int i = 0; i < TAM_HASH; i++) t[i] ^= u[i];
+        if ((j & 1023) == 0) yield();
+    }
+    memcpy(saida, t, TAM_HASH);
+    memset(u, 0, sizeof(u));
+    memset(t, 0, sizeof(t));
+    mbedtls_sha256_free(&ipad);
+    mbedtls_sha256_free(&opad);
+    mbedtls_sha256_free(&c);
+    return true;
+}
+
+bool calcularHash(const char* senha, const uint8_t* salt, uint32_t iter, uint8_t* saida) {
+    return pbkdf2Rapido(senha, salt, iter, saida);
 }
 
 // Comparação em tempo constante.
@@ -130,14 +183,23 @@ uint8_t sortearAvatar() {
     return 0;
 }
 
-void criarPastas(const char* id) {
-    if (!hal::sdMontado()) return;
-    static const char* const SUB[] = {"", "/config", "/data", "/documentos", "/documentos/textos",
-                                      "/documentos/gravacoes", "/tmp", "/sessao"};
+// config/, tmp/ e sessao/ ficam no C:; data/ e documentos/ no cartão (core/drives.h).
+void criarPastasConta(const char* id) {
+    static const char* const SUB[] = {"/config", "/tmp", "/sessao", "/data", "/documentos/textos",
+                                      "/documentos/gravacoes"};
     char caminho[64];
     for (const char* s : SUB) {
         snprintf(caminho, sizeof(caminho), "/usuarios/%s%s", id, s);
-        if (!SD.exists(caminho)) SD.mkdir(caminho);
+        arquivos::criarPastas(caminho);
+    }
+    // Os Documentos também no C: (2026-12-21), para a pessoa gravar na memória interna.
+    if (drives::cMontado()) {
+        snprintf(caminho, sizeof(caminho), "/usuarios/%s/documentos", id);
+        drives::c().mkdir("/usuarios");
+        char conta[48];
+        snprintf(conta, sizeof(conta), "/usuarios/%s", id);
+        drives::c().mkdir(conta);
+        drives::c().mkdir(caminho);
     }
 }
 
@@ -168,7 +230,10 @@ void carregar() {
         chave(k, i, "av"); r.c.avatar = g_nvs.getUChar(k, 0);
         chave(k, i, "hs");
         r.c.temSenha = g_nvs.isKey(k) && g_nvs.getBytes(k, r.hash, TAM_HASH) == TAM_HASH;
-        if (r.c.temSenha) { chave(k, i, "sl"); g_nvs.getBytes(k, r.salt, TAM_SALT); }
+        if (r.c.temSenha) {
+            chave(k, i, "sl"); g_nvs.getBytes(k, r.salt, TAM_SALT);
+            chave(k, i, "it"); r.iter = g_nvs.getUInt(k, ITERACOES_ANTIGAS);
+        }
     }
     g_nvs.end();
     Serial.printf("[contas] %d conta(s)\n", g_n);
@@ -189,11 +254,12 @@ int criar(const char* nome, const char* senha, bool admin) {
     r.c.temSenha = senha && *senha;
     if (r.c.temSenha) {
         esp_fill_random(r.salt, TAM_SALT);
-        if (!calcularHash(senha, r.salt, r.hash)) return -1;
+        r.iter = ITERACOES;
+        if (!calcularHash(senha, r.salt, r.iter, r.hash)) return -1;
     }
     g_n++;
     salvar();
-    criarPastas(r.c.id);
+    criarPastasConta(r.c.id);
     Serial.printf("[contas] criada '%s' (%s, avatar %d, %s)\n", r.c.id, r.c.admin ? "admin" : "usuario",
                   r.c.avatar, r.c.temSenha ? "com senha" : "sem senha");
     return g_n - 1;
@@ -205,10 +271,12 @@ bool definirSenha(int i, const char* senha) {
     r.c.temSenha = senha && *senha;
     if (r.c.temSenha) {
         esp_fill_random(r.salt, TAM_SALT);  // salt novo a cada senha nova
-        if (!calcularHash(senha, r.salt, r.hash)) return false;
+        r.iter = ITERACOES;
+        if (!calcularHash(senha, r.salt, r.iter, r.hash)) return false;
     } else {
         memset(r.salt, 0, TAM_SALT);
         memset(r.hash, 0, TAM_HASH);
+        r.iter = 0;
     }
     r.falhas = 0;
     r.liberaEm = 0;
@@ -248,7 +316,21 @@ bool apagar(int i) {
     }
     char caminho[48];
     snprintf(caminho, sizeof(caminho), "/usuarios/%s", g_reg[i].c.id);
-    if (hal::sdMontado() && SD.exists(caminho)) arquivos::apagarRecursivo(caminho);
+    if (hal::sdMontado() && SD.exists(caminho)) arquivos::apagarRecursivo(caminho);  // D:
+    if (drives::cMontado() && drives::existe(caminho)) {  // C:
+        File d = drives::c().open(caminho);
+        const bool dir = d && d.isDirectory();
+        if (d) d.close();
+        if (dir) {
+            static const char* const SUB_C[] = {"/config", "/tmp", "/sessao"};
+            char sub[64];
+            for (const char* x : SUB_C) {
+                snprintf(sub, sizeof(sub), "%s%s", caminho, x);
+                if (drives::existe(sub)) arquivos::apagarRecursivo(sub);
+            }
+            drives::c().rmdir(caminho);
+        }
+    }
     for (int j = i; j < g_n - 1; j++) g_reg[j] = g_reg[j + 1];
     g_n--;
     salvar();
@@ -270,17 +352,32 @@ bool conferirSenha(int i, const char* senha) {
     if (esperaRestanteMs(i) > 0) return false;
     uint8_t h[TAM_HASH];
     uint32_t t0 = millis();
-    bool ok = calcularHash(senha ? senha : "", r.salt, h) && iguais(h, r.hash, TAM_HASH);
+    bool ok = calcularHash(senha ? senha : "", r.salt, r.iter, h) && iguais(h, r.hash, TAM_HASH);
     Serial.printf("[contas] senha conferida em %lu ms: %s\n", millis() - t0, ok ? "certa" : "errada");
     memset(h, 0, sizeof(h));
     if (ok) {
         r.falhas = 0;
         r.liberaEm = 0;
+        // Hash de uma versão antiga: refaz com o número de repetições de agora (e um salt novo).
+        if (r.iter < ITERACOES) {
+            uint8_t sal[TAM_SALT];
+            esp_fill_random(sal, TAM_SALT);
+            if (calcularHash(senha ? senha : "", sal, ITERACOES, h)) {
+                memcpy(r.salt, sal, TAM_SALT);
+                memcpy(r.hash, h, TAM_HASH);
+                r.iter = ITERACOES;
+                salvar();
+                Serial.printf("[contas] '%s': hash refeito com %lu repeticoes\n", r.c.id, (unsigned long)ITERACOES);
+            }
+            memset(h, 0, sizeof(h));
+        }
     } else {
         r.falhas++;
         r.liberaEm = millis() + esperaPara(r.falhas);
     }
     return ok;
 }
+
+void criarPastas(const char* id) { criarPastasConta(id); }
 
 }  // namespace contas

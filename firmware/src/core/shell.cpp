@@ -1,0 +1,242 @@
+#include "shell.h"
+
+#include <Arduino.h>
+#include <SD.h>
+#include <Preferences.h>
+#include "drives.h"
+#include "ota.h"
+#include "../hal/hal.h"
+#include "arquivos.h"
+#include "config.h"
+#include "contas.h"
+#include "relogio.h"
+#include "memoria.h"
+#include "../ui/tela_setup.h"
+#include "../ui/popup.h"
+#include "../ui/barra.h"
+
+namespace shell {
+
+namespace {
+
+void cmdLs(Print& out, const char* caminho) {
+    // "ls c:/config" lista a memória interna (C:, core/drives.h); sem "c:", o cartão.
+    const bool c = !strncasecmp(caminho, "c:", 2);
+    if (c) caminho = caminho[2] ? caminho + 2 : "/";
+    if (c ? !drives::cMontado() : !hal::sdMontado()) { out.println(c ? "c: nao montado" : "sd: nao montado"); return; }
+    if (c && !drives::existeEm(drives::c(), caminho)) { out.printf("ls: c:%s: nao existe\n", caminho); return; }
+    File d = c ? drives::c().open(caminho) : SD.open(caminho);
+    if (!d) { out.printf("ls: %s: nao existe\n", caminho); return; }
+    if (!d.isDirectory()) { out.printf("%s %u\n", d.name(), (unsigned)d.size()); d.close(); return; }
+    for (File f = d.openNextFile(); f; f = d.openNextFile()) {
+        if (f.isDirectory()) out.printf("  %s/\n", f.name());
+        else out.printf("  %-24s %u\n", f.name(), (unsigned)f.size());
+        f.close();
+    }
+    d.close();
+}
+
+void cmdCat(Print& out, const char* caminho) {
+    if (!hal::sdMontado()) { out.println("sd: nao montado"); return; }
+    File f = SD.open(caminho);
+    if (!f || f.isDirectory()) { out.printf("cat: %s: nao e arquivo\n", caminho); return; }
+    uint8_t buf[128];
+    while (f.available()) {
+        size_t n = f.read(buf, sizeof(buf));
+        out.write(buf, n);
+    }
+    f.close();
+    out.println();
+}
+
+// Tira o próximo argumento de p (aceita "entre aspas" para nomes com espaço).
+char* proximoArg(char*& p) {
+    while (p && *p == ' ') p++;
+    if (!p || !*p) return nullptr;
+    char* ini = p;
+    if (*p == '"') {
+        ini = ++p;
+        while (*p && *p != '"') p++;
+    } else {
+        while (*p && *p != ' ') p++;
+    }
+    if (*p) *p++ = 0;
+    return ini;
+}
+
+// Comandos de contas. PROVISÓRIO: enquanto o setup (seção 10) não existe. Antes de
+// lançar, só valer no modo desenvolvedor (qualquer um com um cabo USB criaria contas).
+void cmdContas(Print& out) {
+    int n = contas::quantidade();
+    if (!n) { out.println("nenhuma conta"); return; }
+    for (int i = 0; i < n; i++) {
+        const auto& c = contas::conta(i);
+        out.printf("  %d: %s (%s) %s, avatar %d, %s\n", i, c.nome, c.id, c.admin ? "admin" : "usuario",
+                      c.avatar, c.temSenha ? "com senha" : "sem senha");
+    }
+}
+
+void cmdCriarConta(Print& out, char* arg) {
+    char* nome = proximoArg(arg);
+    char* senha = proximoArg(arg);
+    char* tipo = proximoArg(arg);
+    if (!nome) { out.println("uso: conta-criar \"Nome\" [senha|-] [admin]"); return; }
+    if (senha && !strcmp(senha, "-")) senha = nullptr;
+    bool admin = tipo && !strcmp(tipo, "admin");
+    int i = contas::criar(nome, senha, admin);
+    if (i < 0) out.println("conta-criar: falhou (limite de 10 contas?)");
+    else cmdContas(out);
+}
+
+}  // namespace
+
+bool executar(char* linha, Print& out, Origem origem) {
+    while (*linha == ' ') linha++;
+    char* arg = strchr(linha, ' ');
+    if (arg) { *arg++ = 0; while (*arg == ' ') arg++; }
+    if (!*linha) return true;
+
+    // Segurança (2026-12-19): quem está do outro lado do cabo pode ser um PC qualquer (ou um
+    // programa malicioso nele). Fora do modo desenvolvedor, que só um administrador liga no
+    // próprio aparelho, valem só os comandos que leem o estado geral, sem arquivos nem contas.
+    static const char* const LIVRES[] = {"help", "ver", "free", "uptime", "df", "reboot"};
+    bool livre = false;
+    for (const char* c : LIVRES) livre = livre || !strcmp(linha, c);
+    if (!livre && !config::aparelho().modoDesenvolvedor) {
+        out.printf("%s: so com o modo desenvolvedor ligado (Configuracoes > Sistema)\n", linha);
+        return true;
+    }
+
+    if (!strcmp(linha, "help")) {
+        out.println("comandos: help ver free uptime df (os outros so com o modo desenvolvedor:) ls [pasta] cat <arquivo> data contas conta-criar conta-apagar sistema fabrica reboot");
+        if (origem == Origem::Serial)
+            out.println("so na serial: arq-abrir arq-b64 arq-bin arq-fechar rm remote [on|off|aceitar|recusar|fim|pedir <id>|servidor host[:porta] [ws]|servidor padrao]");
+    } else if (!strcmp(linha, "ver")) {
+        out.printf("Aurium OS %s (build %s %s) em %s\n", AURIUM_VERSAO, __DATE__, __TIME__,
+                      hal::nomeModelo());
+    } else if (!strcmp(linha, "free")) {
+        if (origem == Origem::Serial) memoria::imprimir("free");  // o formato que os scripts do PC leem
+        else { const auto e = memoria::ler(); out.printf("livre %.1f KB, maior bloco %.1f KB, menor marca %.1f KB\n", e.livre / 1024.0f, e.maiorBloco / 1024.0f, e.menorMarca / 1024.0f); }
+    } else if (!strcmp(linha, "uptime")) {
+        uint32_t s = millis() / 1000;
+        out.printf("ligado ha %luh %02lum %02lus\n", s / 3600, (s / 60) % 60, s % 60);
+    } else if (!strcmp(linha, "df")) {
+        if (!hal::sdMontado()) out.println("sd: nao montado");
+        else out.printf("sd: %.2f GB usados de %.2f GB\n", SD.usedBytes() / 1e9, SD.totalBytes() / 1e9);
+        if (drives::cMontado()) out.printf("c: %u KB usados de %u KB\n", (unsigned)(drives::cUsado() / 1024), (unsigned)(drives::cTotal() / 1024));
+    } else if (!strcmp(linha, "ls") || !strcmp(linha, "dir")) {
+        cmdLs(out, arg && *arg ? arg : "/");
+    } else if (!strcmp(linha, "cat") || !strcmp(linha, "type")) {
+        if (arg && *arg) cmdCat(out, arg); else out.println("uso: cat <arquivo>");
+    } else if (!strcmp(linha, "data") || !strcmp(linha, "date")) {
+        int a, me, d, h, mi;
+        if (arg && sscanf(arg, "%d-%d-%d %d:%d", &a, &me, &d, &h, &mi) == 5) {
+            out.println(relogio::acertar(a, me, d, h, mi) ? "data: acertada" : "data: valor invalido");
+        } else if (arg && *arg) {
+            out.println("uso: data AAAA-MM-DD HH:MM");
+            return true;
+        }
+        int hh, mm, sem, dd, mes;
+        relogio::horaMinuto(hh, mm);
+        if (relogio::data(sem, dd, mes)) out.printf("%02d/%02d %02d:%02d\n", dd, mes, hh, mm);
+        else out.printf("%02d:%02d (hora nao acertada)\n", hh, mm);
+    } else if (!strcmp(linha, "contas")) {
+        cmdContas(out);
+    } else if (!strcmp(linha, "conta-criar")) {
+        cmdCriarConta(out, arg);
+    } else if (!strcmp(linha, "conta-apagar")) {
+        if (!arg || !*arg) { out.println("uso: conta-apagar <numero>"); return true; }
+        if (contas::apagar(atoi(arg))) cmdContas(out);
+        else out.println("conta-apagar: nao pode (ultimo administrador?)");
+    } else if (!strcmp(linha, "barra")) {
+        // Teste de desenvolvimento: liga os itens da caixa de status que ainda não têm quem
+        // os ligue (notificações e Aurium Update). "barra notif on|off", "barra update on|off".
+        char o[12] = "";
+        const char* v = "";
+        if (arg) {
+            const char* sp = strchr(arg, ' ');
+            strlcpy(o, arg, sp && (size_t)(sp - arg) < sizeof(o) ? (size_t)(sp - arg) + 1 : sizeof(o));
+            v = sp ? sp + 1 : "";
+        }
+        const bool on = !strcmp(v, "on");
+        if (!strcmp(o, "notif")) barra::definirNotificacao(on);
+        else if (!strcmp(o, "update")) barra::definirAtualizacao(on);
+        else { out.println("uso: barra notif|update on|off"); return true; }
+        out.printf("barra: %s %s\n", o, on ? "on" : "off");
+    } else if (!strcmp(linha, "popup")) {
+        // Teste de desenvolvimento: mostra um pop-up por cima da tela atual (seção 5).
+        // Ao fechar, a tela de baixo não é redesenhada: é só um teste.
+        static const char* LONGA =
+            "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nullam sed vulputate tortor. "
+            "Donec et magna nisi. Pellentesque molestie tempus nisi, vitae pulvinar dolor faucibus "
+            "dignissim. Nullam vel lectus quis justo posuere tincidunt. Sed at mi eu libero "
+            "commodo sodales. Fim da mensagem.";
+        const char* a = arg ? arg : "";
+        popup::Categoria c = !strcmp(a, "decisao") || !strcmp(a, "nao") ? popup::Categoria::Decisao
+                           : !strcmp(a, "erro") ? popup::Categoria::Erro
+                           : !strcmp(a, "bloqueio") ? popup::Categoria::Bloqueio
+                           : !strcmp(a, "sucesso") ? popup::Categoria::Sucesso
+                           : !strcmp(a, "info") ? popup::Categoria::Info : popup::Categoria::Alerta;
+        const bool curta = !strcmp(a, "erro") || !strcmp(a, "bloqueio") || !strcmp(a, "sucesso") || !strcmp(a, "nao");
+        popup::Escolha e = popup::mostrar(c, "Atenção", curta ? "Mensagem curta, cabe numa tela só." : LONGA,
+                                          !strcmp(a, "nao"));
+        out.printf("popup: escolha %d (0 sim, 1 nao, 2 cancelar, 3 ok)\n", (int)e);
+    } else if (!strcmp(linha, "previa")) {
+        // Teste de desenvolvimento: reinicia e mostra a tela de idioma do setup antes do
+        // login, sem apagar nada.
+        const int qual = arg && !strcmp(arg, "idioma") ? 1 : arg && !strcmp(arg, "wifi") ? 2
+                       : arg && !strcmp(arg, "nome") ? 3 : arg && !strcmp(arg, "senha") ? 4
+                       : arg && !strcmp(arg, "aparelho") ? 5
+                       : arg && !strcmp(arg, "fuso") ? 6
+                       : arg && !strcmp(arg, "atualizacao") ? 7 : 0;
+        if (!qual) { out.println("uso: previa idioma|wifi|nome|senha|aparelho|fuso|atualizacao"); return true; }
+        tela_setup::g_previaPedida = qual;
+        out.printf("previa: reiniciando para mostrar a tela de %s...\n", arg);
+        out.flush();
+        delay(200);
+        ESP.restart();
+    } else if (!strcmp(linha, "fabrica")) {
+        // PROVISÓRIO (só para testar o setup): apaga contas, redes, configurações e
+        // /usuarios, e reinicia na primeira inicialização. A Recuperação de verdade (9.12)
+        // vem com as Configurações. Exige "fabrica sim" para não ser digitado sem querer.
+        if (!arg || strcmp(arg, "sim")) { out.println("uso: fabrica sim  (apaga TUDO e reinicia no setup)"); return true; }
+        Preferences p;
+        for (const char* ns : {"contas", "wifi", "remote"}) { p.begin(ns, false); p.clear(); p.end(); }
+        if (hal::sdMontado()) {
+            arquivos::apagarRecursivo("/usuarios");
+            SD.remove("/config/settings.json");
+        }
+        drives::formatarC();  // configurações e preferências ficam no C: (core/drives.h)
+        out.println("fabrica: tudo apagado; reiniciando no setup...");
+        out.flush();
+        delay(200);
+        ESP.restart();
+    } else if (!strcmp(linha, "sistema")) {
+        // "sistema" (estado), "sistema instalar <arquivo>" e "sistema anterior" (core/ota.h).
+        if (!arg || !strcmp(arg, "estado")) {
+            char v[16];
+            const bool ant = ota::versaoAnterior(v, sizeof(v));
+            out.printf("sistema: %s em %s%s; outra parte: %s\n", AURIUM_VERSAO, ota::parteAtual(),
+                          ota::emTeste() ? " (em teste)" : "", ant ? v : "vazia");
+        } else if (!strncmp(arg, "instalar ", 9)) {
+            const ota::Resultado r = ota::instalar(arg + 9);
+            out.printf("sistema instalar: %s\n", ota::texto(r));
+            if (r == ota::Resultado::Ok) ota::reiniciar();
+        } else if (!strcmp(arg, "anterior")) {
+            if (ota::voltarAnterior()) ota::reiniciar();
+            else out.println("sistema: a outra parte nao tem uma versao valida");
+        } else {
+            out.println("uso: sistema [estado|instalar <arquivo>|anterior]");
+        }
+    } else if (!strcmp(linha, "reboot")) {
+        out.println("reiniciando...");
+        out.flush();
+        ESP.restart();
+    } else {
+        return false;
+    }
+    return true;
+}
+
+
+}  // namespace shell

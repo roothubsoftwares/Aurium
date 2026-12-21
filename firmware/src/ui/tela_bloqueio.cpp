@@ -1,6 +1,8 @@
 #include "tela_bloqueio.h"
 
 #include <Arduino.h>
+#include <SD.h>
+#include "esp_heap_caps.h"
 #include "../core/clima.h"
 #include "../core/config.h"
 #include "../core/contas.h"
@@ -41,7 +43,7 @@ struct Estado {
 };
 
 Fundo fundoDaConta(int) {
-    Fundo f = fundo::dePreferencia(config::conta().fundoBloqueio, fundo::bloqueioPadrao());
+    Fundo f = fundo::daConta(config::conta().fundoBloqueio, true, config::idConta());
     f.gradiente = true;  // 110 linhas, de 0% a 80% de preto (o protótipo)
     f.gradAltura = 110;
     f.gradMax = 205;
@@ -122,7 +124,109 @@ bool ehSetaCima(const teclado::Evento& ev) {
     return ev.tecla == Tecla::Cima || (ev.tecla == Tecla::Caractere && (ev.c == ';' || ev.c == ':'));
 }
 
+bool g_fechou = false;
+
+// A tela de antes do bloqueio vai para o SD em faixas de 8 linhas (a tela devolve os
+// pixels pela SPI; sem framebuffer, seção 6) e volta depois de desbloquear.
+constexpr const char* ARQ_TELA = "/cache/.tela.raw";
+constexpr int FAIXA = 8;
+
+bool guardarTela() {
+    if (!hal::sdMontado()) return false;
+    auto& t = hal::tela();
+    const int W = t.width(), H = t.height();
+    uint16_t* buf = (uint16_t*)malloc(W * FAIXA * 2);
+    if (!buf) return false;
+    if (!SD.exists("/cache")) SD.mkdir("/cache");
+    File f = SD.open(ARQ_TELA, FILE_WRITE);
+    bool ok = (bool)f;
+    for (int y = 0; ok && y < H; y += FAIXA) {
+        const int h = (H - y) < FAIXA ? (H - y) : FAIXA;
+        t.readRect(0, y, W, h, buf);  // vem em swap565
+        ok = f.write((const uint8_t*)buf, W * h * 2) == (size_t)(W * h * 2);
+    }
+    if (f) f.close();
+    free(buf);
+    if (!ok) SD.remove(ARQ_TELA);
+    return ok;
+}
+
+// Sem o cartão (ou com ele cheio), a tela vai para a RAM, só durante o bloqueio e só se
+// sobrar memória para o resto (o clima usa ~45 KB de TLS): 240 x 135 x 2 = 64.800 bytes.
+constexpr size_t MARGEM_RAM = 64 * 1024;
+uint16_t* g_telaRam = nullptr;
+
+bool guardarTelaRam() {
+    auto& t = hal::tela();
+    const size_t tam = (size_t)t.width() * t.height() * 2;
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < tam + MARGEM_RAM) return false;
+    g_telaRam = (uint16_t*)malloc(tam);
+    if (!g_telaRam) return false;
+    for (int y = 0; y < t.height(); y += FAIXA) {
+        const int h = (t.height() - y) < FAIXA ? (t.height() - y) : FAIXA;
+        t.readRect(0, y, t.width(), h, g_telaRam + (size_t)y * t.width());
+    }
+    return true;
+}
+
+bool restaurarTelaRam() {
+    if (!g_telaRam) return false;
+    auto& t = hal::tela();
+    t.pushImage(0, 0, t.width(), t.height(), (const lgfx::swap565_t*)g_telaRam);
+    free(g_telaRam);
+    g_telaRam = nullptr;
+    return true;
+}
+
+void descartarTelaRam() {
+    free(g_telaRam);
+    g_telaRam = nullptr;
+}
+
+bool restaurarTela() {
+    auto& t = hal::tela();
+    const int W = t.width(), H = t.height();
+    uint16_t* buf = (uint16_t*)malloc(W * FAIXA * 2);
+    File f = SD.open(ARQ_TELA, FILE_READ);
+    bool ok = buf && f;
+    for (int y = 0; ok && y < H; y += FAIXA) {
+        const int h = (H - y) < FAIXA ? (H - y) : FAIXA;
+        ok = f.read((uint8_t*)buf, W * h * 2) == W * h * 2;
+        if (ok) t.pushImage(0, y, W, h, (const lgfx::swap565_t*)buf);
+    }
+    if (f) f.close();
+    free(buf);
+    SD.remove(ARQ_TELA);  // não deixa a tela da conta no cartão
+    return ok;
+}
+
 }  // namespace
+
+bool fechouProgramas() { return g_fechou; }
+
+bool noLugar() {
+    int conta = -1;
+    for (int i = 0; i < contas::quantidade(); i++)
+        if (!strcmp(contas::conta(i).id, config::idConta())) conta = i;
+    if (conta < 0) return true;
+    g_fechou = false;
+    const uint32_t t0 = millis();
+    const bool guardou = guardarTela();
+    const bool naRam = !guardou && guardarTelaRam();
+    Serial.printf("[bloqueio] tela %s (%lu ms)\n",
+                  guardou ? "guardada no SD" : naRam ? "guardada na RAM" : "NAO guardada", millis() - t0);
+    const Saida s = executar(conta);
+    if (s == Saida::TrocarPerfil) {
+        if (guardou) SD.remove(ARQ_TELA);
+        descartarTelaRam();
+        return false;
+    }
+    const bool voltou = guardou ? restaurarTela() : restaurarTelaRam();
+    Serial.printf("[bloqueio] desbloqueado; tela %s; pilha livre %u bytes\n", voltou ? "de volta" : "PERDIDA",
+                  (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+    if (!voltou) hal::tela().fillScreen(0x0000);
+    return true;
+}
 
 Saida executar(int conta) {
     Estado e;
@@ -152,7 +256,7 @@ Saida executar(int conta) {
             if (!temSenha) return Saida::Desbloqueou;
             switch (tela_login::senhaDesbloqueio(conta)) {
                 case tela_login::Desbloqueio::Entrou: return Saida::Desbloqueou;
-                case tela_login::Desbloqueio::TrocarPerfil: return Saida::TrocarPerfil;
+                case tela_login::Desbloqueio::TrocarPerfil: g_fechou = true; return Saida::TrocarPerfil;
                 case tela_login::Desbloqueio::Voltou:
                     desenharTudo(e, conta);
                     sistema::limparBloqueio();

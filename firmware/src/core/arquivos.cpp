@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <SD.h>
 #include "../hal/hal.h"
+#include "drives.h"
 
 namespace arquivos {
 
@@ -16,27 +17,30 @@ const char* const PASTAS[] = {
 }  // namespace
 
 bool prepararEstrutura() {
-    if (!hal::sdMontado()) return false;
     int criadas = 0;
     for (const char* p : PASTAS) {
-        if (!SD.exists(p)) {
-            if (SD.mkdir(p)) {
+        if (!drives::montado(p)) continue;
+        fs::FS& fs = drives::de(p);
+        if (!drives::existe(p)) {
+            if (fs.mkdir(p)) {
                 criadas++;
             } else {
-                Serial.printf("[sd] falha ao criar %s\n", p);
+                Serial.printf("[arquivos] falha ao criar %s\n", p);
             }
         }
     }
-    if (criadas) Serial.printf("[sd] %d pastas criadas\n", criadas);
-    return true;
+    if (criadas) Serial.printf("[arquivos] %d pastas criadas\n", criadas);
+    return hal::sdMontado();
 }
 
 bool apagarRecursivo(const char* caminho) {
-    File d = SD.open(caminho);
+    if (!drives::montado(caminho)) return false;
+    fs::FS& fs = drives::de(caminho);
+    File d = fs.open(caminho);
     if (!d) return false;
     if (!d.isDirectory()) {
         d.close();
-        return SD.remove(caminho);
+        return fs.remove(caminho);
     }
     // Junta os nomes antes de apagar: apagar enquanto lê a pasta confunde a FAT.
     String filhos[16];
@@ -53,20 +57,36 @@ bool apagarRecursivo(const char* caminho) {
         if (!ok) break;
     }
     d.close();
-    return SD.rmdir(caminho) && ok;
+    return fs.rmdir(caminho) && ok;
+}
+
+bool criarPastas(const char* caminho) {
+    if (!caminho || caminho[0] != '/' || !drives::montado(caminho)) return false;
+    fs::FS& fs = drives::de(caminho);
+    char p[160];
+    strlcpy(p, caminho, sizeof(p));
+    for (char* b = p + 1; *b; b++) {
+        if (*b != '/') continue;
+        *b = 0;
+        if (!drives::existe(p)) fs.mkdir(p);
+        *b = '/';
+    }
+    return drives::existe(p) || fs.mkdir(p);
 }
 
 void limparTmp() {
-    if (!hal::sdMontado()) return;
-    File usuarios = SD.open("/usuarios");
+    // As tmp/ das contas ficam no C: (core/drives.h).
+    if (!drives::cMontado()) return;
+    fs::FS& fs = drives::c();
+    File usuarios = fs.open("/usuarios");
     if (!usuarios || !usuarios.isDirectory()) return;
     for (File u = usuarios.openNextFile(); u; u = usuarios.openNextFile()) {
         if (u.isDirectory()) {
             String tmp = String("/usuarios/") + u.name() + "/tmp";
-            if (SD.exists(tmp)) {
+            if (drives::existe(tmp)) {
                 apagarRecursivo(tmp.c_str());
-                SD.mkdir(tmp);
-                Serial.printf("[sd] %s limpa\n", tmp.c_str());
+                fs.mkdir(tmp);
+                Serial.printf("[arquivos] %s limpa\n", tmp.c_str());
             }
         }
         u.close();

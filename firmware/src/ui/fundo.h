@@ -38,14 +38,32 @@ constexpr int GRADIENTE_ALTURA = 25, GRADIENTE_Y = ALTURA - GRADIENTE_ALTURA;
 Fundo bloqueioPadrao();
 Fundo areaDeTrabalhoPadrao();
 
+// Wallpapers do sistema (2026-12-20), na ordem da tela de fundo: 0 = o padrão da área de
+// trabalho, 1 = o padrão do bloqueio. Cada um tem uma miniatura de 44x25 na flash.
+constexpr int N_WALLPAPERS = 6;
+constexpr int MINI_L = 44, MINI_A = 25;
+Fundo wallpaper(int i);
+const uint8_t* miniatura(int i);  // RGB565 big-endian
+
+// Preferência de fundo da conta (fundo_area / fundo_bloqueio):
+//   -1 = o padrão; 0..0xFFFF = cor sólida RGB565; PREF_IMAGEM - i = o wallpaper i do sistema;
+//   PREF_PROPRIA = a imagem escolhida nos arquivos, convertida em
+//   /usuarios/<conta>/config/fundo_area.raw (ou fundo_bloqueio.raw).
+constexpr int32_t PREF_IMAGEM = -10, PREF_PROPRIA = -100;
+inline int32_t prefImagem(int i) { return PREF_IMAGEM - i; }
+inline int imagemDaPref(int32_t p) {  // -1 se não for um wallpaper do sistema
+    return p <= PREF_IMAGEM && p > PREF_IMAGEM - N_WALLPAPERS ? PREF_IMAGEM - p : -1;
+}
+// Caminho da imagem própria de uma conta.
+void caminhoProprio(const char* idConta, bool bloqueio, char* buf, int tam);
+// O fundo de uma conta a partir da preferência (bloqueio = wallpaper de bloqueio).
+Fundo daConta(int32_t pref, bool bloqueio, const char* idConta);
+
 // Copia para o SD os wallpapers embutidos que faltarem (primeiro boot, seção 10).
 void instalarPadroes();
 
 // Desenha o fundo na tela inteira, em faixas.
 // Preferência da conta (config::COR_PADRAO = o padrão; senão, uma cor sólida RGB565).
-inline Fundo dePreferencia(int32_t pref, const Fundo& padrao) {
-    return pref < 0 ? padrao : Fundo::cor((uint16_t)pref);
-}
 void desenhar(const Fundo& f);
 
 // Redesenha só um retângulo do fundo (apaga o que estava por cima).

@@ -12,3 +12,7 @@ img/avatar-aves-*.webp
 
 # Espelho da tela: o programa do PC (M5Remote) fica num repositório próprio
 firmware/tools/m5remote/
+
+# Chaves de assinatura de TESTE (a de verdade nunca fica no PC de desenvolvimento)
+firmware/tools/chaves_teste/
+*.pem

@@ -7,6 +7,8 @@
 
 #include <Arduino.h>
 #include <SD.h>
+#include "core/drives.h"
+#include "core/ota.h"
 
 #include "core/arquivos.h"
 #include "core/config.h"
@@ -23,6 +25,7 @@
 #include "ui/tela_area.h"
 #include "ui/tela_bloqueio.h"
 #include "ui/tela_boot.h"
+#include "ui/tela_energia.h"
 #include "ui/tela_login.h"
 #include "ui/tela_setup.h"
 #include "ui/texto.h"
@@ -72,17 +75,22 @@ void setup() {
     teclado::iniciar();
     tela_boot::animar();
 
-    if (hal::montarSD()) {
+    // C: (memória interna) e D: (cartão, opcional): docs/PLANO_ARMAZENAMENTO.md.
+    ota::aoIniciar();  // a versão em teste conta o boot (e volta à anterior depois de 3)
+    drives::iniciar();
+    tela_boot::animar();
+    const bool sd = hal::montarSD();
+    if (sd) {
         Serial.printf("[sd] montado: %.2f GB\n", SD.totalBytes() / 1e9);
-        arquivos::prepararEstrutura();
-        tela_boot::animar();
-        arquivos::limparTmp();
-        tela_boot::animar();
-        fundo::instalarPadroes();
-        registrarBoot();
     } else {
-        Serial.println("[sd] ERRO: cartao nao montado (usando os wallpapers da flash)");
+        Serial.println("[sd] cartao nao montado: o sistema segue so com o C:");
     }
+    drives::migrarDoCartao();  // uma vez: o que ficava no cartão em versões antigas
+    arquivos::prepararEstrutura();
+    tela_boot::animar();
+    arquivos::limparTmp();
+    tela_boot::animar();
+    if (sd) registrarBoot();
     tela_boot::animar();
     idioma::carregarInstalados();  // idiomas de pacote (/system/lang/), antes do idioma salvo
     config::carregar();  // idioma e fuso do aparelho
@@ -91,6 +99,7 @@ void setup() {
     // conexão numa tarefa à parte. O boot não espera nenhum dos dois.
     if (config::aparelho().wifiLigado) wifi::conectarSalvas();
     contas::carregar();
+    for (int i = 0; i < contas::quantidade(); i++) contas::criarPastas(contas::conta(i).id);
     if (contas::quantidade() > 0) atualizacao::iniciar();  // no setup, o passo 7 faz isso
 
     memoria::imprimir("pronto");
@@ -131,9 +140,20 @@ void loop() {
     for (;;) {
         config::entrarNaConta(contas::conta(conta).id);
         Serial.printf("[sistema] entrou: %s\n", contas::conta(conta).id);
+        ota::confirmar();  // chegou numa conta: a versão nova deu certo
         memoria::imprimir("login");
         sistema::limparBloqueio();
+        // O bloqueio abre por cima da tela em que a pessoa está e volta para ela.
+        sistema::definirBloqueioNoLugar(tela_bloqueio::noLugar);
         bool trocar = tela_area::executar(conta) == tela_area::Saida::TrocarConta;
+        sistema::definirBloqueioNoLugar(nullptr);
+        if (!trocar && sistema::trocaPendente()) {
+            // Trocou de perfil na tela de bloqueio: as telas já saíram. Com o "Sair", os
+            // programas são fechados de novo (os apps gravaram o estado ao sair).
+            trocar = true;
+            if (tela_bloqueio::fechouProgramas()) tela_energia::fecharProgramas(contas::conta(conta).id);
+        }
+        // Bloqueio pedido de onde ele não abre no lugar (o Aurium Remote).
         if (!trocar) trocar = tela_bloqueio::executar(conta) == tela_bloqueio::Saida::TrocarPerfil;
         if (trocar) {
             // Sem apps abertos ainda, não há o que avisar ("Tudo o que estiver aberto será

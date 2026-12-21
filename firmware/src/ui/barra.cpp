@@ -64,6 +64,8 @@ void lerAbertos() {
     if (!conta[0]) return;
     tarefas::Tarefa t[MAX_ABERTOS];
     const int n = tarefas::listar(conta, t, MAX_ABERTOS);
+    static int ultimoN = -1;
+    if (n != ultimoN) { Serial.printf("[barra] %d app(s) aberto(s)\n", n); ultimoN = n; }
     for (int i = 0; i < n && g_nAbertos < MAX_ABERTOS; i++) {
         if (!strcmp(t[i].id, g_naTela)) continue;
         strlcpy(g_abertos[g_nAbertos++], t[i].id, sizeof(g_abertos[0]));

@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <SD.h>
+#include "../core/drives.h"
 #include "esp_sleep.h"
 #include "../core/arquivos.h"
 #include "../core/idioma.h"
@@ -167,11 +168,12 @@ Escolha menuEsquerda(bool escuro, bool comBloquear) { return painel(escuro, comB
 void escurecerArea(int x, int y, int w, int h) { escurecer(x, y, w, h); }
 
 void fecharProgramas(const char* conta) {
-    if (!conta || !*conta || !hal::sdMontado()) return;
+    if (!conta || !*conta) return;
     char tmp[64];
     snprintf(tmp, sizeof(tmp), "/usuarios/%s/tmp", conta);
+    if (!drives::montado(tmp)) return;  // tmp/ fica no C: (core/drives.h)
     arquivos::apagarRecursivo(tmp);
-    SD.mkdir(tmp);
+    arquivos::criarPastas(tmp);
     Serial.printf("[energia] programas de %s fechados\n", conta);
 }
 

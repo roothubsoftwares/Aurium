@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <SD.h>
+#include "arquivos.h"
+#include "drives.h"
 #include "../hal/hal.h"
 #include "../ui/popup.h"
 #include "apps.h"
@@ -31,8 +33,8 @@ idioma::Lingua deCodigo(const char* c, idioma::Lingua padrao) {
 }
 
 bool lerJson(const char* caminho, JsonDocument& doc) {
-    if (!hal::sdMontado() || !SD.exists(caminho)) return false;
-    File f = SD.open(caminho, FILE_READ);
+    if (!drives::montado(caminho) || !drives::existe(caminho)) return false;
+    File f = drives::de(caminho).open(caminho, FILE_READ);
     if (!f) return false;
     DeserializationError erro = deserializeJson(doc, f);
     f.close();
@@ -41,15 +43,17 @@ bool lerJson(const char* caminho, JsonDocument& doc) {
 }
 
 bool gravarJson(const char* caminho, const JsonDocument& doc) {
-    if (!hal::sdMontado()) return false;
+    if (!drives::montado(caminho)) return false;
+    fs::FS& fs = drives::de(caminho);
+    arquivos::criarPastas(String(caminho).substring(0, String(caminho).lastIndexOf('/')).c_str());
     // Grava num temporário e troca, para um desligamento no meio não estragar o arquivo.
     String tmp = String(caminho) + ".novo";
-    File f = SD.open(tmp, FILE_WRITE);
+    File f = fs.open(tmp, FILE_WRITE);
     if (!f) return false;
     serializeJsonPretty(doc, f);
     f.close();
-    if (SD.exists(caminho)) SD.remove(caminho);
-    return SD.rename(tmp, caminho);
+    if (drives::existe(caminho)) fs.remove(caminho);
+    return fs.rename(tmp, caminho);
 }
 
 void caminhoConta(const char* id, char* out, size_t tam) {
@@ -82,6 +86,7 @@ void carregar() {
         a.volume = constrain((int)(doc["volume"] | (int)a.volume), 0, 100);
         a.wifiLigado = doc["wifi"] | a.wifiLigado;
         a.procurarAtualizacoes = doc["procurar_atualizacoes"] | a.procurarAtualizacoes;
+    a.saudeBateria = doc["saude_bateria"] | a.saudeBateria;
         a.modoDesenvolvedor = doc["modo_desenvolvedor"] | a.modoDesenvolvedor;
     }
     fusos::aplicar(fusos::procurar(a.fuso));
@@ -105,6 +110,7 @@ void salvar() {
     doc["volume"] = a.volume;
     doc["wifi"] = a.wifiLigado;
     doc["procurar_atualizacoes"] = a.procurarAtualizacoes;
+    doc["saude_bateria"] = a.saudeBateria;
     doc["modo_desenvolvedor"] = a.modoDesenvolvedor;
     if (!gravarJson(ARQ_APARELHO, doc)) Serial.println("[config] falha ao gravar settings.json");
 }

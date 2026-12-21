@@ -22,6 +22,7 @@ struct Aparelho {
     uint8_t volume = 70;                       // 9.8, em %
     bool wifiLigado = true;                    // 9.2
     bool procurarAtualizacoes = true;          // 9.11
+    bool saudeBateria = false;                 // 9.12: avisos em 20% e 80% (só administrador)
     bool modoDesenvolvedor = false;            // 12.3
 };
 

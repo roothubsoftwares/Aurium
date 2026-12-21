@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <SD.h>
+#include "../core/drives.h"
 #include "esp_task_wdt.h"
 #include "../core/tarefas.h"
 #include "../ui/ajuda.h"
@@ -522,8 +523,8 @@ void carregarTextos() {
     char c[64];
     File f;
     for (const char* cod : {config::codigo(idioma::atual()), "en"}) {
-        snprintf(c, sizeof(c), "/apps/%s/lang/%s.json", g_id, cod);
-        f = SD.exists(c) ? SD.open(c, FILE_READ) : File();
+        snprintf(c, sizeof(c), "lang/%s.json", cod);
+        f = apps::abrir(g_id, c);  // no disco em que o app está (C: ou cartão)
         if (f) break;
     }
     if (!f) { lua_newtable(L); lua_setglobal(L, "L"); return; }
@@ -649,8 +650,8 @@ bool suspender() {
         return false;
     }
     if (doc.isNull()) doc.to<JsonObject>();
-    if (!SD.exists(pasta)) SD.mkdir(pasta);
-    File f = SD.open(caminho, FILE_WRITE);
+    arquivos::criarPastas(pasta);
+    File f = drives::de(caminho).open(caminho, FILE_WRITE);  // tmp/ fica no C:
     if (!f) return false;
     size_t n = serializeJson(doc, f);
     f.close();
@@ -662,7 +663,7 @@ bool suspender() {
 void apagarEstado() {
     char pasta[80];
     snprintf(pasta, sizeof(pasta), "/usuarios/%s/tmp/%s", g_conta, g_id);
-    if (SD.exists(pasta)) arquivos::apagarRecursivo(pasta);
+    if (drives::montado(pasta) && drives::existe(pasta)) arquivos::apagarRecursivo(pasta);
     tarefas::remover(g_conta, g_id);
 }
 
@@ -673,8 +674,8 @@ void fechar() {
 }
 
 // Lê o arquivo inteiro do SD (o main.lua é texto; nada de bytecode).
-char* lerArquivo(const char* caminho, size_t& n) {
-    File f = SD.open(caminho, FILE_READ);
+char* lerArquivo(const char* id, const char* rel, size_t& n) {
+    File f = apps::abrir(id, rel);
     if (!f) return nullptr;
     n = f.size();
     char* buf = (char*)malloc(n + 1);
@@ -688,7 +689,7 @@ char* lerArquivo(const char* caminho, size_t& n) {
 void fecharSuspenso(const char* id, int conta) {
     char pasta[80];
     snprintf(pasta, sizeof(pasta), "/usuarios/%s/tmp/%s", contas::conta(conta).id, id);
-    if (hal::sdMontado() && SD.exists(pasta)) arquivos::apagarRecursivo(pasta);
+    if (drives::montado(pasta) && drives::existe(pasta)) arquivos::apagarRecursivo(pasta);
     tarefas::remover(contas::conta(conta).id, id);
     Serial.printf("[app:%s] fechado pela Visao de tarefas\n", id);
 }
@@ -696,7 +697,7 @@ void fecharSuspenso(const char* id, int conta) {
 bool suspenso(const char* id, int conta) {
     char c[96];
     caminhoEstado(contas::conta(conta).id, id, c, sizeof(c));
-    return hal::sdMontado() && SD.exists(c);
+    return drives::montado(c) && drives::existe(c);
 }
 
 Saida executar(const char* id, int conta) {
@@ -718,10 +719,8 @@ Saida executar(const char* id, int conta) {
         return Saida::Erro;
     }
 
-    char caminho[64];
-    snprintf(caminho, sizeof(caminho), "/apps/%s/main.lua", id);
     size_t n = 0;
-    char* codigo = lerArquivo(caminho, n);
+    char* codigo = lerArquivo(id, "main.lua", n);
     if (!codigo) {
         strlcpy(g_erro, "main.lua nao encontrado", sizeof(g_erro));
         mostrarErro();
@@ -756,7 +755,7 @@ Saida executar(const char* id, int conta) {
     if (r == Res::Ok) {
         char est[96];
         caminhoEstado(g_conta, g_id, est, sizeof(est));
-        File f = SD.exists(est) ? SD.open(est, FILE_READ) : File();
+        File f = drives::existe(est) ? drives::de(est).open(est, FILE_READ) : File();
         if (f) {
             JsonDocument doc;
             bool ok = !deserializeJson(doc, f);
@@ -801,7 +800,7 @@ Saida executar(const char* id, int conta) {
                 // Opt + tecla é do sistema: o app não recebe (seção 5).
                 if (ev.c == 'h') { suspender(); saida = Saida::Suspendeu; acabou = true; }
                 else if (ev.c == 'q') { fechar(); saida = Saida::Fechou; acabou = true; }
-                else if (ev.c == 'l') { suspender(); saida = Saida::Bloquear; acabou = true; }
+                else if (ev.c == 'l') sistema::pedirBloqueio();  // abre por cima do app (sistema::tick)
                 else if (ev.tecla == Tecla::Espaco) { suspender(); saida = Saida::Tarefas; acabou = true; }
                 continue;
             }

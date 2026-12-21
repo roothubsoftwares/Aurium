@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <SD.h>
 #include "../hal/hal.h"
+#include "../core/drives.h"
 #include "../recursos/gerado/recursos.h"
 
 namespace fundo {
@@ -16,9 +17,12 @@ const char* const LOCKED_SD = "/system/wallpapers/locked.raw";
 const char* const DASHBOARD_SD = "/system/wallpapers/dashboard.raw";
 
 // Abre o .raw do fundo se ele existir e tiver o tamanho certo.
+// Os wallpapers do sistema vêm direto da flash (mais rápido que o cartão e sem depender
+// dele, docs/PLANO_ARMAZENAMENTO.md); só a imagem própria da conta é lida de um drive (C:).
 File abrirRaw(const Fundo& f) {
-    if (!f.caminhoSD || !hal::sdMontado()) return File();
-    File arq = SD.open(f.caminhoSD, FILE_READ);
+    if (!f.caminhoSD || (f.flash && !strncmp(f.caminhoSD, "/system/wallpapers/", 19))) return File();
+    if (!drives::montado(f.caminhoSD)) return File();
+    File arq = drives::de(f.caminhoSD).open(f.caminhoSD, FILE_READ);
     if (arq && arq.size() != TAM_RAW) {
         Serial.printf("[fundo] %s com tamanho errado (%u)\n", f.caminhoSD, (unsigned)arq.size());
         arq.close();
@@ -40,28 +44,50 @@ bool limitar(int& x, int& y, int& w, int& h) {
     return w > 0 && h > 0;
 }
 
-void instalar(const char* caminho, const uint8_t* dados, size_t tam) {
-    if (SD.exists(caminho)) {
-        // Confere o conteúdo, não só o tamanho: quando o wallpaper padrão muda num firmware
-        // novo, a cópia do SD é trocada.
-        File f = SD.open(caminho, FILE_READ);
-        bool ok = f && f.size() == tam;
-        uint8_t buf[512];
-        for (size_t p = 0; ok && p < tam; p += sizeof(buf)) {
-            const size_t n = tam - p < sizeof(buf) ? tam - p : sizeof(buf);
-            ok = f.read(buf, n) == n && !memcmp(buf, dados + p, n);
-        }
-        f.close();
-        if (ok) return;
-    }
-    File f = SD.open(caminho, FILE_WRITE);
-    if (!f) { Serial.printf("[fundo] nao consegui criar %s\n", caminho); return; }
-    size_t escrito = f.write(dados, tam);
-    f.close();
-    Serial.printf("[fundo] %s instalado (%u bytes)\n", caminho, (unsigned)escrito);
+}  // namespace
+
+struct Wall { const char* sd; const uint8_t* flash; const uint8_t* mini; size_t tam; };
+const Wall WALLS[N_WALLPAPERS] = {
+    {DASHBOARD_SD, wallpaper_dashboard, mini_dashboard, 0},
+    {LOCKED_SD, wallpaper_locked, mini_locked, 0},
+    {"/system/wallpapers/blocs.raw", wallpaper_blocs, mini_blocs, 0},
+    {"/system/wallpapers/night.raw", wallpaper_night, mini_night, 0},
+    {"/system/wallpapers/sun.raw", wallpaper_sun, mini_sun, 0},
+    {"/system/wallpapers/sugar.raw", wallpaper_sugar, mini_sugar, 0},
+};
+
+Fundo wallpaper(int i) {
+    if (i < 0 || i >= N_WALLPAPERS) i = 0;
+    Fundo f;
+    f.caminhoSD = WALLS[i].sd;
+    f.flash = WALLS[i].flash;
+    return f;
 }
 
-}  // namespace
+const uint8_t* miniatura(int i) { return WALLS[i < 0 || i >= N_WALLPAPERS ? 0 : i].mini; }
+
+void caminhoProprio(const char* idConta, bool bloqueio, char* buf, int tam) {
+    snprintf(buf, tam, "/usuarios/%s/config/%s.raw", idConta ? idConta : "",
+             bloqueio ? "fundo_bloqueio" : "fundo_area");
+}
+
+Fundo daConta(int32_t pref, bool bloqueio, const char* idConta) {
+    const Fundo padrao = bloqueio ? bloqueioPadrao() : areaDeTrabalhoPadrao();
+    if (pref >= 0) return Fundo::cor((uint16_t)pref);
+    const int img = imagemDaPref(pref);
+    if (img >= 0) return wallpaper(img);
+    if (pref == PREF_PROPRIA && idConta && *idConta) {
+        // Um buffer para cada tipo: o Fundo guarda só o ponteiro. Se o arquivo faltar, as
+        // linhas vêm do padrão da flash.
+        static char area[64], bloq[64];
+        char* b = bloqueio ? bloq : area;
+        caminhoProprio(idConta, bloqueio, b, sizeof(area));
+        Fundo f = padrao;
+        f.caminhoSD = b;
+        return f;
+    }
+    return padrao;
+}
 
 Fundo bloqueioPadrao() {
     Fundo f;
@@ -78,9 +104,8 @@ Fundo areaDeTrabalhoPadrao() {
 }
 
 void instalarPadroes() {
-    if (!hal::sdMontado()) return;
-    instalar(LOCKED_SD, wallpaper_locked, wallpaper_locked_tam);
-    instalar(DASHBOARD_SD, wallpaper_dashboard, wallpaper_dashboard_tam);
+    // Desde 2026-12-20 os wallpapers padrão são lidos da flash: as cópias antigas do cartão
+    // (/system/wallpapers/*.raw) não são mais usadas nem atualizadas.
 }
 
 // Escurece as linhas que caem no gradiente (big-endian, como na tela).

@@ -242,6 +242,7 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
 - Com uma conta só não há para onde voltar: a seta de voltar não aparece.
 
 **3. Tela de bloqueio pós-login** (definida em 2026-12-18)
+- **Bloqueio no lugar** (2026-12-20): a tela de bloqueio abre **por cima da tela em que a pessoa está** (Configurações, pastas, apps, Visão de tarefas, área de trabalho) e, ao desbloquear, essa tela volta como estava. A tela de antes vai para o SD (`/cache/.tela.raw`, em faixas de 8 linhas, apagado logo depois). Só a troca de perfil fecha as telas. O Aurium Remote continua encerrando a sessão antes de bloquear.
 - Aparece ao bloquear com uma conta aberta (Opt + L ou tempo sem uso, 9.9). Os apps da conta continuam suspensos (seção 7).
 - **Wallpaper de bloqueio da conta** aberta, ou o `locked.raw` padrão. **Sem barra superior.**
 - Layout (protótipo de 2026-12-20, aprovado no aparelho; textos brancos, sem fundo):
@@ -461,7 +462,7 @@ Objetivo: o aparelho não pode ser invadido pela rede nem servir de ponte para a
 - **O aparelho não ataca o PC pela USB:** o firmware usa só a serial CDC (`ARDUINO_USB_MODE=1`), sem teclado HID nem pendrive. Quando vierem o cofre de senhas e o deck de atalhos (USB HID, seção 13), o HID só pode ser ligado por uma ação da pessoa no aparelho.
 - **Apps em Lua** não têm rede, arquivos (`io`, `os`), `require`, `debug`, `load`, `dofile`, `loadfile` nem `string.dump`.
 - **Limites honestos:**
-  - A porta USB também dá acesso **JTAG** (ler a flash e a RAM, inclusive a NVS com os hashes de senha e as redes Wi-Fi). Isso exige ter o aparelho na mão. A proteção é a **criptografia da flash + Secure Boot** do ESP32-S3, que queimam eFuses e **não têm volta**: só com decisão do mantenedor, antes da primeira versão pública.
+  - A porta USB também dá acesso **JTAG** (ler a flash e a RAM, inclusive a NVS com os hashes de senha e as redes Wi-Fi). Isso exige ter o aparelho na mão. A proteção seria a **criptografia da flash + Secure Boot** do ESP32-S3, que queimam eFuses e não têm volta: **decidido em 2026-12-20 não usar** (o aparelho continua aberto para outros firmwares). O que protege as senhas é o hash lento (9.9).
   - O SD continua legível em outro computador (7.1).
 
 ## 7. Multitarefa: suspensão em JSON (ilusão de vários apps abertos)
@@ -490,6 +491,13 @@ Objetivo: o aparelho não pode ser invadido pela rede nem servir de ponte para a
   - Sim → salva em `/documentos/` (ou subpasta escolhida pelo usuário).
 
 ## 7.1 Estrutura de pastas no SD (estilo Linux)
+
+> **Dois discos (2026-12-21; plano em `docs/PLANO_ARMAZENAMENTO.md`):** o sistema fica todo na flash e funciona **sem o cartão**.
+> - **C: (memória interna):** a parte `spiffs` da flash (1,5 MB), formatada como LittleFS. Guarda `/config`, `/system/lang` e, de cada conta, `config/`, `tmp/`, `sessao/` e os **Documentos do C:**. Código: `firmware/src/core/drives.h` (a rota é pelo caminho).
+> - **D: (cartão SD, opcional):** documentos, gravações, dados dos apps, a Lixeira, `/cache`, `/logs` e `/instalar`.
+> - **Apps** podem ficar em `/apps` de qualquer um dos dois (5.ª etapa do plano); sem o cartão, os do D: não aparecem.
+> - A tabela de partições não mudou (`default_8MB.csv`): app0 e app1 de 3,2 MB cada (a parte A e a B da atualização, 9.11), NVS, `spiffs` = C:.
+> - A árvore abaixo continua valendo para o cartão; o que é do C: está marcado.
 
 Tudo fica no microSD, com a raiz `/` sendo a raiz do cartão.
 
@@ -557,6 +565,20 @@ Protótipos de 2026-12-18. Tudo é navegado com o marcador de triângulo, como n
 **Menu principal**
 - Os 13 itens (9.1 a 9.13), **4 por tela**, em Roboto 18, alinhados à esquerda em x = 24, topos em y 22, 48, 74 e 100 (26 px entre linhas). Com mais itens, a lista rola de um em um.
 - **Marcador:** o **seletor padrão** (seção 5, "Seletor"), 4 px antes do texto (x 15 a 19).
+- **Layout de janela** (protótipos de 2026-12-20, aprovados no aparelho; vale por cima das medidas desta subseção): fundo branco (tema escuro `#333333`), no estilo da janela de pastas (seção 11). A barra superior tem **Minimizar** e **Fechar** (`barra::definirJanela`). Embaixo dela, o **caminho** (breadcrumb) em Roboto 12, x = 5, topo em y = 15 ("Configurações/Wi-Fi", com "…/" no começo se não couber), a **busca** (`search.svg`, 14×14, depois de um separador em x = 225; Enter mostra "Em breve") e uma linha em y = 29 (`#999999`, escuro `#7B7D7B`).
+  - **Menu principal:** cada item com um ícone de **9×9** (Material Symbols de `img/`, na cor do texto) em x = 23 e o texto em Roboto Medium 12 em x = 36, 19 px entre linhas; o seletor fica em x ≈ 11, com espaço antes do ícone.
+  - **Teclas da janela:** Tab passa lista → busca → Minimizar → Fechar; ↑ no primeiro item vai à busca, e da busca ao Minimizar. **Opt + H** minimiza (grava o item aberto em `/tmp/configuracoes/state.json` da conta e põe as Configurações nos abertos, com o resumo "Em <item>"; abrir de novo volta para ele) e **Opt + Q** fecha.
+  - **Chaves** de 16×8 na **cor de destaque da conta** (`seletor::cor()`), como o ✓ e a barra de valor.
+  - **Wi-Fi:** uma tela só: a chave "Wi-Fi" (com o ícone do Wi-Fi) e, com ele ligado, a seção "Redes disponíveis" com as redes em Roboto 12 (12 px entre linhas), cada uma com a **força do sinal** (`signal_1/2/3.svg`, 9×9, x = 20: 3 barras a partir de -60 dBm, 2 a partir de -75, senão 1) e o nome em x = 33; a conectada mostra "Conectada". As **redes salvas não aparecem** (ficam só para o sistema conectar sozinho).
+  - **Menu principal:** depois de Personalizar vem **Bateria** (`battery.svg`): a carga, "Porcentagem na barra" (chave) e "Saúde da bateria" (chave; só administrador muda, os avisos ainda não existem).
+  - **Personalizar** (protótipos de 2026-12-20, aprovados no aparelho): Tela de fundo, Cores (por enquanto Tema escuro e Cor da barra), Brilho, Tela de bloqueio e Modo desenvolvedor (só administrador), cada um com um ícone de 9 px.
+    - **Tela de fundo** e **Tela de bloqueio** usam a mesma tela: a linha "Imagem de fundo" (ou "Cor sólida") com um ▼ depois do texto; Enter nela abre um painel à direita (x 113, a tela de trás escurecida 40%) com Imagem e Cor sólida; ▶ ou ▲ vão para a 🔍. Embaixo, a grade e o **Escolher** (`image_search.svg`).
+    - **Imagem:** 6 miniaturas de 44×25 (3 × 2, x 37 + 47 por coluna, y 49 e 80): as duas madeiras (`dashboard.png`, padrão da área de trabalho; `wallpaper/locked.png`, padrão do bloqueio), `blocs`, `night`, `sun` e `sugar` de `img/wallpaper/`, todas embutidas no firmware e copiadas para `/system/wallpapers/`. Em foco: contorno de 2 px na cor de destaque; a que vale: 1 px na cor do texto. Enter aplica e salva na hora. **Escolher** abre a janela de pastas nos Documentos, só com pastas e imagens (.jpg, .png, .bmp), 3 itens por tela e o botão Escolher embaixo; a imagem é desenhada cobrindo a tela (sem distorcer), lida de volta da tela em faixas e gravada em `/usuarios/<conta>/config/fundo_area.raw` (ou `fundo_bloqueio.raw`).
+    - **Cor sólida:** 18 cores (6 × 3, quadrados de 12 px, o seletor antes da cor em foco). **Escolher** abre **Escolha a cor** (aprovada): prévia de 110×65, caixa do código `#RRGGBB`, barra de matiz e barra da cor até o preto, e o botão Escolher.
+    - Preferência `fundo_area` / `fundo_bloqueio`: -1 padrão, 0 a 0xFFFF cor sólida, -10 - i o wallpaper i do sistema, -100 a imagem própria (`fundo::daConta`).
+  - **Aplicativos** (2026-12-21): a linha Armazenamento diz em que disco o app está ("(C:)" ou "(D:)"); Enter nela (administrador, com os dois discos) move o app para o outro disco.
+  - **Aplicativos:** cada app abre uma tela com o ícone de 20 px, o nome, a versão, Armazenamento, Uso de rede e a chave Notificações (guardada em `/usuarios/<conta>/config/apps.json`; as notificações ainda não existem). Embaixo, **Desinstalar** em vermelho (só administrador e só apps em Lua; pop-up de Decisão, depois a pergunta se apaga os dados; sai para todas as contas) e **Buscar atualização** ("Em breve").
+- **Setas sem o Fn** (2026-12-20): fora das caixas de texto, `;` `.` `,` `/` são as setas nas Configurações, com ou sem o Fn.
 - No protótipo os itens estavam em x 30 e 32 e as linhas com espaços diferentes (24 px e 27 px); aqui ficam alinhados e com o mesmo espaço.
 - **↑ / ↓** movem o marcador, **Enter** entra no item, **Esc / Del** fecha as Configurações.
 
@@ -720,9 +742,11 @@ Menu principal, nesta ordem:
   - **Criar senha:** aparece quando a conta não tem senha.
   - **Alterar senha** e **Remover senha:** aparecem quando a conta tem senha; as duas pedem a senha atual. Remover pede também a confirmação "Sim / Não", com o aviso de que qualquer pessoa poderá usar a conta.
 - Com senha, ela é pedida em **toda inicialização** (chave física ou reset) e ao desbloquear. Guardada só como **hash com salt** na NVS. Tentativas erradas geram **espera crescente**.
+  - **Hash** (2026-12-20): PBKDF2-HMAC-SHA256 com **20.000 repetições** (~0,95 s para conferir no clássico), para deixar lenta a quebra no PC de quem copiar a flash. O número de repetições fica na NVS junto do hash (chave `c<n>it`); um hash antigo, de 4.096, é refeito com salt novo no próximo login certo. Sem eFuses (decisão de 2026-12-20), a NVS pode ser lida por quem tiver o aparelho e o cabo: é essa lentidão que protege as senhas.
 - **Conta sem senha:** no login, o Enter na conta entra direto, sem a tela de senha (seção 5). No bloqueio, a seta ▲ desbloqueia direto (seção 5, "Tela de bloqueio pós-login"). O "Bloquear com senha após" vira só "Bloquear após".
 
 ### 9.10 Armazenamento
+- **Dois discos (2026-12-21):** o gráfico mostra a memória interna (C:) ou o cartão (D:); **← / →** trocam. Sobre o dispositivo mostra o tamanho dos dois.
 - Espaço total, usado e **livre** no SD (com divisão por categoria: apps, documentos, sistema).
 - Botão **Gerenciador de tarefas**: abre o gerenciador (seção 8) para encerrar ou abrir apps.
 - **Armazenamento USB**: expõe o SD ao PC como pendrive (USB MSC); enquanto ativo, o sistema não acessa o SD.
@@ -736,6 +760,7 @@ Menu principal, nesta ordem:
   - **Buscar agora**: procura na hora.
   - Com versão nova, aparece **Baixar e instalar**, com a versão e as notas; o download segue a regra de memória dos downloads grandes (seção 6).
 - Baixa e instala a atualização do sistema (OTA, pacote assinado, com **rollback**: se a gravação falhar, volta para a versão anterior).
+- **Partes A e B (2026-12-21; `firmware/src/core/ota.h`):** a versão nova é gravada na parte da flash que não está em uso, depois de conferida a assinatura (tipo `sistema`); o SHA-256 é conferido na mesma passada da gravação. Ela fica **em teste** até entrar numa conta; **três boots sem chegar lá** voltam para a anterior. Opções (só administrador): **Instalar do cartão SD** (quando há `/instalar/aurium.bin` + `.sig`) e **Voltar para a 0.0.x** (a outra parte). O histórico mostra as duas versões. Serial (modo desenvolvedor): `sistema`, `sistema instalar <arquivo>`, `sistema anterior`.
 - **Histórico de atualizações** (tela própria): lista das versões instaladas, com a data; Enter numa versão mostra as notas dela.
 
 ### 9.12 Sistema
@@ -1008,9 +1033,17 @@ Regras comuns:
 - **O mesmo shell atende pela serial USB**: plugado no PC, dá para digitar comandos no Cardputer a partir do computador. O Claude Code deve usar isso para consultar RAM, logs, processos e arquivos durante o desenvolvimento.
 - **Permissões**: comandos que alteram o sistema (mexer em `/system`, `/apps`, `/config`; instalar app não assinado) exigem **modo desenvolvedor** ou `sudo` com a senha do usuário. O `sudo` só existe numa conta de **administrador** (9.13).
 - Custo de RAM baixo (só texto); segue as regras da seção 6.
+- **Como está (2026-12-21, aprovado no aparelho; `firmware/src/ui/app_terminal.cpp`):**
+  - Barra superior com **Minimizar** e **Fechar**; fundo `#007394`; **Ubuntu Mono 12** (normal e negrito, licença UFL em `firmware/fontes/UFL.txt`), 39 colunas, cursor de bloco piscando.
+  - Prompt `<conta>@<aparelho>:<pasta>$ `: conta e nome do aparelho de verdade (espaços viram "-"), em verde `#8AE234` negrito; a pasta em `#0FCBFF` negrito; o resto nas cores do terminal do Ubuntu.
+  - Caminhos: `~` = Documentos da conta; `/c` (C:) e `/d` (D:), também como `C:\` e `D:/`. Valem as regras de visibilidade e escrita da janela de pastas (`app_pastas::caminhos`); raízes, `/usuarios`, pastas das contas e as raízes dos Documentos não podem ser apagadas nem movidas.
+  - Os comandos do shell da serial ficam em `core/shell.cpp` e servem os dois lados; os que só fazem sentido na serial (`arq-*`, `remote`) ficam em `shell_serial.cpp`.
+  - Teclas: Enter executa, Tab completa, Fn + ← / → movem o cursor, **Fn + ▲ / ▼** andam pelo histórico (16 comandos) e, passando do mais antigo, sobem ao **_** e ao **X** da barra (← / → trocam, Enter aperta, ▼, Esc ou digitar voltam); Shift ou Ctrl + Fn + ▲ / ▼ rolam a tela; Ctrl + C, L, A, E, U; Opt + H minimiza (pasta e histórico em `/tmp/terminal/state.json` da conta), Opt + Q fecha, Opt + I mostra a ajuda.
+  - Ainda "em breve": `sudo`, `wifi`, `bt`, `ping`, `install`, `uninstall`, `lua`, scripts.
 
 ### App Arquivos
 - Navega pelas pastas do SD; abre em `/documentos/` por padrão.
+- **Dois discos (2026-12-21):** o Meu M5 mostra **Memória interna** (C:) e **Cartão SD** (D:), e o caminho começa com "C:/" ou "D:/". Colar, Mover e Restaurar funcionam entre os dois (copiam e apagam a origem). A Lixeira fica no cartão: sem ele, Excluir apaga de vez (com o pop-up de Decisão), e o Arquivos abre nos Documentos do C:.
 - Operações: abrir, copiar, mover, renomear, excluir (com confirmação), nova pasta, propriedades (tamanho, data).
 - Abre cada tipo no app associado: `.txt` → Editor, `.wav` → Gravador, `.aup` → Instalador.
 - Pastas do sistema (`/system`, `/apps`, `/config`) ficam **ocultas ou somente leitura** para o usuário comum; aparecem no modo desenvolvedor. A NVS nunca aparece.
@@ -1220,20 +1253,27 @@ Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvi
 - **Segurança (6.1):** nada escuta na rede, filtro `rede::conferirDestino` contra destinos da rede local, shell da serial limitado fora do modo desenvolvedor.
 - **Aurium Remote:** ID de 9 dígitos e acesso ao M5 pelo PC pela internet (Cloudflare Worker), sempre com o pop-up de Decisão no aparelho (seção 3).
 
+### Feito em 2026-12-21, testado pela serial (falta ver na tela)
+- **Sistema sem o cartão:** drive C: (LittleFS na flash) com as configurações e as preferências das contas; o aparelho sobe igual sem o cartão.
+- **Dois discos** no Meu M5, no Arquivos e no Armazenamento (C: e D:).
+- **Atualização pelas partes A e B** com assinatura Ed25519 (chave de teste), volta automática e "Voltar para a versão anterior".
+- **Apps em Lua no C: ou no D:**, com Mover nas Configurações → Aplicativos.
+- Detalhes e medições em `docs/PLANO_ARMAZENAMENTO.md`.
+
 ### Provisório ou incompleto
 - **Fotos das contas:** os 10 desenhos do DiceBear já aparecem (2026-12-20), mas a escolha em Usuários → Minha conta ainda mostra "em construção".
 - **Configurações:** Bluetooth só mostra a chave ("em construção"); em Aplicativos, Buscar atualização, Desinstalar e Idioma do app ainda não fazem nada; em Armazenamento, o Gerenciador de tarefas e o Armazenamento USB não existem.
 - **Aurium Update e downloads do setup:** HTTPS direto do GitHub com o SHA-256 gravado no firmware. Com o repositório privado, os dois falham (404). Falta o índice assinado do `aurium.roothub.com.br`.
 - **Área de trabalho:** o menu de opções do app (segurar Enter) e a lista de notificações (Opt + N) não existem; a bolinha de notificação e o ícone de download só são testados pelo comando `barra`.
 - **Visão de tarefas:** o Opt + Q ainda não roda o `on_close()` nem pergunta "Deseja salvar?".
-- **Atalhos ainda sem destino:** Opt + ← (Del), Opt + T, Opt + E e Opt + N aparecem como "(em breve)" na ajuda do sistema.
+- **Atalhos ainda sem destino:** Opt + ← (Del) e Opt + N aparecem como "(em breve)" na ajuda do sistema.
 
 ### Em andamento (2026-12-19, ainda sem commit)
 - **Janela de pastas** (conversa "Desenvolvimento M5"): uma só janela para o **Meu M5** (começa no aparelho, com o cartão SD) e o **Arquivos** (começa nos Documentos da conta), com os ícones novos de arquivo, disco e pasta vazia e os botões da janela (buscar, fechar, mais, minimizar). Ver `ui/app_pastas.h`; o layout vai entrar na seção 11.
 - **O M5 acessando o PC** (conversa "M5Remote"): tela do PC em JPEG e controle de mouse e teclado pelo Cardputer (seção 3).
 
 ### Ainda só no papel
-- **Apps nativos da seção 11:** Gravador, Editor de texto, Loja, Gerenciador de tarefas, Instalador de pacotes e Terminal. Ao abrir, mostram "Este app ainda não existe".
+- **Apps nativos da seção 11:** Gravador, Editor de texto, Loja, Gerenciador de tarefas e Instalador de pacotes. Ao abrir, mostram "Este app ainda não existe".
 - **Bluetooth no firmware** (NimBLE, celular, notificações): só nas provas de conceito de `poc/`.
 - **Notificações**, **áudio em segundo plano** e **ícone de pause**.
 - **Pacote `.aup`, assinatura Ed25519, Loja, Developer ID** e a **CLI `aurium`** com o simulador (seção 12).

@@ -2,7 +2,7 @@
 
 Resumo do que já foi feito, medido e decidido, montado a partir de todas as conversas de desenvolvimento (17 a 19/12/2026). As regras e o desenho de cada tela estão no [`CLAUDE.md`](../CLAUDE.md); este arquivo conta **o que existe hoje** e **o que falta**.
 
-Última atualização: 2026-12-19.
+Última atualização: 2026-12-21.
 
 ## Em uma frase
 
@@ -19,7 +19,8 @@ O Aurium já liga, faz o setup completo, entra em contas com senha, tem área de
 | 18/12 | **Começo do firmware** (`firmware/`), versões 0.0.1 a 0.0.6: HAL, teclado, SD, shell serial, fontes Roboto, contas com senha, pop-up, barra, bloqueio, área de trabalho, setup, Configurações e o motor Lua. |
 | 18–19/12 | Visão de tarefas, Alt + Tab, ajuda Opt + I. Achado e corrigido o reinício sozinho com a USB parada. |
 | 19/12 | Repositório no GitHub (privado), LICENSE e README. Redesenho do boot, do setup inteiro e do pop-up. Pacote de idioma francês e tela de atualização do setup. Área de trabalho nova (grade 6×3) e barra superior nova. Segurança de rede e USB. Wi-Fi e procura de atualização no boot. **Aurium Remote** (acesso pela internet, nos dois sentidos). Janela de pastas (Meu M5 e Arquivos) com Minimizar. |
-| 20/12 | Janela de pastas em **lista** (caminho no estilo Linux, Minimizar e Fechar na barra superior). Área de trabalho em **4 × 2** com ícones de 36 px e o "+" à parte. Menu ⋮ com Nova pasta, Selecionar, Mover, Copiar/Colar, Excluir, Renomear e Detalhes; tema escuro da janela aprovado. **Lixeira** (Excluir manda para ela; Restaurar, Mover, Excluir de vez). Pop-up de senha errada com texto e no tema da conta. Tela de bloqueio nova: wallpaper, temperatura e ícone do tempo pelo Open-Meteo, hora em Roboto Medium 34, data com o ano e gradiente de 110 px. Login novo: escolha de conta sempre ao ligar, tela de senha com Ok, Sair e ⏻, foto redonda de 38 px, painel de energia (Desligar, Reiniciar, Dormir, Bloquear) e tela de desligar com fade. Menu do Launcher (Apps, Notificações, Brilho, Volume, Wi-Fi/Bluetooth, Configurações e ⏻) com o painel de energia no mesmo lugar. |
+| 20/12 | Janela de pastas em **lista** (caminho no estilo Linux, Minimizar e Fechar na barra superior). Área de trabalho em **4 × 2** com ícones de 36 px e o "+" à parte. Menu ⋮ com Nova pasta, Selecionar, Mover, Copiar/Colar, Excluir, Renomear e Detalhes; tema escuro da janela aprovado. **Lixeira** (Excluir manda para ela; Restaurar, Mover, Excluir de vez). Pop-up de senha errada com texto e no tema da conta. Tela de bloqueio nova: wallpaper, temperatura e ícone do tempo pelo Open-Meteo, hora em Roboto Medium 34, data com o ano e gradiente de 110 px. Login novo: escolha de conta sempre ao ligar, tela de senha com Ok, Sair e ⏻, foto redonda de 38 px, painel de energia (Desligar, Reiniciar, Dormir, Bloquear) e tela de desligar com fade. Menu do Launcher (Apps, Notificações, Brilho, Volume, Wi-Fi/Bluetooth, Configurações e ⏻) com o painel de energia no mesmo lugar. Configurações no estilo de janela (caminho, busca, Minimizar e Fechar, ícones de 9 px, setas sem o Fn, chave na cor de destaque) e Wi-Fi numa tela só, com a força do sinal de cada rede. **Bloqueio no lugar:** ao desbloquear, volta a tela de antes (salva em `/cache/.tela.raw`); isso também acabou com o travamento ao bloquear dentro das Configurações. Personalizar novo (6 wallpapers com miniaturas, cores sólidas, Escolha a cor, imagem própria dos Documentos), item Bateria e tela de cada app com Desinstalar. Correções: lista lendo `g_l[-1]` (travava na Bateria), Minimizar das Configurações sem a pasta `tmp` e cartão SD preso depois de um reinício (o boot agora tenta destravar). **Plano de armazenamento** (`docs/PLANO_ARMAZENAMENTO.md`, depois de pensar num lançador que exigia o cartão): o sistema inteiro na flash e funcionando sem o cartão, drive C: (LittleFS na parte de 1,5 MB da flash que estava sem uso) e drive D: (cartão, opcional, também para apps), atualização pelas partes A e B; sem eFuses. Senhas com PBKDF2 de 20.000 repetições. Sem o cartão, o bloqueio guarda a tela na RAM. **Etapa 1:** assinatura Ed25519 (`aurium_sign.py` e `core/assinatura`) testada com chave de teste. |
+| 21/12 | **Etapas 2 a 5 do plano de armazenamento.** Drive **C:** (LittleFS na parte `spiffs` de 1,5 MB, `core/drives`): configurações, idioma baixado e as preferências, `tmp` e `sessao` das contas saem do cartão (cópia no 1.º boot, 4 arquivos em 558 ms); **o aparelho sobe igual sem o cartão** (testado com um firmware de teste). Meu M5 e Arquivos com **Memória interna (C:)** e **Cartão SD (D:)**, Colar/Mover/Restaurar entre os dois, Armazenamento com os dois discos. **Atualização pelas partes A e B** (`core/ota`): instalar um sistema assinado do cartão, volta automática depois de 3 boots sem login, Voltar para a versão anterior. **Apps em Lua no C: ou no D:**, com Mover nas Configurações. `tools/aurium_enviar.py` manda arquivos grandes pela serial com repetição. **Terminal** no aparelho (Opt + T), com a fonte Ubuntu Mono, comandos estilo Linux e os aliases do Windows; o shell foi separado em `core/shell` para a serial e o Terminal usarem os mesmos comandos. |
 
 ## O que já funciona no aparelho
 
@@ -34,7 +35,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - Comandos de teste sem apagar nada: `previa idioma|wifi|nome|senha|fuso|aparelho|atualizacao`, `popup <categoria>`, `barra notif|update on|off`, `data`, `fabrica sim`.
 
 **Contas e bloqueio**
-- Até 10 contas na NVS, senha opcional em PBKDF2-SHA256 com sal (~0,4 s para conferir).
+- Até 10 contas na NVS, senha opcional em PBKDF2-SHA256 com sal, **20.000 repetições** desde 2026-12-20 (medido: 946 ms para conferir; antes 4.096 em 372 ms). O PBKDF2 foi reescrito com os estados do HMAC calculados uma vez (`pbkdf2Rapido` em `core/contas.cpp`, 2 vezes mais rápido que o do mbedtls e com o mesmo resultado). Hashes antigos são refeitos no próximo login certo (testado: 194 ms no login antigo, 946 ms depois).
 - Escolha de conta, tela de senha, bloqueio pós-login (hora 40 px, data, `--°C`, ▲), Opt + Esc para trocar de perfil, apagar a tela e bloquear por inatividade.
 - Menu de energia: Trocar de conta, **Dormir** (G0 acorda, a hora continua) e Desligar.
 
@@ -54,6 +55,13 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - Suspensão em JSON (`on_suspend` / `on_resume`), tela azul ao estourar a memória, logs em `/logs/apps.log`.
 - Visão de tarefas (Opt + Espaço), Alt + Tab, ajuda do app (Opt + I, lida do SD aos poucos).
 - `firmware/tools/aurium_push.py` manda um app pela serial (com o modo desenvolvedor). Exemplos: `exemplos/dado` e `exemplos/teste_memoria`. API em [`api-apps.md`](api-apps.md).
+
+**Terminal (Opt + T), aprovado no aparelho em 2026-12-21**
+- Fundo `#007394`, fonte Ubuntu Mono 12 (normal e negrito, 39 colunas), prompt `<conta>@<aparelho>:<pasta>$` com a conta e o nome do aparelho de verdade, cores do terminal do Ubuntu (pasta em `#0FCBFF`).
+- Caminhos: `~` = Documentos da conta, `/c` e `/d` (ou `C:\`, `D:/`) para os dois discos; segue as mesmas regras de visibilidade e escrita da janela de pastas.
+- Comandos: `ls` (`-l`), `cd`, `pwd`, `cat`, `mkdir` (`-p`), `touch`, `rm` (`-r`), `rmdir`, `cp`, `mv`, `echo` com `>`/`>>`, `locate`/`find` (`-i`, nos dois discos), `clear`, `history`, `ps`, `kill`, `apps`, `whoami`, `hostname`, `uname`, `exit`, mais os do shell da serial. Aliases `dir`, `cls`, `type`, `copy`, `move`, `del`, `Get-Process`, `Stop-Process`.
+- Tab completa comandos e caminhos; Fn + ▲/▼ andam pelo histórico e, depois do mais antigo, sobem para o _ e o X da barra; Ctrl + C/L/A/E/U; Opt + H minimiza (guarda a pasta e o histórico), Opt + Q fecha.
+- Ainda "em breve": `sudo`, `wifi`, `bt`, `ping`, `install`, `uninstall`, `lua`.
 
 **Aurium Remote (acesso pela internet, estilo AnyDesk)**
 - ID de 9 dígitos por instalação, servidor em Cloudflare Workers (`aurium-remote.roothubsoftwares.workers.dev`), ligação `wss://` só com as raízes gravadas no firmware.
@@ -75,6 +83,14 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 | Depois de rodar apps Lua | maior bloco caiu de 212 KB para 164 KB |
 | Flash usada pelo firmware | ~54% (o HTTPClient foi trocado por um GET simples: ele custava ~5% da flash) |
 | Fade das telas | 807 ms medidos para 0,8 s |
+| Conferir senha (PBKDF2) | 946 ms com 20.000 repetições (antes: 4.096 em 372 ms) |
+| Conferir assinatura Ed25519 + SHA-256 de um arquivo pequeno | 27–38 ms |
+| C: (LittleFS, 1,5 MB) | 60 KB usados com 1 conta; 84 KB com os Documentos do C: |
+| Boot sem o cartão | 225 KB livres no "pronto" (198 KB com o cartão); pronto em 3,65 s nos dois |
+| Firmware com a assinatura e a atualização | 2,48 MB (74% da parte de 3,2 MB) |
+| Instalar um sistema de 2,4 MB do cartão (conferir + gravar) | 9,6–13,5 s |
+| Conferir a imagem inteira da outra parte da flash | 206 ms |
+| Mandar 2,4 MB pela serial (`aurium_enviar.py`, blocos de 192 B) | 84–99 s (~25 KB/s) |
 
 ## Ferramentas e ambiente
 
@@ -85,6 +101,10 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 
 ## Lições aprendidas (bugs que já custaram tempo)
 
+- **A USB do aparelho (HWCDC) perde bytes** quando o PC manda mais que o buffer de recepção (256 bytes) de uma vez: o envio binário usa blocos de 192 bytes com confirmação (21/12). O envio antigo, em linhas de base64, ficava cada vez mais lento e travava.
+- **Gravar o firmware pelo cabo e logo depois resetar de novo** (esptool chip_id) pega o cartão no meio de uma leitura e ele não monta: o upload já reinicia sozinho (21/12).
+- **Reinício no meio de uma leitura do SD** deixa o cartão preso (f_mount 3) até desligar pela chave: o boot manda pulsos de relógio com o CS alto e tenta de novo, mais devagar (20/12; a 2ª tentativa já montou).
+- **`SD.mkdir` só cria o último nível:** usar `arquivos::criarPastas` para os estados em `tmp/` (o Minimizar falhava calado).
 - `Serial.setTxTimeoutMs(0)` trava o driver USB quando o PC fecha a porta e o watchdog reinicia o chip: usar 10 ms.
 - O celular derruba a conexão se o modo econômico do BLE for pedido logo na conexão: pedir depois de 15 s conectado e 3 s sem tráfego.
 - NimBLE-Arduino 1.4 não apaga os callbacks no `deinit`: usar objetos estáticos.
@@ -102,7 +122,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - Bloco fixo de RAM para o TLS e para o Bluetooth.
 
 **Apps nativos (seção 11)**
-- Arquivos e Meu M5 completos (a janela de pastas com Minimizar já existe; faltam as operações com arquivos), Lixeira, Terminal no aparelho, Editor de texto, Gravador, Gerenciador de tarefas, Instalador de Pacotes, Loja.
+- Arquivos e Meu M5 completos (a janela de pastas com Minimizar já existe; faltam as operações com arquivos), Lixeira, Editor de texto, Gravador, Gerenciador de tarefas, Instalador de Pacotes, Loja.
 
 **Configurações**
 - Bluetooth, opções por app, Buscar agora, Gerenciador de tarefas, Armazenamento USB, foto da conta, Tamanho do texto (a escolha é salva, mas não muda a tela).
@@ -115,7 +135,9 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - **M5Remote:** o README do repositório M5Remote ainda diz que o Cardputer não acessa o PC.
 - **Repositório privado:** o download do francês e o ícone de atualização só funcionam com o repositório público ou com o `aurium.roothub.com.br` (falta o CNAME no DNS).
 - **Aurium Remote:** falta criptografia de ponta a ponta (o servidor vê a tela e as teclas) e passar a ligação por `rede::conferirDestino`; trocar o `workers.dev` pelo domínio próprio.
-- **Segurança física:** criptografia da flash + Secure Boot são irreversíveis (queimam eFuses): decisão do mantenedor antes da primeira versão pública.
+- **Segurança física:** decidido em 20/12 não usar criptografia da flash nem Secure Boot (queimam eFuses); o que protege as senhas é o PBKDF2 lento.
+- **Precisa ser visto na tela** (feito em 21/12 sem olhar): Meu M5 com os dois discos, Colar entre C: e D:, Armazenamento com ← / →, Aurium Update com "Instalar do cartão SD" e "Voltar para a…", e a linha Armazenamento do app com "(C:)"/"(D:)" e o Mover.
+- **Chaves de verdade** da assinatura (duas, em pendrives, com frase-senha): falta a aprovação do mantenedor; hoje só a de teste está no firmware.
 - **Licenças:** preencher titular, ano e foro em `docs/licenca/`; `img/perfil.png` (marca-d'água do Dreamstime) saiu: as fotos das contas agora são 10 desenhos do DiceBear (Lorelei CC0 e Bottts, créditos em `tools/gerar_avatares.py`); ícones do Icons8 não podem ser redistribuídos sem licença; `device.png` parece arte oficial da M5Stack.
 - **Gadgetbridge:** confirmar play/pause, nome da música, resposta a mensagens e envio de arquivos.
 - **Hardware:** medir o consumo no Dormir, como o clássico detecta que está carregando, se o Cardputer-Adv tem relógio com bateria e se o carregador dele pode ser controlado.

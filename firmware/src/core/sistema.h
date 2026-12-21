@@ -24,6 +24,18 @@ bool telaApagada();
 bool bloqueioPendente();
 void limparBloqueio();
 
+// Bloqueio no lugar (2026-12-20): com a conta aberta, o tick() abre a tela de bloqueio por
+// cima da tela atual e, ao desbloquear, devolve a tela como estava. 'fn' roda o bloqueio e
+// devolve true se a conta desbloqueou, false se pediu para trocar de perfil (aí
+// bloqueioPendente() e trocaPendente() ficam true, e as telas saem até o login).
+// nullptr desliga (antes do login): as telas voltam a só consultar bloqueioPendente().
+void definirBloqueioNoLugar(bool (*fn)());
+// Pausa o bloqueio no lugar (o Aurium Remote encerra a sessão antes de bloquear).
+void pausarBloqueioNoLugar(bool pausar);
+// Opt + L: bloqueia na próxima volta do tick().
+void pedirBloqueio();
+bool trocaPendente();
+
 uint8_t brilho();
 void definirBrilho(uint8_t valor);
 

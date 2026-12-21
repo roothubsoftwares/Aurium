@@ -8,6 +8,7 @@
 #include "../hal/hal.h"
 #include "config.h"
 #include "idioma.h"
+#include "drives.h"
 
 namespace apps {
 
@@ -86,40 +87,51 @@ int comparar(const char* a, const char* b) {
     }
 }
 
+// Os apps de /apps num disco. Um id que já está no outro disco é pulado (vale o do C:).
+void lerDisco(fs::FS& fs, bool noC) {
+    File raiz = fs.open("/apps");
+    if (!raiz || !raiz.isDirectory()) { if (raiz) raiz.close(); return; }
+    for (File d = raiz.openNextFile(); d && g_nLua < MAX_LUA; d = raiz.openNextFile()) {
+        if (!d.isDirectory()) { d.close(); continue; }
+        String dir = String("/apps/") + d.name();
+        Guardado& gd = g_guardados[g_nLua];
+        strlcpy(gd.id, d.name(), sizeof(gd.id));
+        d.close();
+        if (!idValido(gd.id)) continue;
+        bool repetido = false;
+        for (int i = 0; i < g_nLua; i++) repetido |= !strcmp(g_lua[i].id, gd.id);
+        if (repetido) { Serial.printf("[apps] %s esta nos dois discos: vale o do C:\n", gd.id); continue; }
+        if (!drives::existeEm(fs, (dir + "/manifest.json").c_str()) || !drives::existeEm(fs, (dir + "/main.lua").c_str())) continue;
+        File m = fs.open(dir + "/manifest.json");
+        if (!m) continue;
+        JsonDocument doc;
+        DeserializationError erro = deserializeJson(doc, m);
+        m.close();
+        if (erro) { Serial.printf("[apps] %s: manifest invalido (%s)\n", gd.id, erro.c_str()); continue; }
+        static const char* const COD[3] = {"pt", "en", "es"};
+        for (int l = 0; l < 3; l++) {
+            // Sem o idioma, cai para o inglês (9.6) e depois para o id.
+            const char* n = doc["nome"][COD[l]] | (doc["nome"]["en"] | (doc["nome"] | gd.id));
+            strlcpy(gd.nome[l], n, sizeof(gd.nome[l]));
+        }
+        App& a = g_lua[g_nLua];
+        a.id = gd.id;
+        for (int l = 0; l < 3; l++) a.nome[l] = gd.nome[l];
+        a.cor = corDeTexto(doc["cor"] | "", 0x528A);
+        a.lua = true;
+        a.noC = noC;
+        g_nLua++;
+    }
+    raiz.close();
+}
+
 }  // namespace
 
 void recarregar() {
     g_nLua = 0;
-    if (hal::sdMontado() && config::aparelho().modoDesenvolvedor) {
-        File raiz = SD.open("/apps");
-        for (File d = raiz ? raiz.openNextFile() : File(); d && g_nLua < MAX_LUA; d = raiz.openNextFile()) {
-            if (!d.isDirectory()) { d.close(); continue; }
-            String dir = d.path();
-            const char* id = d.name();
-            Guardado& gd = g_guardados[g_nLua];
-            strlcpy(gd.id, id, sizeof(gd.id));
-            d.close();
-            if (!idValido(gd.id)) continue;
-            File m = SD.open(dir + "/manifest.json");
-            if (!m || !SD.exists(dir + "/main.lua")) { if (m) m.close(); continue; }
-            JsonDocument doc;
-            DeserializationError erro = deserializeJson(doc, m);
-            m.close();
-            if (erro) { Serial.printf("[apps] %s: manifest invalido (%s)\n", gd.id, erro.c_str()); continue; }
-            static const char* const COD[3] = {"pt", "en", "es"};
-            for (int l = 0; l < 3; l++) {
-                // Sem o idioma, cai para o inglês (9.6) e depois para o id.
-                const char* n = doc["nome"][COD[l]] | (doc["nome"]["en"] | (doc["nome"] | gd.id));
-                strlcpy(gd.nome[l], n, sizeof(gd.nome[l]));
-            }
-            App& a = g_lua[g_nLua];
-            a.id = gd.id;
-            for (int l = 0; l < 3; l++) a.nome[l] = gd.nome[l];
-            a.cor = corDeTexto(doc["cor"] | "", 0x528A);
-            a.lua = true;
-            g_nLua++;
-        }
-        if (raiz) raiz.close();
+    if (config::aparelho().modoDesenvolvedor) {
+        if (drives::cMontado()) lerDisco(drives::c(), true);
+        if (hal::sdMontado()) lerDisco(SD, false);  // sem o cartão, os apps dele não aparecem
     }
     g_n = N_NATIVOS + g_nLua;
     Serial.printf("[apps] %d nativo(s) + %d em Lua\n", N_NATIVOS, g_nLua);
@@ -154,6 +166,58 @@ int procurar(const char* id) {
     for (int i = 0; i < g_n; i++)
         if (!strcmp(app(i).id, id)) return i;
     return -1;
+}
+
+namespace {
+const App* lua(const char* id) {
+    for (int i = 0; i < g_nLua; i++)
+        if (!strcmp(g_lua[i].id, id)) return &g_lua[i];
+    return nullptr;
+}
+}  // namespace
+
+bool caminho(const char* id, const char* rel, char* out, size_t tam) {
+    if (!idValido(id) || (rel && strstr(rel, ".."))) return false;
+    if (rel && *rel) snprintf(out, tam, "/apps/%s/%s", id, rel);
+    else snprintf(out, tam, "/apps/%s", id);
+    return true;
+}
+
+fs::FS& disco(const char* id) {
+    const App* a = lua(id);
+    return a && a->noC ? drives::c() : (fs::FS&)SD;
+}
+
+bool existe(const char* id, const char* rel) {
+    char c[128];
+    return caminho(id, rel, c, sizeof(c)) && drives::existeEm(disco(id), c);
+}
+
+File abrir(const char* id, const char* rel) {
+    char c[128];
+    if (!existe(id, rel) || !caminho(id, rel, c, sizeof(c))) return File();
+    return disco(id).open(c, FILE_READ);
+}
+
+bool mover(const char* id, bool paraC) {
+    const App* a = lua(id);
+    char c[96];
+    if (!a || a->noC == paraC || !caminho(id, "", c, sizeof(c))) return false;
+    if (!drives::cMontado() || !hal::sdMontado()) return false;
+    fs::FS& de = a->noC ? drives::c() : (fs::FS&)SD;
+    fs::FS& para = paraC ? drives::c() : (fs::FS&)SD;
+    para.mkdir("/apps");
+    if (drives::existeEm(para, c)) drives::apagarPasta(para, c);  // sobra de uma tentativa
+    const uint32_t t0 = millis();
+    if (!drives::copiarPasta(de, c, para, c)) {
+        drives::apagarPasta(para, c);
+        Serial.printf("[apps] %s: nao copiou para o %s (espaco?)\n", id, paraC ? "C:" : "cartao");
+        return false;
+    }
+    drives::apagarPasta(de, c);
+    Serial.printf("[apps] %s movido para o %s em %lu ms\n", id, paraC ? "C:" : "cartao", millis() - t0);
+    recarregar();
+    return true;
 }
 
 }  // namespace apps

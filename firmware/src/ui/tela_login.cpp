@@ -66,7 +66,7 @@ Fundo fundoDaConta(Estado& e) {
     const config::Conta c = config::lerConta(contas::conta(e.conta).id);
     popup::temaEscuro(c.temaEscuro);
     e.escuro = c.temaEscuro;
-    return fundo::dePreferencia(c.fundoBloqueio, fundo::bloqueioPadrao());
+    return fundo::daConta(c.fundoBloqueio, true, contas::conta(e.conta).id);
 }
 
 inline uint16_t troca(uint16_t v) { return (uint16_t)(v << 8 | v >> 8); }
@@ -88,10 +88,12 @@ void desenharFoto(Estado& e, int cy) {
     const int off = (avatar::TAMANHO - D) / 2;
     const int x0 = FOTO_X - D / 2, y0 = cy - D / 2;
     const float raio = D / 2.0f, c = (D - 1) / 2.0f;
-    uint16_t linha[D];
     auto& t = hal::tela();
+    // O fundo atrás da foto numa leitura só do SD (38 x 38 x 2 = 2,9 KB), não uma por linha.
+    static uint16_t bloco[D * D];
+    fundo::ler(e.fundo, x0, y0, D, D, bloco);  // big-endian
     for (int l = 0; l < D; l++) {
-        fundo::ler(e.fundo, x0, y0 + l, D, 1, linha);  // big-endian
+        uint16_t* linha = bloco + l * D;
         const uint8_t* p = img + ((size_t)(l + off) * avatar::TAMANHO + off) * 2;
         for (int k = 0; k < D; k++) {
             const float dx = k - c, dy = l - c;

@@ -23,6 +23,9 @@ struct Conta {
 // Lê as contas da NVS. Chamar no boot.
 void carregar();
 
+// Cria as pastas da conta que faltarem (no C: e no cartão).
+void criarPastas(const char* id);
+
 int quantidade();
 const Conta& conta(int i);
 

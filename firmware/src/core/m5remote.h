@@ -83,7 +83,16 @@ struct Recente {
     char nome[33];
 };
 int recentes(Recente* out, int max);
-void esquecerPc(const char* id);
+void esquecerPc(const char* id);  // também tira a autorização dele
+
+// Cabo USB: o PC autorizado manda "remote usb" no shell e a serial passa a levar a sessão
+// (pacotes COBS, como na rede local). Enquanto isso o shell não lê a serial.
+bool iniciarUsb();
+bool usbAtivo();
+// PC sem a chave pedindo pelo cabo: o sistema mostra o pop-up de Decisão e responde.
+bool pedidoLocal(const char*& id, const char*& nome);
+void responderLocal(bool aceitar);
+void quem();  // "remote quem": imprime "aurium-remote <id> <nome>" (o PC procura o aparelho no cabo)
 
 // Chamado pelo sistema::tick().
 void atualizar();

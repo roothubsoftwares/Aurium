@@ -9,6 +9,7 @@
 #include "memoria.h"
 #include "shell_serial.h"
 #include "wifi.h"
+#include "../ui/pedido_remoto.h"
 
 namespace sistema {
 
@@ -19,6 +20,10 @@ constexpr uint32_t RELATORIO_RAM_MS = 10000;
 uint32_t g_ultimoRelatorio = 0;
 bool g_apagada = false;
 bool g_bloqueio = false;
+bool g_troca = false;            // o bloqueio no lugar terminou em "trocar de perfil"
+bool (*g_noLugar)() = nullptr;   // roda a tela de bloqueio por cima da tela atual
+bool g_pausado = false;
+bool g_dentro = false;           // já dentro do bloqueio (o tick() dele não abre outro)
 uint8_t g_brilho = 80;
 
 }  // namespace
@@ -36,6 +41,7 @@ void tick() {
     shell_serial::atualizar();
     wifi::atualizar();
     m5remote::atualizar();
+    pedido_remoto::verificar();  // um PC pedindo pelo cabo: pop-up em qualquer tela
 
     const uint32_t agora = millis();
     const config::Aparelho& cfg = config::aparelho();
@@ -55,6 +61,16 @@ void tick() {
         Serial.println("[sistema] tela acesa");
     }
 
+    // Bloqueio no lugar: a tela de bloqueio abre aqui, por cima de qualquer tela, e quem
+    // chamou o tick() continua do jeito que estava depois de desbloquear.
+    if (g_bloqueio && g_noLugar && !g_pausado && !g_dentro && !g_troca) {
+        g_dentro = true;
+        const bool desbloqueou = g_noLugar();
+        g_dentro = false;
+        g_bloqueio = !desbloqueou;  // a tela de bloqueio limpa o pedido; a troca o mantém
+        g_troca = !desbloqueou;
+    }
+
     if (agora - g_ultimoRelatorio >= RELATORIO_RAM_MS) {
         g_ultimoRelatorio = agora;
         memoria::imprimir("periodico");
@@ -64,7 +80,11 @@ void tick() {
 
 bool telaApagada() { return g_apagada; }
 bool bloqueioPendente() { return g_bloqueio; }
-void limparBloqueio() { g_bloqueio = false; }
+void limparBloqueio() { g_bloqueio = false; g_troca = false; }
+void definirBloqueioNoLugar(bool (*fn)()) { g_noLugar = fn; }
+void pausarBloqueioNoLugar(bool pausar) { g_pausado = pausar; }
+void pedirBloqueio() { g_bloqueio = true; }
+bool trocaPendente() { return g_troca; }
 
 uint8_t brilho() { return g_brilho; }
 

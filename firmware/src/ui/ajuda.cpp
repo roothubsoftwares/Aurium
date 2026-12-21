@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <SD.h>
+#include "../core/apps.h"
 #include <string.h>
 #include "../core/config.h"
 #include "../core/idioma.h"
@@ -226,9 +227,9 @@ const char* nomePermissao(const char* p) {
 String ficha(const char* appId, const char* nome) {
     String s;
     char c[64];
-    snprintf(c, sizeof(c), "/apps/%s/manifest.json", appId);
+    (void)c;
     JsonDocument doc;
-    File f = SD.exists(c) ? SD.open(c, FILE_READ) : File();
+    File f = apps::abrir(appId, "manifest.json");
     if (f) { deserializeJson(doc, f); f.close(); }
     s += txt("Nome: ", "Name: ", "Nombre: "); s += nome; s += '\n';
     s += txt("Versão: ", "Version: ", "Versión: "); s += (const char*)(doc["versao"] | "?"); s += '\n';
@@ -259,7 +260,7 @@ String textoSistema() {
         {"Opt + I", "Esta ajuda", "This help", "Esta ayuda"},
         {"Opt + L", "Bloquear a tela", "Lock the screen", "Bloquear la pantalla"},
         {"Opt + Del", "Gerenciador de tarefas (em breve)", "Task manager (soon)", "Administrador de tareas (pronto)"},
-        {"Opt + T", "Terminal (em breve)", "Terminal (soon)", "Terminal (pronto)"},
+        {"Opt + T", "Terminal", "Terminal", "Terminal"},
         {"Opt + E", "Arquivos (em breve)", "Files (soon)", "Archivos (pronto)"},
         {"Opt + N", "Notificações (em breve)", "Notifications (soon)", "Notificaciones (pronto)"},
     };
@@ -292,8 +293,9 @@ bool doApp(const char* appId, const char* nome, teclado::Evento* pendente) {
     Origem o;
     char c[64];
     for (const char* cod : {config::codigo(idioma::atual()), "en"}) {
-        snprintf(c, sizeof(c), "/apps/%s/ajuda/%s.txt", appId, cod);
-        if (hal::sdMontado() && SD.exists(c)) { o.f = SD.open(c, FILE_READ); break; }
+        snprintf(c, sizeof(c), "ajuda/%s.txt", cod);
+        o.f = apps::abrir(appId, c);  // C: ou cartão, onde o app estiver
+        if (o.f) break;
     }
     if (o.f) {
         o.tam = o.f.size();

@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <SD.h>
+#include <sys/stat.h>
+#include "../core/drives.h"
 #include <stdlib.h>
 #include "../core/apps.h"
 #include "../core/arquivos.h"
@@ -51,7 +53,7 @@ constexpr int CAMINHO_Y = 15, LINHA_Y = 29;           // faixa do caminho: y 15 
 constexpr int CAMINHO_X = 5, CAMINHO_FIM = 205;
 constexpr int SEP_BUSCAR_X = 210, SEP_MAIS_X = 225;   // separadores da busca e do menu
 constexpr int LISTA_Y = LINHA_Y + 1;
-constexpr int LINHAS = 4;                             // itens por tela
+int LINHAS = 4;                                       // itens por tela (3 ao escolher uma imagem)
 constexpr int LIN_CY0 = 46, LIN_PASSO = 26;           // centro do 1º ícone e espaço entre linhas
 constexpr int ICONE_ESQ = 15;                         // onde o desenho do ícone começa
 constexpr int TEXTO_X = 45;
@@ -84,6 +86,65 @@ struct Estado {
 };
 Estado* g_e = nullptr;  // a janela aberta (para o desenho e a ordenação)
 
+// --- Os dois discos (2026-12-21) ----------------------------------------------------------
+// Na janela, os caminhos do cartão (D:) são os de sempre ("/usuarios/..."); os da memória
+// interna (C:, LittleFS) levam "/.c" na frente. No cartão um nome com "." nunca aparece,
+// então não há como confundir.
+bool ehC(const char* p) { return !strncmp(p, "/.c", 3) && (p[3] == 0 || p[3] == '/'); }
+const char* real(const char* p) { return ehC(p) ? (p[3] ? p + 3 : "/") : p; }
+fs::FS& fsDe(const char* p) { return ehC(p) ? drives::c() : (fs::FS&)SD; }
+bool montadoJ(const char* p) { return ehC(p) ? drives::cMontado() : hal::sdMontado(); }
+File abrir(const char* p, const char* modo = FILE_READ) {
+    if (!montadoJ(p)) return File();
+    if (!strcmp(modo, FILE_READ) && ehC(p)) {  // o LittleFS avisa no log quando não existe
+        char r[200];
+        snprintf(r, sizeof(r), "/littlefs%s", real(p));
+        struct stat st;
+        if (stat(r, &st) != 0) return File();
+    }
+    return fsDe(p).open(real(p), modo);
+}
+bool existeJ(const char* p) {
+    if (!montadoJ(p)) return false;
+    if (!ehC(p)) return SD.exists(p);
+    char r[200];
+    snprintf(r, sizeof(r), "/littlefs%s", real(p));
+    struct stat st;
+    return stat(r, &st) == 0;
+}
+bool criarPastaJ(const char* p) { return montadoJ(p) && fsDe(p).mkdir(real(p)); }
+bool removerJ(const char* p) { return montadoJ(p) && fsDe(p).remove(real(p)); }
+bool apagarTudoJ(const char* p, int nivel = 0) {
+    File d = abrir(p);
+    if (!d) return false;
+    if (!d.isDirectory()) { d.close(); return removerJ(p); }
+    bool ok = true;
+    for (;;) {  // junta os nomes antes de apagar: apagar enquanto lê a pasta confunde a FAT
+        String filhos[16];
+        int n = 0;
+        for (File f = d.openNextFile(); f && n < 16; f = d.openNextFile()) {
+            const char* nm = f.name();
+            const char* b = strrchr(nm, '/');
+            filhos[n++] = String(p) + "/" + (b ? b + 1 : nm);
+            f.close();
+        }
+        if (!n) break;
+        d.close();
+        for (int i = 0; i < n; i++) ok &= nivel < 16 && apagarTudoJ(filhos[i].c_str(), nivel + 1);
+        if (!ok) return false;
+        d = abrir(p);
+        if (!d) return false;
+    }
+    d.close();
+    return fsDe(p).rmdir(real(p)) && ok;
+}
+// Os Documentos da conta: no cartão; sem ele, os do C:.
+void pastaDocumentos(char* out, size_t tam) {
+    snprintf(out, tam, hal::sdMontado() ? "/usuarios/%s/documentos" : "/.c/usuarios/%s/documentos", config::idConta());
+    if (!hal::sdMontado()) criarPastaJ(out);
+}
+const char* nomeInterno() { return L("Memória interna", "Internal storage", "Memoria interna"); }
+
 int contaPorId(const char* id) {
     for (int i = 0; i < contas::quantidade(); i++)
         if (!strcmp(contas::conta(i).id, id)) return i;
@@ -99,7 +160,10 @@ bool ehAdmin() {
 // desenvolvedor aparece tudo.
 bool visivel(const char* pasta, const char* nome) {
     if (nome[0] == '.' || !strcmp(nome, "System Volume Information")) return false;
+    const bool c = ehC(pasta);
+    pasta = real(pasta);
     if (config::aparelho().modoDesenvolvedor) return true;
+    if (c && !strcmp(pasta, "/")) return !strcmp(nome, "usuarios");  // no C:, só as contas
     if (!strcmp(pasta, "/")) {
         static const char* const OCULTAS[] = {"system", "apps", "config", "cache", "logs"};
         for (const char* o : OCULTAS)
@@ -114,6 +178,7 @@ bool visivel(const char* pasta, const char* nome) {
 
 // O nome que aparece na tela: as pastas do sistema e das contas ganham nome de gente.
 const char* nomeMostrado(const char* pasta, const char* nome) {
+    pasta = real(pasta);
     if (!strcmp(pasta, "/") && !strcmp(nome, "usuarios")) return L("Usuário", "Users", "Usuarios");
     if (!strcmp(pasta, "/usuarios")) {
         const int i = contaPorId(nome);
@@ -150,7 +215,7 @@ const char* nomeLixeira() {
 const char* nomeCartao() { return L("Cartão SD", "SD card", "Tarjeta SD"); }
 
 bool temConteudo(const char* caminho) {
-    File d = SD.open(caminho);
+    File d = abrir(caminho);
     if (!d || !d.isDirectory()) return false;
     bool tem = false;
     for (File f = d.openNextFile(); f; f = d.openNextFile()) {
@@ -176,21 +241,30 @@ void juntar(char* out, size_t tam, const char* pasta, const char* nome) {
     else snprintf(out, tam, "%s/%s", pasta, nome);
 }
 
+// Ao escolher uma imagem (Personalizar, 2026-12-20), só aparecem as pastas e as imagens.
+bool g_soImagens = false;
+bool ehImagem(const char* n) {
+    const char* p = strrchr(n, '.');
+    if (!p) return false;
+    return !strcasecmp(p, ".jpg") || !strcasecmp(p, ".jpeg") || !strcasecmp(p, ".png") || !strcasecmp(p, ".bmp");
+}
+
 void listar(Estado& e) {
     g_n = 0;
     e.semSD = false;
-    if (!e.caminho[0]) {  // o aparelho: os discos
-        File r = SD.open("/");
-        if (!r) { e.semSD = true; return; }
-        r.close();
-        Item& it = g_itens[g_n++];
-        strlcpy(it.nome, nomeCartao(), sizeof(it.nome));
-        it.tipo = Tipo2::Disco;
-        it.cheia = 1;
-        it.marcado = false;
+    if (!e.caminho[0]) {  // o aparelho: os discos (o nome do item é a raiz dele na janela)
+        for (const char* raiz : {"/.c", "/"}) {
+            if (!montadoJ(raiz)) continue;
+            Item& it = g_itens[g_n++];
+            strlcpy(it.nome, raiz, sizeof(it.nome));
+            it.tipo = Tipo2::Disco;
+            it.cheia = 1;
+            it.marcado = false;
+        }
+        e.semSD = !g_n;
         return;
     }
-    File d = SD.open(e.caminho);
+    File d = abrir(e.caminho);
     if (!d || !d.isDirectory()) { Serial.printf("[pastas] nao abriu %s\n", e.caminho); return; }
     bool cortada = false;
     for (File f = d.openNextFile(); f; f = d.openNextFile()) {
@@ -200,6 +274,7 @@ void listar(Estado& e) {
         const bool pasta = f.isDirectory();
         f.close();
         if (!visivel(e.caminho, n) || strlen(n) >= sizeof(Item::nome)) continue;
+        if (g_soImagens && !pasta && !ehImagem(n)) continue;
         if (g_n >= MAX_ITENS) { cortada = true; break; }
         Item& it = g_itens[g_n++];
         strlcpy(it.nome, n, sizeof(it.nome));
@@ -258,7 +333,8 @@ const uint8_t* iconeItem(int i) {
 }
 
 const char* nomeItem(int i) {
-    return g_itens[i].tipo == Tipo2::Disco ? g_itens[i].nome : nomeMostrado(g_e->caminho, g_itens[i].nome);
+    if (g_itens[i].tipo == Tipo2::Disco) return ehC(g_itens[i].nome) ? nomeInterno() : nomeCartao();
+    return nomeMostrado(g_e->caminho, g_itens[i].nome);
 }
 
 int nMarcados() {
@@ -276,8 +352,10 @@ void montarCaminho(const char* caminho, char* s, size_t tam, int largura) {
         // Os pedaços, já com o nome que aparece na tela.
         const char* partes[24];
         int np = 0;
-        char copia[160], pai[160] = "/";
-        strlcpy(copia, caminho, sizeof(copia));
+        const bool c = ehC(caminho);
+        char copia[160], pai[160];
+        strlcpy(pai, c ? "/.c" : "/", sizeof(pai));
+        strlcpy(copia, real(caminho), sizeof(copia));
         for (char* p = strtok(copia, "/"); p && np < 24; p = strtok(nullptr, "/")) {
             partes[np++] = nomeMostrado(pai, p);
             char prox[160];
@@ -285,7 +363,7 @@ void montarCaminho(const char* caminho, char* s, size_t tam, int largura) {
             strlcpy(pai, prox, sizeof(pai));
         }
         for (int k = 0; k <= np; k++) {
-            strlcpy(s, k ? "…/" : "/", tam);
+            strlcpy(s, k ? "…/" : (c ? "C:/" : "D:/"), tam);
             for (int i = k; i < np; i++) {
                 strlcat(s, partes[i], tam);
                 strlcat(s, "/", tam);
@@ -423,7 +501,7 @@ void irPara(Estado& e, const char* caminho, const char* focoNome) {
 // Volta uma pasta. Falso se já está no aparelho (o começo de tudo).
 bool subir(Estado& e) {
     if (!e.caminho[0] || e.lixeira) return false;
-    if (!strcmp(e.caminho, "/")) { irPara(e, "", nullptr); return true; }
+    if (!strcmp(e.caminho, "/") || !strcmp(e.caminho, "/.c")) { irPara(e, "", nullptr); return true; }
     char pai[160], veio[64];
     strlcpy(pai, e.caminho, sizeof(pai));
     char* b = strrchr(pai, '/');
@@ -442,7 +520,7 @@ void emBreve(Estado& e, const char* titulo) {
 void abrirItem(Estado& e) {
     if (!g_n) return;
     const Item& it = g_itens[e.foco];
-    if (it.tipo == Tipo2::Disco) { irPara(e, "/", nullptr); return; }
+    if (it.tipo == Tipo2::Disco) { irPara(e, it.nome, nullptr); return; }
     if (it.tipo == Tipo2::Pasta) {
         char c[160];
         if (strlen(e.caminho) + strlen(it.nome) + 2 > sizeof(c)) return;
@@ -478,7 +556,9 @@ Tecla seta(const teclado::Evento& ev) {
 // vê todas). No modo desenvolvedor, qualquer pasta. Copiar pode sair de qualquer lugar.
 bool podeEscrever(const char* p) {
     if (!p[0]) return false;
+    if (!montadoJ(p)) return false;
     if (config::aparelho().modoDesenvolvedor) return true;
+    p = real(p);
     if (strncmp(p, "/usuarios/", 10)) return false;
     const char* id = p + 10;
     const char* b = strchr(id, '/');
@@ -592,20 +672,20 @@ void nomeLivre(const char* pasta, const char* nome, char* out, size_t tam) {
     char c[224];
     juntar(c, sizeof(c), pasta, nome);
     strlcpy(out, nome, tam);
-    if (!SD.exists(c)) return;
+    if (!existeJ(c)) return;
     const char* ponto = strrchr(nome, '.');
     const size_t base = ponto && ponto != nome ? (size_t)(ponto - nome) : strlen(nome);
     for (int k = 2; k < 100; k++) {
         snprintf(out, tam, "%.*s (%d)%s", (int)base, nome, k, nome + base);
         juntar(c, sizeof(c), pasta, out);
-        if (!SD.exists(c)) return;
+        if (!existeJ(c)) return;
     }
 }
 
 bool copiarArquivo(const char* de, const char* para, uint8_t* buf, size_t tb) {
-    File a = SD.open(de, FILE_READ);
+    File a = abrir(de, FILE_READ);
     if (!a) return false;
-    File b = SD.open(para, FILE_WRITE);
+    File b = abrir(para, FILE_WRITE);
     if (!b) { a.close(); return false; }
     bool ok = true;
     while (ok) {
@@ -616,15 +696,15 @@ bool copiarArquivo(const char* de, const char* para, uint8_t* buf, size_t tb) {
     }
     a.close();
     b.close();
-    if (!ok) SD.remove(para);
+    if (!ok) removerJ(para);
     return ok;
 }
 
 bool copiarTudo(const char* de, const char* para, uint8_t* buf, size_t tb, int nivel = 0) {
-    File d = SD.open(de);
+    File d = abrir(de);
     if (!d) return false;
     if (!d.isDirectory()) { d.close(); return copiarArquivo(de, para, buf, tb); }
-    if (nivel > 12 || !SD.mkdir(para)) { d.close(); return false; }
+    if (nivel > 12 || !criarPastaJ(para)) { d.close(); return false; }
     bool ok = true;
     for (File f = d.openNextFile(); f && ok; f = d.openNextFile()) {
         const char* n = f.name();
@@ -637,6 +717,21 @@ bool copiarTudo(const char* de, const char* para, uint8_t* buf, size_t tb, int n
         ok = copiarTudo(a, b, buf, tb, nivel + 1);
     }
     d.close();
+    return ok;
+}
+
+// Mover: no mesmo disco, renomeia; de um disco para o outro, copia e apaga a origem.
+bool moverJ(const char* de, const char* para, uint8_t* buf, size_t tb) {
+    if (ehC(de) == ehC(para)) return fsDe(de).rename(real(de), real(para));
+    if (!copiarTudo(de, para, buf, tb)) { apagarTudoJ(para); return false; }
+    return apagarTudoJ(de);
+}
+bool moverJ(const char* de, const char* para) {
+    if (ehC(de) == ehC(para)) return montadoJ(de) && fsDe(de).rename(real(de), real(para));
+    uint8_t* buf = (uint8_t*)malloc(2048);
+    if (!buf) return false;
+    const bool ok = moverJ(de, para, buf, 2048);
+    free(buf);
     return ok;
 }
 
@@ -702,12 +797,12 @@ void colar(Estado& e) {
         if (g_clip.mover && !strcmp(g_clip.pasta, e.caminho)) continue;  // já está aqui
         nomeLivre(e.caminho, g_clip.nomes[k], nome, sizeof(nome));
         juntar(para, sizeof(para), e.caminho, nome);
-        const bool ok = g_clip.mover ? SD.rename(de, para) : copiarTudo(de, para, buf, 2048);
+        const bool ok = g_clip.mover ? moverJ(de, para, buf, 2048) : copiarTudo(de, para, buf, 2048);
         if (!ok) { falhas++; Serial.printf("[pastas] falhou: %s -> %s\n", de, para); continue; }
         if (g_clip.mover && ehLixeira(g_clip.pasta)) {  // saiu da Lixeira: não tem mais origem
             char orig[224];
             arquivoOrigem(g_clip.nomes[k], orig, sizeof(orig));
-            SD.remove(orig);
+            removerJ(orig);
         }
         if (!primeiro[0]) strlcpy(primeiro, nome, sizeof(primeiro));
     }
@@ -724,8 +819,8 @@ void novaPasta(Estado& e) {
     char c[224];
     juntar(c, sizeof(c), e.caminho, nome);
     if (!nomeValido(nome)) { erro(L("Esse nome não pode ser usado.", "That name can't be used.", "Ese nombre no se puede usar.")); return; }
-    if (SD.exists(c)) { erro(L("Já existe um item com esse nome.", "An item with that name already exists.", "Ya existe un elemento con ese nombre.")); return; }
-    if (!SD.mkdir(c)) { erro(L("Não foi possível criar a pasta.", "Couldn't create the folder.", "No se pudo crear la carpeta.")); return; }
+    if (existeJ(c)) { erro(L("Já existe um item com esse nome.", "An item with that name already exists.", "Ya existe un elemento con ese nombre.")); return; }
+    if (!criarPastaJ(c)) { erro(L("Não foi possível criar a pasta.", "Couldn't create the folder.", "No se pudo crear la carpeta.")); return; }
     irPara(e, e.caminho, nome);
 }
 
@@ -744,8 +839,8 @@ void renomear(Estado& e) {
     char de[224], para[224];
     juntar(de, sizeof(de), e.caminho, it.nome);
     juntar(para, sizeof(para), e.caminho, nome);
-    if (strcasecmp(nome, it.nome) && SD.exists(para)) { erro(L("Já existe um item com esse nome.", "An item with that name already exists.", "Ya existe un elemento con ese nombre.")); return; }
-    if (!SD.rename(de, para)) { erro(L("Não foi possível renomear.", "Couldn't rename.", "No se pudo renombrar.")); return; }
+    if (strcasecmp(nome, it.nome) && existeJ(para)) { erro(L("Já existe um item com esse nome.", "An item with that name already exists.", "Ya existe un elemento con ese nombre.")); return; }
+    if (!fsDe(de).rename(real(de), real(para))) { erro(L("Não foi possível renomear.", "Couldn't rename.", "No se pudo renombrar.")); return; }
     sairSelecao(e);
     irPara(e, e.caminho, nome);
 }
@@ -765,12 +860,12 @@ void excluir(Estado& e) {
         const Item& it = g_itens[idx[k]];
         char c[224];
         juntar(c, sizeof(c), e.caminho, it.nome);
-        const bool ok = it.tipo == Tipo2::Pasta ? arquivos::apagarRecursivo(c) : SD.remove(c);
+        const bool ok = it.tipo == Tipo2::Pasta ? apagarTudoJ(c) : removerJ(c);
         if (!ok) falhas++;
         else if (e.lixeira) {
             char orig[224];
             arquivoOrigem(it.nome, orig, sizeof(orig));
-            SD.remove(orig);
+            removerJ(orig);
         }
     }
     const int foco = e.foco;
@@ -789,6 +884,10 @@ void paraLixeira(Estado& e) {
     if (!n) return;
     char l[64];
     pastaLixeira(l, sizeof(l));
+    if (!hal::sdMontado()) {  // a Lixeira fica no cartão: sem ele, só excluir de vez
+        excluir(e);
+        return;
+    }
     if (!SD.exists(l)) SD.mkdir(l);
     int falhas = 0;
     for (int k = 0; k < n; k++) {
@@ -797,7 +896,7 @@ void paraLixeira(Estado& e) {
         juntar(de, sizeof(de), e.caminho, it.nome);
         nomeLivre(l, it.nome, nome, sizeof(nome));
         juntar(para, sizeof(para), l, nome);
-        if (!SD.rename(de, para)) { falhas++; continue; }
+        if (!moverJ(de, para)) { falhas++; continue; }
         arquivoOrigem(nome, orig, sizeof(orig));
         File f = SD.open(orig, FILE_WRITE);
         if (f) { f.print(e.caminho); f.close(); }
@@ -829,7 +928,7 @@ void restaurarItens(Estado& e) {
             pasta[m > 0 ? m : 0] = 0;
             f.close();
         }
-        File d = pasta[0] == '/' && !strstr(pasta, "/..") ? SD.open(pasta) : File();
+        File d = pasta[0] == '/' && !strstr(pasta, "/..") ? abrir(pasta) : File();
         const bool existe = d && d.isDirectory();
         if (d) d.close();
         if (!existe || !podeEscrever(pasta)) {
@@ -839,8 +938,8 @@ void restaurarItens(Estado& e) {
         juntar(de, sizeof(de), e.caminho, it.nome);
         nomeLivre(pasta, it.nome, nome, sizeof(nome));
         juntar(para, sizeof(para), pasta, nome);
-        if (!SD.rename(de, para)) { falhas++; continue; }
-        SD.remove(orig);
+        if (!moverJ(de, para)) { falhas++; continue; }
+        removerJ(orig);
     }
     sairSelecao(e);
     irPara(e, e.caminho, nullptr);
@@ -855,7 +954,7 @@ void restaurarItens(Estado& e) {
 
 // Tamanho de uma pasta (com tudo dentro), parando em 2000 itens para não travar.
 void somar(const char* c, uint64_t& bytes, int& itens, int nivel = 0) {
-    File d = SD.open(c);
+    File d = abrir(c);
     if (!d) return;
     if (!d.isDirectory()) { bytes += d.size(); d.close(); return; }
     for (File f = d.openNextFile(); f && itens < 2000; f = d.openNextFile()) {
@@ -891,11 +990,18 @@ void detalhes(Estado& e) {
     char msg[400], tam[24], local[240];
     if (it.tipo == Tipo2::Disco) {
         char usado[24], total[24];
-        formatarTamanho(SD.usedBytes(), usado, sizeof(usado));
-        formatarTamanho(SD.totalBytes(), total, sizeof(total));
-        snprintf(msg, sizeof(msg), L("Tipo: cartão SD\nUsado: %s de %s", "Type: SD card\nUsed: %s of %s",
-                                     "Tipo: tarjeta SD\nUsado: %s de %s"), usado, total);
-        popup::mostrar(popup::Categoria::Info, it.nome, msg);
+        const bool c = ehC(it.nome);
+        formatarTamanho(c ? drives::cUsado() : SD.usedBytes(), usado, sizeof(usado));
+        formatarTamanho(c ? drives::cTotal() : SD.totalBytes(), total, sizeof(total));
+        if (c)
+            snprintf(msg, sizeof(msg), L("Tipo: memória interna (C:)\nUsado: %s de %s", "Type: internal storage (C:)\nUsed: %s of %s",
+                                         "Tipo: memoria interna (C:)\nUsado: %s de %s"), usado, total);
+        else
+            snprintf(msg, sizeof(msg), L("Tipo: cartão SD (D:)\nUsado: %s de %s", "Type: SD card (D:)\nUsed: %s of %s",
+                                         "Tipo: tarjeta SD (D:)\nUsado: %s de %s"), usado, total);
+        char tit[64];
+        strlcpy(tit, nomeItem(e.foco), sizeof(tit));
+        popup::mostrar(popup::Categoria::Info, tit, msg);
         return;
     }
     char c[224];
@@ -909,7 +1015,7 @@ void detalhes(Estado& e) {
         somar(c, bytes, itens);
     }
     time_t quando = 0;
-    File f = SD.open(c);
+    File f = abrir(c);
     if (f) {
         if (it.tipo != Tipo2::Pasta) bytes = f.size();
         quando = f.getLastWrite();
@@ -1130,13 +1236,13 @@ void salvarEstado(const Estado& e, const char* app) {
     char pasta[80], arq[96];
     pastaEstado(app, pasta, sizeof(pasta));
     snprintf(arq, sizeof(arq), "%s/state.json", pasta);
-    if (!SD.exists(pasta)) SD.mkdir(pasta);
+    arquivos::criarPastas(pasta);
     JsonDocument doc;
     doc["caminho"] = e.caminho;
     doc["zona"] = (int)e.zona;
     doc["foco"] = e.foco;
     doc["topo"] = e.topo;
-    File f = SD.open(arq, FILE_WRITE);
+    File f = drives::de(arq).open(arq, FILE_WRITE);  // tmp/ fica no C:
     if (!f) { Serial.println("[pastas] nao gravou o estado"); return; }
     serializeJson(doc, f);
     f.close();
@@ -1144,6 +1250,7 @@ void salvarEstado(const Estado& e, const char* app) {
     const char* onde;
     if (!e.caminho[0]) onde = nomeMeuM5();
     else if (!strcmp(e.caminho, "/")) onde = nomeCartao();
+    else if (!strcmp(e.caminho, "/.c")) onde = nomeInterno();
     else {
         char pai[160];
         strlcpy(pai, e.caminho, sizeof(pai));
@@ -1162,7 +1269,7 @@ void salvarEstado(const Estado& e, const char* app) {
 void apagarEstado(const char* app) {
     char pasta[80];
     pastaEstado(app, pasta, sizeof(pasta));
-    if (SD.exists(pasta)) arquivos::apagarRecursivo(pasta);
+    if (drives::montado(pasta) && drives::existe(pasta)) arquivos::apagarRecursivo(pasta);
     tarefas::remover(config::idConta(), app);
 }
 
@@ -1171,9 +1278,10 @@ void apagarEstado(const char* app) {
 bool caminhoValido(const char* c) {
     if (!c[0]) return true;
     if (c[0] != '/' || strstr(c, "/..") || strstr(c, "//")) return false;
-    if (strcmp(c, "/")) {
-        char pai[160] = "/", nome[64];
-        const char* p = c + 1;
+    if (strcmp(c, "/") && strcmp(c, "/.c")) {
+        char pai[160], nome[64];
+        strlcpy(pai, ehC(c) ? "/.c" : "/", sizeof(pai));
+        const char* p = ehC(c) ? c + 4 : c + 1;
         while (*p) {
             const char* fim = strchr(p, '/');
             const size_t n = fim ? (size_t)(fim - p) : strlen(p);
@@ -1187,7 +1295,7 @@ bool caminhoValido(const char* c) {
             p = fim ? fim + 1 : p + n;
         }
     }
-    File d = SD.open(c);
+    File d = abrir(c);
     const bool ok = d && d.isDirectory();
     if (d) d.close();
     return ok;
@@ -1198,7 +1306,8 @@ bool restaurar(Estado& e, const char* app) {
     char arq[96];
     pastaEstado(app, arq, sizeof(arq));
     strlcat(arq, "/state.json", sizeof(arq));
-    File f = SD.open(arq, FILE_READ);
+    if (!drives::montado(arq) || !drives::existe(arq)) return false;
+    File f = drives::de(arq).open(arq, FILE_READ);
     if (!f) return false;
     JsonDocument doc;
     const bool lido = !deserializeJson(doc, f);
@@ -1222,6 +1331,9 @@ bool restaurar(Estado& e, const char* app) {
 
 }  // namespace
 
+fs::FS& disco(const char* caminho) { return fsDe(caminho); }
+const char* caminhoNoDisco(const char* caminho) { return real(caminho); }
+
 bool lixeiraCheia() {
     if (!config::idConta()[0]) return false;
     char l[64];
@@ -1240,6 +1352,118 @@ bool lixeiraCheia() {
     return tem;
 }
 
+// --- Escolher uma imagem (Personalizar → Tela de fundo → Escolher, 2026-12-20) -----------
+// A mesma janela, com 3 itens por tela, só pastas e imagens, e o botão "Escolher" embaixo à
+// direita (protótipo). Enter numa pasta entra; numa imagem (ou no Escolher), escolhe.
+namespace {
+constexpr int ESC_LINHA_Y = 109, ESC_BOTAO_Y = 116, ESC_BOTAO_FIM = 230;
+
+const char* textoEscolher() { return L("Escolher", "Choose", "Elegir"); }
+
+void desenharBotaoEscolher(bool foco) {
+    auto& t = hal::tela();
+    t.fillRect(150, ESC_LINHA_Y + 1, 90, 135 - ESC_LINHA_Y - 1, corFundo());
+    texto::Caixa c = texto::desenhar(Fundo::cor(corFundo()), Fonte::M12, textoEscolher(), ESC_BOTAO_FIM, ESC_BOTAO_Y,
+                                     seletor::cor(), Alinha::Direita);
+    if (foco) seletor::desenhar(c.x, ESC_BOTAO_Y, Fonte::M12, true, corFundo());
+}
+
+void desenharEscolha(Estado& e, bool focoBotao) {
+    auto& t = hal::tela();
+    t.fillRect(0, CAMINHO_Y, 240, 135 - CAMINHO_Y, corFundo());
+    t.drawFastVLine(SEP_MAIS_X, CAMINHO_Y, LINHA_Y - CAMINHO_Y, corLinha());
+    icone_alfa::mascara(jan_buscar, 14, 14, 226, CAMINHO_Y, corTexto(), corFundo());
+    desenharCaminho(e);
+    desenharLista(e);
+    t.fillRect(0, ESC_LINHA_Y, 240, 135 - ESC_LINHA_Y, corFundo());
+    t.drawFastHLine(0, ESC_LINHA_Y, 240, corLinha());
+    desenharBotaoEscolher(focoBotao);
+    if (!focoBotao) marcar(e, true);
+}
+}  // namespace
+
+bool escolherImagem(char* destino, size_t tam) {
+    g_itens = (Item*)malloc(sizeof(Item) * MAX_ITENS);
+    if (!g_itens) {
+        popup::mostrar(popup::Categoria::Erro, "Arquivos", L("Sem memória.", "Out of memory.", "Sin memoria."));
+        return false;
+    }
+    Estado e;
+    g_e = &e;
+    pastaDocumentos(e.base, sizeof(e.base));
+    g_soImagens = true;
+    LINHAS = 3;
+    irPara(e, e.base, nullptr);
+    bool botao = false, escolheu = false, sair = false;
+    barra::desenhar();
+    desenharEscolha(e, botao);
+    auto escolher = [&]() -> bool {
+        if (!g_n || g_itens[e.foco].tipo != Tipo2::Arquivo) return false;
+        if (strlen(e.caminho) + strlen(g_itens[e.foco].nome) + 2 > tam) return false;
+        juntar(destino, tam, e.caminho, g_itens[e.foco].nome);
+        return true;
+    };
+    while (!sair) {
+        sistema::tick();
+        if (sistema::bloqueioPendente()) break;
+        barra::atualizar();
+        teclado::Evento ev;
+        while (!sair && teclado::proximo(ev)) {
+            if (ev.tipo == Tipo::Atalho) {
+                if (ev.c == 'l') sistema::pedirBloqueio();
+                else if (ev.c == 'h' || ev.c == 'q') sair = true;
+                continue;
+            }
+            if (ev.tipo != Tipo::Tecla) continue;
+            Estado antes = e;
+            const bool botaoAntes = botao;
+            const Tecla t = seta(ev);
+            const bool voltar = ev.ehEsc() || ev.tecla == Tecla::Del;
+            const bool enter = ev.tecla == Tecla::Enter;
+            if (ev.tecla == Tecla::Tab) {
+                botao = !botao && g_n ? true : false;
+                if (!g_n) botao = true;
+            } else if (botao) {
+                if (enter) {
+                    if (escolher()) { escolheu = true; sair = true; }
+                    else if (g_n && g_itens[e.foco].tipo != Tipo2::Arquivo) abrirItem(e);
+                } else if ((t == Tecla::Cima || t == Tecla::Esquerda) && g_n) botao = false;
+                else if (voltar) sair = true;
+            } else {
+                if (t == Tecla::Cima) { if (e.foco > 0) e.foco--; }
+                else if (t == Tecla::Baixo) {
+                    if (e.foco + 1 < g_n) e.foco++;
+                    else botao = true;
+                } else if (t == Tecla::Direita || enter) {
+                    if (g_n && g_itens[e.foco].tipo == Tipo2::Arquivo) {
+                        if (enter && escolher()) { escolheu = true; sair = true; }
+                    } else abrirItem(e);
+                } else if (t == Tecla::Esquerda || voltar) {
+                    if (!subir(e) && voltar) sair = true;
+                }
+                rolarAteFoco(e);
+            }
+            if (sair) break;
+            if (!g_n) botao = true;
+            const bool mudouLugar = strcmp(e.caminho, antes.caminho) != 0;
+            if (mudouLugar || e.topo != antes.topo) {
+                desenharEscolha(e, botao);
+            } else if (botao != botaoAntes || e.foco != antes.foco) {
+                if (!botaoAntes) marcar(antes, false);
+                desenharBotaoEscolher(botao);
+                if (!botao) marcar(e, true);
+            }
+        }
+    }
+    g_soImagens = false;
+    LINHAS = 4;
+    free(g_itens);
+    g_itens = nullptr;
+    g_n = 0;
+    g_e = nullptr;
+    return escolheu;
+}
+
 Saida executar(Inicio inicio) {
     g_itens = (Item*)malloc(sizeof(Item) * MAX_ITENS);
     if (!g_itens) {
@@ -1248,19 +1472,19 @@ Saida executar(Inicio inicio) {
     }
     Estado e;
     g_e = &e;
-    snprintf(e.base, sizeof(e.base), "/usuarios/%s/documentos", config::idConta());
+    pastaDocumentos(e.base, sizeof(e.base));
     const char* app = inicio == Inicio::MeuM5 ? "meu_m5" : inicio == Inicio::Lixeira ? "lixeira" : "arquivos";
     e.lixeira = inicio == Inicio::Lixeira;
     if (e.lixeira) {
         char l[64];
         pastaLixeira(l, sizeof(l));
-        if (!SD.exists(l)) SD.mkdir(l);
+        if (hal::sdMontado() && !SD.exists(l)) SD.mkdir(l);
         // A Lixeira é uma lista só: volta para ela, com o item em foco de antes.
         int foco = 0, topo = 0;
         char arq[96];
         pastaEstado(app, arq, sizeof(arq));
         strlcat(arq, "/state.json", sizeof(arq));
-        File f = SD.open(arq, FILE_READ);
+        File f = drives::existe(arq) ? drives::de(arq).open(arq, FILE_READ) : File();
         if (f) {
             JsonDocument doc;
             if (!deserializeJson(doc, f)) { foco = doc["foco"] | 0; topo = doc["topo"] | 0; }
@@ -1286,7 +1510,7 @@ Saida executar(Inicio inicio) {
         teclado::Evento ev;
         while (!sair && teclado::proximo(ev)) {
             if (ev.tipo == Tipo::Atalho) {
-                if (ev.c == 'l') { saida = Saida::Bloquear; sair = true; }
+                if (ev.c == 'l') sistema::pedirBloqueio();  // abre por cima da janela (sistema::tick)
                 else if (ev.c == 'h') { saida = Saida::Minimizar; sair = true; }
                 else if (ev.c == 'q') { saida = Saida::Fechar; sair = true; }
                 continue;
@@ -1392,5 +1616,26 @@ Saida executar(Inicio inicio) {
     g_e = nullptr;
     return saida;
 }
+
+namespace caminhos {
+void documentos(char* out, size_t tam) { pastaDocumentos(out, tam); }
+bool visivel(const char* pasta, const char* nome) { return app_pastas::visivel(pasta, nome); }
+bool caminhoVisivel(const char* caminho) { return caminhoValido(caminho); }
+bool podeMudar(const char* caminho) { return podeEscrever(caminho); }
+bool montado(const char* caminho) { return montadoJ(caminho); }
+bool existe(const char* caminho) { return existeJ(caminho); }
+File abrir(const char* caminho, const char* modo) { return app_pastas::abrir(caminho, modo); }
+bool criarPasta(const char* caminho) { return criarPastaJ(caminho); }
+bool apagarTudo(const char* caminho) { return apagarTudoJ(caminho); }
+bool mover(const char* de, const char* para) { return moverJ(de, para); }
+bool copiar(const char* de, const char* para) {
+    uint8_t* buf = (uint8_t*)malloc(2048);
+    if (!buf) return false;
+    const bool ok = copiarTudo(de, para, buf, 2048);
+    free(buf);
+    return ok;
+}
+bool admin() { return ehAdmin(); }
+}  // namespace caminhos
 
 }  // namespace app_pastas

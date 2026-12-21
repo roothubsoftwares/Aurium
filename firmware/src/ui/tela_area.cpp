@@ -13,6 +13,7 @@
 #include "../app/lua_app.h"
 #include "app_configuracoes.h"
 #include "app_pastas.h"
+#include "app_terminal.h"
 #include "app_remote.h"
 #include "barra.h"
 #include "cores.h"
@@ -495,13 +496,14 @@ void abrirConfiguracoes(Estado& e, int direto = -1) {
     apps::recarregar();  // o modo desenvolvedor pode ter mudado
     if (e.foco >= apps::quantidade()) e.foco = 0;
     // O fundo, o tema, a borda e o idioma podem ter mudado.
-    e.fundo = fundo::dePreferencia(config::conta().fundoArea, fundo::areaDeTrabalhoPadrao());
+    e.fundo = fundo::daConta(config::conta().fundoArea, false, config::idConta());
     e.fundo.gradiente = true;
     if (!g_bloquear) desenharTudo(e);
 }
 
 // Roda um app em Lua e segue as trocas que ele pedir: Opt + Espaço (Visão de tarefas) e
 void abrirPastas(Estado& e, app_pastas::Inicio inicio);
+void abrirTerminal(Estado& e);
 bool ehPastas(const char* id) { return !strcmp(id, "meu_m5") || !strcmp(id, "arquivos") || !strcmp(id, "lixeira"); }
 app_pastas::Inicio inicioDe(const char* id) {
     if (!strcmp(id, "meu_m5")) return app_pastas::Inicio::MeuM5;
@@ -531,6 +533,8 @@ void rodarLua(Estado& e, const char* primeiro) {
                 abrirPastas(e, inicioDe(escolhido));
                 return;
             }
+            if (!strcmp(escolhido, "configuracoes")) { abrirConfiguracoes(e); return; }
+            if (!strcmp(escolhido, "terminal")) { abrirTerminal(e); return; }
             strlcpy(atual, escolhido, sizeof(atual));
             continue;
         }
@@ -551,11 +555,24 @@ void abrirTarefas(Estado& e, bool rapida) {
     if (a == tela_tarefas::Acao::Abrir) {
         if (ehPastas(escolhido))
             abrirPastas(e, inicioDe(escolhido));
+        else if (!strcmp(escolhido, "configuracoes"))
+            abrirConfiguracoes(e);
+        else if (!strcmp(escolhido, "terminal"))
+            abrirTerminal(e);
         else rodarLua(e, escolhido);
         return;
     }
     if (a == tela_tarefas::Acao::AreaDeTrabalho) e.modo = Modo::Area;
     desenharTudo(e);
+}
+
+// Terminal (2026-12-21): Minimizar guarda o diretório e o histórico (state.json).
+void abrirTerminal(Estado& e) {
+    barra::definirFoco({});
+    barra::definirAppNaTela("terminal");
+    g_bloquear = app_terminal::executar() == app_terminal::Saida::Bloquear;
+    barra::definirAppNaTela(nullptr);
+    if (!g_bloquear) desenharTudo(e);
 }
 
 // Meu M5 e Arquivos: a mesma janela de pastas. Minimizar guarda onde ela estava
@@ -576,7 +593,10 @@ void abrirApp(Estado& e, int app) {
     if (!strcmp(apps::app(app).id, "remote")) {
         barra::definirFoco({});
         barra::definirAppNaTela("remote");
+        // O Aurium Remote encerra a sessão antes de bloquear: o bloqueio dele é o de antes.
+        sistema::pausarBloqueioNoLugar(true);
         g_bloquear = app_remote::executar() == app_remote::Saida::Bloquear;
+        sistema::pausarBloqueioNoLugar(false);
         barra::definirAppNaTela(nullptr);
         if (!g_bloquear) desenharTudo(e);
         return;
@@ -585,6 +605,7 @@ void abrirApp(Estado& e, int app) {
         abrirPastas(e, inicioDe(apps::app(app).id));
         return;
     }
+    if (!strcmp(apps::app(app).id, "terminal")) { abrirTerminal(e); return; }
     if (apps::app(app).lua) {
         char id[24];
         strlcpy(id, apps::app(app).id, sizeof(id));
@@ -767,7 +788,7 @@ void abrirMenuLauncher(Estado& e) {
             case ItemLan::Config: abrirConfiguracoes(e); return;
             case ItemLan::Energia: {
                 const auto esc = tela_energia::menuEsquerda(config::conta().temaEscuro, true);
-                if (esc == tela_energia::Escolha::Bloquear) { g_bloquear = true; return; }
+                if (esc == tela_energia::Escolha::Bloquear) { desenharTudo(e); sistema::pedirBloqueio(); return; }
                 if (esc != tela_energia::Escolha::Nenhuma) {
                     tela_energia::executar(esc, config::idConta());  // só volta se cancelou o aviso
                     desenharTudo(e);
@@ -862,7 +883,7 @@ Saida executar(int& conta) {
     g_bloquear = false;
     apps::recarregar();
     e.conta = conta;
-    e.fundo = fundo::dePreferencia(config::conta().fundoArea, fundo::areaDeTrabalhoPadrao());  // 9.3
+    e.fundo = fundo::daConta(config::conta().fundoArea, false, config::idConta());  // 9.3
     e.fundo.gradiente = true;
     e.casa = 0;
     desenharTudo(e);
@@ -897,8 +918,8 @@ Saida executar(int& conta) {
             if (ev.tipo == Tipo::Atalho) {
                 if (ev.c == 'l') {
                     Serial.println("[sistema] bloqueado (Opt + L)");
-                    barra::definirFoco({});
-                    return Saida::Bloquear;
+                    sistema::pedirBloqueio();  // abre por cima desta tela (sistema::tick)
+                    continue;
                 }
                 if (ev.c == 'h') {
                     e.grupo = Grupo::Icones;
@@ -906,6 +927,7 @@ Saida executar(int& conta) {
                 }
                 if (ev.c == 's') abrirConfiguracoes(e);  // Opt + S
                 if (ev.c == 'e') abrirPastas(e, app_pastas::Inicio::Documentos);  // Opt + E
+                if (ev.c == 't') abrirTerminal(e);  // Opt + T
                 if (ev.tecla == Tecla::Espaco) abrirTarefas(e, false);  // Opt + Espaço
                 if (g_bloquear) { conta = e.conta; return Saida::Bloquear; }
                 continue;
@@ -937,8 +959,9 @@ Saida executar(int& conta) {
                             // O painel de energia (2026-12-20): Desligar, Reiniciar, Dormir.
                             const auto esc = tela_energia::menu(config::conta().temaEscuro, true);
                             if (esc == tela_energia::Escolha::Bloquear) {
-                                barra::definirFoco({});
-                                return Saida::Bloquear;
+                                desenharTudo(e);
+                                sistema::pedirBloqueio();
+                                break;
                             }
                             tela_energia::executar(esc, config::idConta());
                             desenharTudo(e);

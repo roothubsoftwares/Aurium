@@ -7,6 +7,7 @@
 // acentos ("Árvore" fica junto de "Arquivos").
 
 #include <stdint.h>
+#include <FS.h>
 
 namespace apps {
 
@@ -14,7 +15,8 @@ struct App {
     const char* id;          // ex.: "configuracoes"
     const char* nome[3];     // pt, en, es
     uint16_t cor;            // cor do ícone provisório
-    bool lua;                // app em Lua instalado no SD (/apps/<id>/)
+    bool lua;                // app em Lua instalado em /apps/<id>/
+    bool noC;                // o app em Lua está na memória interna (C:); senão, no cartão (D:)
 };
 
 // Relê os apps em Lua de /apps/. Por enquanto nenhum é assinado (12.1), então só
@@ -28,5 +30,15 @@ int quantidade();
 const App& app(int i);
 const char* nome(int i);  // no idioma atual
 int procurar(const char* id);  // índice na lista, ou -1
+
+// Os arquivos de um app em Lua, no disco em que ele está (2026-12-21: C: ou cartão).
+// rel = "" para a pasta do app; senão "main.lua", "lang/pt.json"...
+bool caminho(const char* id, const char* rel, char* out, size_t tam);
+fs::FS& disco(const char* id);
+bool existe(const char* id, const char* rel);
+File abrir(const char* id, const char* rel);
+
+// Leva o app (só o código; os dados da conta ficam no cartão) para o outro disco.
+bool mover(const char* id, bool paraC);
 
 }  // namespace apps

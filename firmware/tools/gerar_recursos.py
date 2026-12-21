@@ -37,12 +37,24 @@ FONTES = [
     ("roboto_m12", 12, b"Medium", TEXTO),   # títulos do setup e botões (Ok, Não, Pular...)
     ("roboto_m8", 8, b"Medium", [ord(c) for c in "Fn0123456789%-"]),  # só o indicador "Fn" (6 px de altura)
     ("roboto_34", 34, b"Medium", DIGITOS),  # hora da tela de bloqueio (2026-12-20)
+    # Terminal (2026-12-21): Ubuntu Mono, a fonte do terminal do Ubuntu (Ubuntu Font Licence,
+    # fontes/UFL.txt). O negrito é o "conta@M5" do prompt e as pastas do ls.
+    ("ubuntu_12", 12, RAIZ / "fontes" / "UbuntuMono-Regular.ttf", TEXTO),
+    ("ubuntu_b12", 12, RAIZ / "fontes" / "UbuntuMono-Bold.ttf", TEXTO),
 ]
 
+# Wallpapers do sistema (2026-12-20), na ordem da tela Personalizar → Tela de fundo. Os dois
+# primeiros são os padrões (área de trabalho e bloqueio). As imagens de img/wallpaper/ têm
+# 241x135 ou 241x136 e são esticadas para 240x135.
 WALLPAPERS = [
-    ("wallpaper_locked", PROJETO / "img" / "locked.png"),
     ("wallpaper_dashboard", PROJETO / "img" / "dashboard.png"),
+    ("wallpaper_locked", PROJETO / "img" / "wallpaper" / "locked.png"),
+    ("wallpaper_blocs", PROJETO / "img" / "wallpaper" / "blocs.png"),
+    ("wallpaper_night", PROJETO / "img" / "wallpaper" / "night.png"),
+    ("wallpaper_sun", PROJETO / "img" / "wallpaper" / "sun.png"),
+    ("wallpaper_sugar", PROJETO / "img" / "wallpaper" / "sugar.png"),
 ]
+MINIATURA = (44, 25)  # miniaturas da tela de fundo (RGB565 big-endian, sem cabeçalho)
 
 LARGURA, ALTURA = 240, 135
 
@@ -113,6 +125,12 @@ MASCARAS = [
     ("jan_fechar", "close_small.svg", (20, 20)),
     ("jan_buscar", "search.svg", (14, 14)),
     ("jan_mais", "more_vert.svg", (14, 14)),
+    # Personalizar (2026-12-20)
+    ("ps_imagem", "image.svg", (9, 9)), ("ps_cores", "palette.svg", (9, 9)),
+    ("ps_brilho", "brightness.svg", (9, 9)), ("ps_dev", "code_xml.svg", (9, 9)),
+    ("ps_bloqueio", "desktop_windows_24dp_333_FILL0_wght400_GRAD0_opsz24.svg", (9, 9)),
+    ("ps_escolher", "image_search.svg", (9, 9)),
+    ("cf_bateria", "battery.svg", (9, 9)),
     # Clima da tela de bloqueio (Material Symbols, 2026-12-20)
     ("clima_sol", "clima/sunny.svg", (14, 14)),
     ("clima_lua", "clima/clear_night.svg", (14, 14)),
@@ -137,6 +155,16 @@ MASCARAS = [
     ("mn_recortar", "content_cut.svg", (10, 10)), ("mn_copiar", "copy.svg", (10, 10)),
     ("mn_renomear", "edit_line.svg", (10, 10)), ("mn_atalho", "menu/add_to_home_screen.svg", (10, 10)),
     ("mn_detalhes", "menu/info_menu.svg", (10, 10)), ("mn_restaurar", "undo.svg", (10, 10)),
+    # menu principal das Configurações (2026-12-20), na ordem dos itens
+    ("cf_bluetooth", "bluetooth.svg", (9, 9)), ("cf_wifi", "launcher/wifi.svg", (9, 9)),
+    ("cf_personalizar", "palette.svg", (9, 9)), ("cf_apps", "deployed_code.svg", (9, 9)),
+    ("cf_data", "calendar_clock.svg", (9, 9)), ("cf_idioma", "translate.svg", (9, 9)),
+    ("cf_acess", "accessibility_new_24dp_333_FILL0_wght400_GRAD0_opsz24.svg", (9, 9)),
+    ("cf_som", "volume.svg", (9, 9)), ("cf_tela", "brightness.svg", (9, 9)),
+    ("cf_armaz", "hard_disk.svg", (9, 9)), ("cf_update", "downloadBar.svg", (9, 9)),
+    ("cf_sistema", "settings.svg", (9, 9)), ("cf_usuarios", "account_circle.svg", (9, 9)),
+    # força do sinal das redes do Wi-Fi (2026-12-20): 1, 2 e 3 barras
+    ("wf_sinal1", "signal_1.svg", (9, 9)), ("wf_sinal2", "signal_2.svg", (9, 9)), ("wf_sinal3", "signal_3.svg", (9, 9)),
     ("lan_notificacoes", "launcher/chat_bubble.svg", (12, 12)),
     ("lan_brilho", "launcher/brightness_5.svg", (12, 12)),
     ("lan_volume", "launcher/volume_up.svg", (12, 12)),
@@ -274,10 +302,12 @@ def _rasterizar(caminho: Path, tamanho: tuple[int, int], fundo: tuple[int, int, 
     return img.resize(tamanho, Image.BOX)
 
 
-def gerar_vlw(tamanho: int, peso: bytes | None, codigos: list[int]) -> bytes:
+def gerar_vlw(tamanho: int, peso, codigos: list[int]) -> bytes:
     """Monta um arquivo VLW (formato do Processing, lido por VLWfont::loadFont).
     peso None = Poppins Medium (arquivo estático, sem variações)."""
-    if peso is None:
+    if isinstance(peso, Path):  # um arquivo de fonte estático (Ubuntu Mono)
+        fonte = ImageFont.truetype(str(peso), tamanho)
+    elif peso is None:
         fonte = ImageFont.truetype(str(POPPINS_MEDIUM), tamanho)
     else:
         fonte = ImageFont.truetype(str(FONTE_TTF), tamanho)
@@ -376,7 +406,7 @@ def main() -> None:
     nomes = []
     for nome, tamanho, peso, codigos in FONTES:
         dados = gerar_vlw(tamanho, peso, codigos)
-        desc = "Poppins Medium" if peso is None else f"Roboto {peso.decode()}"
+        desc = peso.stem if isinstance(peso, Path) else "Poppins Medium" if peso is None else f"Roboto {peso.decode()}"
         escrever_cpp(f"fonte_{nome}", dados, f"{desc} {tamanho} px")
         nomes.append(f"fonte_{nome}")
         print(f"fonte_{nome}: {len(codigos)} glifos, {len(dados) / 1024:.1f} KB")
@@ -385,6 +415,10 @@ def main() -> None:
         escrever_cpp(nome, dados, f"img/{caminho.name}")
         nomes.append(nome)
         print(f"{nome}: {len(dados) / 1024:.1f} KB")
+        mini = para_rgb565(Image.open(caminho).convert("RGB").resize(MINIATURA, Image.LANCZOS))
+        nome_mini = nome.replace("wallpaper_", "mini_")
+        escrever_cpp(nome_mini, mini, f"img/{caminho.name} ({MINIATURA[0]}x{MINIATURA[1]})")
+        nomes.append(nome_mini)
 
     for nome, arquivo, tamanho, cortar in ICONES:
         dados = gerar_icone(PROJETO / "img" / arquivo, tamanho, cortar)

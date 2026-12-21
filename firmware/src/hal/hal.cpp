@@ -55,9 +55,27 @@ int bateriaPorcento() { return M5.Power.getBatteryLevel(); }
 bool carregando() { return M5.Power.isCharging() == m5::Power_Class::is_charging; }
 
 bool montarSD() {
+#ifdef AURIUM_TESTE_SEM_SD
+    return false;  // teste: PLATFORMIO_BUILD_FLAGS="-DAURIUM_TESTE_SEM_SD" (o mesmo no upload)
+#endif
     if (g_sd) return true;
     g_spiSD.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
     g_sd = SD.begin(SD_CS, g_spiSD, 25000000);
+    // Um reinício no meio de uma leitura (travamento, reset pela USB) deixa o cartão preso
+    // numa transferência: ele continua ligado e não responde (f_mount 3). Só a chave
+    // destravava (2026-12-20). Mais de 74 pulsos de relógio com o CS em alto fazem o cartão
+    // largar o que estava fazendo; depois tenta de novo, mais devagar.
+    for (int tentativa = 0; !g_sd && tentativa < 3; tentativa++) {
+        SD.end();
+        pinMode(SD_CS, OUTPUT);
+        digitalWrite(SD_CS, HIGH);
+        g_spiSD.beginTransaction(SPISettings(400000, MSBFIRST, SPI_MODE0));
+        for (int i = 0; i < 64; i++) g_spiSD.transfer(0xFF);
+        g_spiSD.endTransaction();
+        delay(50);
+        g_sd = SD.begin(SD_CS, g_spiSD, tentativa == 0 ? 10000000 : 4000000);
+        Serial.printf("[sd] nova tentativa %d: %s\n", tentativa + 1, g_sd ? "montado" : "falhou");
+    }
     return g_sd;
 }
 

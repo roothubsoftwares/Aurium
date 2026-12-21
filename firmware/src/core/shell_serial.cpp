@@ -1,7 +1,11 @@
 #include "shell_serial.h"
+#include "shell.h"
 
 #include <Arduino.h>
 #include <SD.h>
+#include "drives.h"
+#include "ota.h"
+#include "esp_task_wdt.h"
 #include "../hal/hal.h"
 #include <Preferences.h>
 #include "arquivos.h"
@@ -28,7 +32,8 @@ File g_envio;
 size_t g_enviados = 0;
 
 bool caminhoPermitido(const char* c) {
-    return c && !strncmp(c, "/apps/", 6) && !strstr(c, "..") && strlen(c) < 96;
+    // /instalar/ também (2026-12-21): o pacote do sistema para o Aurium Update (core/ota.h).
+    return c && (!strncmp(c, "/apps/", 6) || !strncmp(c, "/instalar/", 10)) && !strstr(c, "..") && strlen(c) < 96;
 }
 
 void criarPastas(const char* caminho) {
@@ -54,15 +59,99 @@ void cmdArquivo(const char* cmd, const char* arg) {
         Serial.println(g_envio ? "ok" : "erro: nao abriu");
     } else if (!strcmp(cmd, "arq-b64")) {
         if (!g_envio) { Serial.println("erro: nenhum arquivo aberto"); return; }
+        // "arq-b64 @<posição> <dados>": o PC pode repetir um pedaço sem resposta; um que já
+        // foi gravado só responde "ok" de novo.
+        long pos = -1;
+        if (arg && arg[0] == '@') {
+            pos = atol(arg + 1);
+            arg = strchr(arg, ' ');
+            if (!arg) { Serial.println("erro: formato"); return; }
+            arg++;
+        }
         uint8_t buf[96];
         size_t n = 0;
         if (mbedtls_base64_decode(buf, sizeof(buf), &n, (const uint8_t*)arg, strlen(arg)) != 0) {
             Serial.println("erro: base64");
             return;
         }
-        g_envio.write(buf, n);
+        if (pos >= 0 && (size_t)pos != g_enviados) {
+            if ((size_t)pos + n <= g_enviados) { Serial.println("ok"); return; }  // repetido
+            Serial.printf("erro: posicao %ld, esperada %u\n", pos, (unsigned)g_enviados);
+            return;
+        }
+        if (g_envio.write(buf, n) != n) { Serial.println("erro: gravacao"); return; }
         g_enviados += n;
         Serial.println("ok");
+    } else if (!strcmp(cmd, "arq-bin")) {
+        // Modo binário (2026-12-21): "arq-bin <bytes>", e o PC manda blocos de até 4 KB, cada
+        // um seguido do CRC-32 dele (4 bytes, little-endian). Cada bloco certo responde
+        // "ok <total>"; um com CRC errado, "erro crc" (o PC manda de novo). 3 s sem dados encerra.
+        if (!g_envio) { Serial.println("erro: nenhum arquivo aberto"); return; }
+        // "arq-bin <bytes> [bloco]": a USB do aparelho descarta o que passa do buffer de
+        // recepção, então o bloco é pequeno (padrão 192: com a posição e o CRC, cabe no buffer de 256 bytes do HWCDC).
+        const long total = arg ? atol(arg) : 0;
+        if (total <= 0) { Serial.println("erro: tamanho"); return; }
+        const char* sb = strchr(arg, ' ');
+        size_t BLOCO = sb ? (size_t)atol(sb + 1) : 192;
+        if (BLOCO < 64 || BLOCO > 4096) BLOCO = 192;
+        uint8_t* buf = (uint8_t*)malloc(BLOCO + 8);
+        if (!buf) { Serial.println("erro: memoria"); return; }
+        Serial.println("ok");
+        const uint32_t t0 = millis();
+        // Cada bloco: a posição (4 bytes), os dados e o CRC-32 dos dois (4 bytes). Um bloco
+        // repetido (a resposta se perdeu) só é confirmado de novo; um pedaço que parou no meio
+        // (1 s sem bytes) é descartado com "erro crc". 20 s sem nada encerra.
+        long feito = 0;
+        uint32_t vivo = millis();
+        while (feito < total && millis() - vivo < 20000) {
+            size_t n = 0, precisa = 4;
+            uint32_t ultimo = millis();
+            while (n < precisa && millis() - ultimo < 1000) {
+                const int c = Serial.available();
+                if (c > 0) {
+                    const size_t falta = precisa - n;
+                    n += Serial.readBytes(buf + n, (size_t)c < falta ? (size_t)c : falta);
+                    ultimo = millis();
+                    if (n == 4 && precisa == 4) {
+                        uint32_t pos;
+                        memcpy(&pos, buf, 4);
+                        const long resto = total - (long)pos;
+                        if ((long)pos > feito || resto <= 0) break;  // posição impossível
+                        precisa = 4 + (resto < (long)BLOCO ? (size_t)resto : BLOCO) + 4;
+                    }
+                } else {
+                    esp_task_wdt_reset();
+                    delay(1);
+                }
+            }
+            if (!n) continue;
+            vivo = millis();
+            if (n < precisa || precisa == 4) {  // parou no meio ou posição impossível
+                while (Serial.available()) Serial.read();
+                Serial.println("erro crc");
+                continue;
+            }
+            const size_t q = precisa - 8;
+            uint32_t crc = 0xFFFFFFFF;
+            for (size_t i = 0; i < 4 + q; i++) {
+                crc ^= buf[i];
+                for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320 & (0 - (crc & 1)));
+            }
+            crc = ~crc;
+            uint32_t veio, pos;
+            memcpy(&veio, buf + 4 + q, 4);
+            memcpy(&pos, buf, 4);
+            if (crc != veio) { Serial.println("erro crc"); continue; }
+            if ((long)pos < feito) { Serial.printf("ok %ld\n", (long)pos + (long)q); continue; }  // repetido
+            if (g_envio.write(buf + 4, q) != q) { Serial.println("erro: gravacao"); break; }
+            feito += q;
+            g_enviados += q;
+            esp_task_wdt_reset();
+            Serial.printf("ok %ld\n", feito);
+        }
+        if (feito < total) Serial.println("erro: tempo");
+        free(buf);
+        Serial.printf("[shell] arq-bin: %ld bytes em %lu ms\n", feito, millis() - t0);
     } else if (!strcmp(cmd, "arq-fechar")) {
         if (g_envio) g_envio.close();
         Serial.printf("ok %u\n", (unsigned)g_enviados);
@@ -70,32 +159,6 @@ void cmdArquivo(const char* cmd, const char* arg) {
         if (!caminhoPermitido(arg)) { Serial.println("erro: caminho fora de /apps/"); return; }
         Serial.println(SD.exists(arg) && arquivos::apagarRecursivo(arg) ? "ok" : "erro: nao apagou");
     }
-}
-
-void cmdLs(const char* caminho) {
-    if (!hal::sdMontado()) { Serial.println("sd: nao montado"); return; }
-    File d = SD.open(caminho);
-    if (!d) { Serial.printf("ls: %s: nao existe\n", caminho); return; }
-    if (!d.isDirectory()) { Serial.printf("%s %u\n", d.name(), (unsigned)d.size()); d.close(); return; }
-    for (File f = d.openNextFile(); f; f = d.openNextFile()) {
-        if (f.isDirectory()) Serial.printf("  %s/\n", f.name());
-        else Serial.printf("  %-24s %u\n", f.name(), (unsigned)f.size());
-        f.close();
-    }
-    d.close();
-}
-
-void cmdCat(const char* caminho) {
-    if (!hal::sdMontado()) { Serial.println("sd: nao montado"); return; }
-    File f = SD.open(caminho);
-    if (!f || f.isDirectory()) { Serial.printf("cat: %s: nao e arquivo\n", caminho); return; }
-    uint8_t buf[128];
-    while (f.available()) {
-        size_t n = f.read(buf, sizeof(buf));
-        Serial.write(buf, n);
-    }
-    f.close();
-    Serial.println();
 }
 
 // Tira o próximo argumento de p (aceita "entre aspas" para nomes com espaço).
@@ -113,150 +176,30 @@ char* proximoArg(char*& p) {
     return ini;
 }
 
-// Comandos de contas. PROVISÓRIO: enquanto o setup (seção 10) não existe. Antes de
-// lançar, só valer no modo desenvolvedor (qualquer um com um cabo USB criaria contas).
-void cmdContas() {
-    int n = contas::quantidade();
-    if (!n) { Serial.println("nenhuma conta"); return; }
-    for (int i = 0; i < n; i++) {
-        const auto& c = contas::conta(i);
-        Serial.printf("  %d: %s (%s) %s, avatar %d, %s\n", i, c.nome, c.id, c.admin ? "admin" : "usuario",
-                      c.avatar, c.temSenha ? "com senha" : "sem senha");
-    }
-}
-
-void cmdCriarConta(char* arg) {
-    char* nome = proximoArg(arg);
-    char* senha = proximoArg(arg);
-    char* tipo = proximoArg(arg);
-    if (!nome) { Serial.println("uso: conta-criar \"Nome\" [senha|-] [admin]"); return; }
-    if (senha && !strcmp(senha, "-")) senha = nullptr;
-    bool admin = tipo && !strcmp(tipo, "admin");
-    int i = contas::criar(nome, senha, admin);
-    if (i < 0) Serial.println("conta-criar: falhou (limite de 10 contas?)");
-    else cmdContas();
-}
-
+// Os comandos que só existem na serial (o envio de arquivos do PC e o Aurium Remote); o resto
+// é o shell de todos (core/shell.h), o mesmo da tela do Terminal.
 void executar(char* linha) {
     while (*linha == ' ') linha++;
-    char* arg = strchr(linha, ' ');
-    if (arg) { *arg++ = 0; while (*arg == ' ') arg++; }
-    if (!*linha) return;
+    char cmd[16] = "";
+    const char* sp = strchr(linha, ' ');
+    strlcpy(cmd, linha, sp && (size_t)(sp - linha) < sizeof(cmd) ? (size_t)(sp - linha) + 1 : sizeof(cmd));
+    char* arg = sp ? (char*)sp + 1 : nullptr;
+    while (arg && *arg == ' ') arg++;
 
-    // Segurança (2026-12-19): quem está do outro lado do cabo pode ser um PC qualquer (ou um
-    // programa malicioso nele). Fora do modo desenvolvedor, que só um administrador liga no
-    // próprio aparelho, valem só os comandos que leem o estado geral, sem arquivos nem contas.
-    static const char* const LIVRES[] = {"help", "ver", "free", "uptime", "df", "reboot"};
-    bool livre = false;
-    for (const char* c : LIVRES) livre = livre || !strcmp(linha, c);
-    if (!livre && !config::aparelho().modoDesenvolvedor) {
-        Serial.printf("%s: so com o modo desenvolvedor ligado (Configuracoes > Sistema)\n", linha);
+    // "remote quem" e "remote usb" valem fora do modo desenvolvedor: a sessão pelo cabo só
+    // começa com a chave de um PC que já foi aceito no aparelho (core/m5remote.cpp).
+    if (!strcmp(cmd, "remote") && arg && (!strcmp(arg, "quem") || !strcmp(arg, "usb"))) {
+        if (!strcmp(arg, "quem")) m5remote::quem();
+        else m5remote::iniciarUsb();
         return;
     }
-
-    if (!strcmp(linha, "help")) {
-        Serial.println("comandos: help ver free uptime df (os outros so com o modo desenvolvedor:) ls [pasta] cat <arquivo> data contas conta-criar conta-apagar fabrica arq-abrir arq-b64 arq-fechar rm remote [on|off|aceitar|recusar|fim|pedir <id>|servidor host[:porta] [ws]|servidor padrao] reboot");
-    } else if (!strcmp(linha, "ver")) {
-        Serial.printf("Aurium OS %s (build %s %s) em %s\n", AURIUM_VERSAO, __DATE__, __TIME__,
-                      hal::nomeModelo());
-    } else if (!strcmp(linha, "free")) {
-        memoria::imprimir("free");
-    } else if (!strcmp(linha, "uptime")) {
-        uint32_t s = millis() / 1000;
-        Serial.printf("ligado ha %luh %02lum %02lus\n", s / 3600, (s / 60) % 60, s % 60);
-    } else if (!strcmp(linha, "df")) {
-        if (!hal::sdMontado()) { Serial.println("sd: nao montado"); return; }
-        Serial.printf("sd: %.2f GB usados de %.2f GB\n", SD.usedBytes() / 1e9, SD.totalBytes() / 1e9);
-    } else if (!strcmp(linha, "ls") || !strcmp(linha, "dir")) {
-        cmdLs(arg && *arg ? arg : "/");
-    } else if (!strcmp(linha, "cat") || !strcmp(linha, "type")) {
-        if (arg && *arg) cmdCat(arg); else Serial.println("uso: cat <arquivo>");
-    } else if (!strcmp(linha, "data") || !strcmp(linha, "date")) {
-        int a, me, d, h, mi;
-        if (arg && sscanf(arg, "%d-%d-%d %d:%d", &a, &me, &d, &h, &mi) == 5) {
-            Serial.println(relogio::acertar(a, me, d, h, mi) ? "data: acertada" : "data: valor invalido");
-        } else if (arg && *arg) {
-            Serial.println("uso: data AAAA-MM-DD HH:MM");
-            return;
-        }
-        int hh, mm, sem, dd, mes;
-        relogio::horaMinuto(hh, mm);
-        if (relogio::data(sem, dd, mes)) Serial.printf("%02d/%02d %02d:%02d\n", dd, mes, hh, mm);
-        else Serial.printf("%02d:%02d (hora nao acertada)\n", hh, mm);
-    } else if (!strcmp(linha, "contas")) {
-        cmdContas();
-    } else if (!strcmp(linha, "conta-criar")) {
-        cmdCriarConta(arg);
-    } else if (!strcmp(linha, "conta-apagar")) {
-        if (!arg || !*arg) { Serial.println("uso: conta-apagar <numero>"); return; }
-        if (contas::apagar(atoi(arg))) cmdContas();
-        else Serial.println("conta-apagar: nao pode (ultimo administrador?)");
-    } else if (!strcmp(linha, "arq-abrir") || !strcmp(linha, "arq-b64") || !strcmp(linha, "arq-fechar") ||
-               !strcmp(linha, "rm")) {
-        cmdArquivo(linha, arg);
-    } else if (!strcmp(linha, "barra")) {
-        // Teste de desenvolvimento: liga os itens da caixa de status que ainda não têm quem
-        // os ligue (notificações e Aurium Update). "barra notif on|off", "barra update on|off".
-        char o[12] = "";
-        const char* v = "";
-        if (arg) {
-            const char* sp = strchr(arg, ' ');
-            strlcpy(o, arg, sp && (size_t)(sp - arg) < sizeof(o) ? (size_t)(sp - arg) + 1 : sizeof(o));
-            v = sp ? sp + 1 : "";
-        }
-        const bool on = !strcmp(v, "on");
-        if (!strcmp(o, "notif")) barra::definirNotificacao(on);
-        else if (!strcmp(o, "update")) barra::definirAtualizacao(on);
-        else { Serial.println("uso: barra notif|update on|off"); return; }
-        Serial.printf("barra: %s %s\n", o, on ? "on" : "off");
-    } else if (!strcmp(linha, "popup")) {
-        // Teste de desenvolvimento: mostra um pop-up por cima da tela atual (seção 5).
-        // Ao fechar, a tela de baixo não é redesenhada: é só um teste.
-        static const char* LONGA =
-            "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nullam sed vulputate tortor. "
-            "Donec et magna nisi. Pellentesque molestie tempus nisi, vitae pulvinar dolor faucibus "
-            "dignissim. Nullam vel lectus quis justo posuere tincidunt. Sed at mi eu libero "
-            "commodo sodales. Fim da mensagem.";
-        const char* a = arg ? arg : "";
-        popup::Categoria c = !strcmp(a, "decisao") || !strcmp(a, "nao") ? popup::Categoria::Decisao
-                           : !strcmp(a, "erro") ? popup::Categoria::Erro
-                           : !strcmp(a, "bloqueio") ? popup::Categoria::Bloqueio
-                           : !strcmp(a, "sucesso") ? popup::Categoria::Sucesso
-                           : !strcmp(a, "info") ? popup::Categoria::Info : popup::Categoria::Alerta;
-        const bool curta = !strcmp(a, "erro") || !strcmp(a, "bloqueio") || !strcmp(a, "sucesso") || !strcmp(a, "nao");
-        popup::Escolha e = popup::mostrar(c, "Atenção", curta ? "Mensagem curta, cabe numa tela só." : LONGA,
-                                          !strcmp(a, "nao"));
-        Serial.printf("popup: escolha %d (0 sim, 1 nao, 2 cancelar, 3 ok)\n", (int)e);
-    } else if (!strcmp(linha, "previa")) {
-        // Teste de desenvolvimento: reinicia e mostra a tela de idioma do setup antes do
-        // login, sem apagar nada.
-        const int qual = arg && !strcmp(arg, "idioma") ? 1 : arg && !strcmp(arg, "wifi") ? 2
-                       : arg && !strcmp(arg, "nome") ? 3 : arg && !strcmp(arg, "senha") ? 4
-                       : arg && !strcmp(arg, "aparelho") ? 5
-                       : arg && !strcmp(arg, "fuso") ? 6
-                       : arg && !strcmp(arg, "atualizacao") ? 7 : 0;
-        if (!qual) { Serial.println("uso: previa idioma|wifi|nome|senha|aparelho|fuso|atualizacao"); return; }
-        tela_setup::g_previaPedida = qual;
-        Serial.printf("previa: reiniciando para mostrar a tela de %s...\n", arg);
-        Serial.flush();
-        delay(200);
-        ESP.restart();
-    } else if (!strcmp(linha, "fabrica")) {
-        // PROVISÓRIO (só para testar o setup): apaga contas, redes, configurações e
-        // /usuarios, e reinicia na primeira inicialização. A Recuperação de verdade (9.12)
-        // vem com as Configurações. Exige "fabrica sim" para não ser digitado sem querer.
-        if (!arg || strcmp(arg, "sim")) { Serial.println("uso: fabrica sim  (apaga TUDO e reinicia no setup)"); return; }
-        Preferences p;
-        for (const char* ns : {"contas", "wifi", "remote"}) { p.begin(ns, false); p.clear(); p.end(); }
-        if (hal::sdMontado()) {
-            arquivos::apagarRecursivo("/usuarios");
-            SD.remove("/config/settings.json");
-        }
-        Serial.println("fabrica: tudo apagado; reiniciando no setup...");
-        Serial.flush();
-        delay(200);
-        ESP.restart();
-    } else if (!strcmp(linha, "remote")) {
+    const bool soSerial = !strcmp(cmd, "arq-abrir") || !strcmp(cmd, "arq-b64") || !strcmp(cmd, "arq-fechar") ||
+                          !strcmp(cmd, "arq-bin") || !strcmp(cmd, "rm") || !strcmp(cmd, "remote");
+    if (soSerial && !config::aparelho().modoDesenvolvedor) {
+        Serial.printf("%s: so com o modo desenvolvedor ligado (Configuracoes > Sistema)\n", cmd);
+        return;
+    }
+    if (!strcmp(cmd, "remote")) {
         // Aurium Remote sem abrir o app (teste). "aceitar" responde ao pedido pendente
         // pela serial: é acesso físico ao aparelho, como apertar o Sim no pop-up.
         if (arg && !strcmp(arg, "on")) m5remote::ligar(true);
@@ -272,18 +215,17 @@ void executar(char* linha) {
             m5remote::definirServidor(h, modo && !strcmp(modo, "ws"));
         }
         m5remote::imprimirEstado();
-    } else if (!strcmp(linha, "reboot")) {
-        Serial.println("reiniciando...");
-        Serial.flush();
-        ESP.restart();
-    } else {
-        Serial.printf("%s: comando nao encontrado (help)\n", linha);
+        return;
     }
+    if (soSerial) { cmdArquivo(cmd, arg); return; }
+    if (!shell::executar(linha, Serial, shell::Origem::Serial))
+        Serial.printf("%s: comando nao encontrado (help)\n", linha);
 }
 
 }  // namespace
 
 void atualizar() {
+    if (m5remote::usbAtivo()) return;  // a serial está levando uma sessão do Aurium Remote
     while (Serial.available()) {
         int c = Serial.read();
         if (c == '\r') continue;
