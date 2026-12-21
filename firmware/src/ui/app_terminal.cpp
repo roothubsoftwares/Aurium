@@ -1166,7 +1166,10 @@ Saida executar() {
                 case Tecla::Espaco: inserir(' '); break;
                 case Tecla::Tab: completar(); break;
                 case Tecla::Esquerda: if (g_cur > 0) g_cur--; break;
-                case Tecla::Direita: if (g_cur < g_inN) g_cur++; break;
+                case Tecla::Direita:  // linha vazia: pula direto para o Minimizar
+                    if (g_inN == 0) { focarZona(Zona::Minimizar); break; }
+                    if (g_cur < g_inN) g_cur++;
+                    break;
                 case Tecla::Esc: g_inN = g_cur = 0; g_in[0] = 0; g_posHist = -1; break;
                 case Tecla::Cima:
                     // Sem comando mais antigo no histórico, ▲ sobe para os botões da barra.

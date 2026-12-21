@@ -1038,7 +1038,7 @@ Regras comuns:
   - Prompt `<conta>@<aparelho>:<pasta>$ `: conta e nome do aparelho de verdade (espaços viram "-"), em verde `#8AE234` negrito; a pasta em `#0FCBFF` negrito; o resto nas cores do terminal do Ubuntu.
   - Caminhos: `~` = Documentos da conta; `/c` (C:) e `/d` (D:), também como `C:\` e `D:/`. Valem as regras de visibilidade e escrita da janela de pastas (`app_pastas::caminhos`); raízes, `/usuarios`, pastas das contas e as raízes dos Documentos não podem ser apagadas nem movidas.
   - Os comandos do shell da serial ficam em `core/shell.cpp` e servem os dois lados; os que só fazem sentido na serial (`arq-*`, `remote`) ficam em `shell_serial.cpp`.
-  - Teclas: Enter executa, Tab completa, Fn + ← / → movem o cursor, **Fn + ▲ / ▼** andam pelo histórico (16 comandos) e, passando do mais antigo, sobem ao **_** e ao **X** da barra (← / → trocam, Enter aperta, ▼, Esc ou digitar voltam); Shift ou Ctrl + Fn + ▲ / ▼ rolam a tela; Ctrl + C, L, A, E, U; Opt + H minimiza (pasta e histórico em `/tmp/terminal/state.json` da conta), Opt + Q fecha, Opt + I mostra a ajuda.
+  - Teclas: Enter executa, Tab completa, Fn + ← / → movem o cursor, **Fn + ▲ / ▼** andam pelo histórico (16 comandos) e, passando do mais antigo, sobem ao **_** e ao **X** da barra; **Fn + →** com a linha vazia vai direto ao **_** (← / → trocam, Enter aperta, ▼, Esc ou digitar voltam); Shift ou Ctrl + Fn + ▲ / ▼ rolam a tela; Ctrl + C, L, A, E, U; Opt + H minimiza (pasta e histórico em `/tmp/terminal/state.json` da conta), Opt + Q fecha, Opt + I mostra a ajuda.
   - Ainda "em breve": `sudo`, `wifi`, `bt`, `ping`, `install`, `uninstall`, `lua`, scripts.
 
 ### App Arquivos

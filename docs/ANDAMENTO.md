@@ -60,7 +60,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - Fundo `#007394`, fonte Ubuntu Mono 12 (normal e negrito, 39 colunas), prompt `<conta>@<aparelho>:<pasta>$` com a conta e o nome do aparelho de verdade, cores do terminal do Ubuntu (pasta em `#0FCBFF`).
 - Caminhos: `~` = Documentos da conta, `/c` e `/d` (ou `C:\`, `D:/`) para os dois discos; segue as mesmas regras de visibilidade e escrita da janela de pastas.
 - Comandos: `ls` (`-l`), `cd`, `pwd`, `cat`, `mkdir` (`-p`), `touch`, `rm` (`-r`), `rmdir`, `cp`, `mv`, `echo` com `>`/`>>`, `locate`/`find` (`-i`, nos dois discos), `clear`, `history`, `ps`, `kill`, `apps`, `whoami`, `hostname`, `uname`, `exit`, mais os do shell da serial. Aliases `dir`, `cls`, `type`, `copy`, `move`, `del`, `Get-Process`, `Stop-Process`.
-- Tab completa comandos e caminhos; Fn + ▲/▼ andam pelo histórico e, depois do mais antigo, sobem para o _ e o X da barra; Ctrl + C/L/A/E/U; Opt + H minimiza (guarda a pasta e o histórico), Opt + Q fecha.
+- Tab completa comandos e caminhos; Fn + ▲/▼ andam pelo histórico e, depois do mais antigo, sobem para o _ e o X da barra (Fn + → com a linha vazia vai direto); Ctrl + C/L/A/E/U; Opt + H minimiza (guarda a pasta e o histórico), Opt + Q fecha.
 - Ainda "em breve": `sudo`, `wifi`, `bt`, `ping`, `install`, `uninstall`, `lua`.
 
 **Aurium Remote (acesso pela internet, estilo AnyDesk)**
