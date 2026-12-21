@@ -1,4 +1,5 @@
 #include "tela_area.h"
+#include "aviso_bateria.h"
 
 #include <Arduino.h>
 #include "../core/apps.h"
@@ -506,6 +507,7 @@ void abrirConfiguracoes(Estado& e, int direto = -1) {
 void abrirPastas(Estado& e, app_pastas::Inicio inicio);
 void abrirTerminal(Estado& e);
 void abrirInstalador(Estado& e);
+void abrirRemote(Estado& e);
 bool ehPastas(const char* id) { return !strcmp(id, "meu_m5") || !strcmp(id, "arquivos") || !strcmp(id, "lixeira"); }
 app_pastas::Inicio inicioDe(const char* id) {
     if (!strcmp(id, "meu_m5")) return app_pastas::Inicio::MeuM5;
@@ -538,6 +540,7 @@ void rodarLua(Estado& e, const char* primeiro) {
             if (!strcmp(escolhido, "configuracoes")) { abrirConfiguracoes(e); return; }
             if (!strcmp(escolhido, "terminal")) { abrirTerminal(e); return; }
             if (!strcmp(escolhido, "instalador")) { abrirInstalador(e); return; }
+            if (!strcmp(escolhido, "remote")) { abrirRemote(e); return; }
             strlcpy(atual, escolhido, sizeof(atual));
             continue;
         }
@@ -564,6 +567,8 @@ void abrirTarefas(Estado& e, bool rapida) {
             abrirTerminal(e);
         else if (!strcmp(escolhido, "instalador"))
             abrirInstalador(e);
+        else if (!strcmp(escolhido, "remote"))
+            abrirRemote(e);
         else rodarLua(e, escolhido);
         return;
     }
@@ -576,6 +581,18 @@ void abrirTerminal(Estado& e) {
     barra::definirFoco({});
     barra::definirAppNaTela("terminal");
     g_bloquear = app_terminal::executar() == app_terminal::Saida::Bloquear;
+    barra::definirAppNaTela(nullptr);
+    if (!g_bloquear) desenharTudo(e);
+}
+
+// Aurium Remote: ele se minimiza sozinho quando um PC começa a acessar o aparelho.
+void abrirRemote(Estado& e) {
+    barra::definirFoco({});
+    barra::definirAppNaTela("remote");
+    // O Aurium Remote encerra a sessão antes de bloquear: o bloqueio dele é o de antes.
+    sistema::pausarBloqueioNoLugar(true);
+    g_bloquear = app_remote::executar() == app_remote::Saida::Bloquear;
+    sistema::pausarBloqueioNoLugar(false);
     barra::definirAppNaTela(nullptr);
     if (!g_bloquear) desenharTudo(e);
 }
@@ -603,17 +620,7 @@ void abrirInstalador(Estado& e) {
 void abrirApp(Estado& e, int app) {
     Serial.printf("[area] abrir %s\n", apps::app(app).id);
     if (!strcmp(apps::app(app).id, "configuracoes")) { abrirConfiguracoes(e); return; }
-    if (!strcmp(apps::app(app).id, "remote")) {
-        barra::definirFoco({});
-        barra::definirAppNaTela("remote");
-        // O Aurium Remote encerra a sessão antes de bloquear: o bloqueio dele é o de antes.
-        sistema::pausarBloqueioNoLugar(true);
-        g_bloquear = app_remote::executar() == app_remote::Saida::Bloquear;
-        sistema::pausarBloqueioNoLugar(false);
-        barra::definirAppNaTela(nullptr);
-        if (!g_bloquear) desenharTudo(e);
-        return;
-    }
+    if (!strcmp(apps::app(app).id, "remote")) { abrirRemote(e); return; }
     if (ehPastas(apps::app(app).id)) {
         abrirPastas(e, inicioDe(apps::app(app).id));
         return;
@@ -823,6 +830,10 @@ void enterBarra(Estado& e) {
         strlcpy(copia, id, sizeof(copia));
         if (ehPastas(copia))
             abrirPastas(e, inicioDe(copia));
+        else if (!strcmp(copia, "terminal"))
+            abrirTerminal(e);
+        else if (!strcmp(copia, "remote"))
+            abrirRemote(e);
         else if (copia[0]) rodarLua(e, copia);
         return;
     }
@@ -895,12 +906,16 @@ void teclaArea(Estado& e, const teclado::Evento& ev) {
 Saida executar(int& conta) {
     Estado e;
     g_bloquear = false;
+    // Os avisos da bateria só aparecem com a conta aberta (não no login nem no setup).
+    aviso_bateria::liberar(true);
+    struct Fechar { ~Fechar() { aviso_bateria::liberar(false); } } fechar;
     apps::recarregar();
     e.conta = conta;
     e.fundo = fundo::daConta(config::conta().fundoArea, false, config::idConta());  // 9.3
     e.fundo.gradiente = true;
     e.casa = 0;
     desenharTudo(e);
+    sistema::acenderSePendente();
 
     for (;;) {
         sistema::tick();

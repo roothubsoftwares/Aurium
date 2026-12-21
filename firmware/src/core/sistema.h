@@ -38,5 +38,12 @@ bool trocaPendente();
 
 uint8_t brilho();
 void definirBrilho(uint8_t valor);
+// Fade pela luz da tela (sem framebuffer, seção 6): apaga até o preto ou acende até o
+// brilho da conta em ~ms. Não muda o brilho guardado.
+void esmaecer(bool acender, int ms = 250);
+// Entrada na conta (2026-12-21): apaga a tela e deixa um fade-in pendente, que a primeira
+// tela desenhada depois chama com acenderSePendente().
+void apagarParaEntrar(int ms = 150);
+void acenderSePendente(int ms = 500);
 
 }  // namespace sistema

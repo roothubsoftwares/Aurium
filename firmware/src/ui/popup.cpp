@@ -280,7 +280,30 @@ void rolar(Estado& e, int delta, bool naoVermelho) {
 
 void temaEscuro(bool escuro) { g_escuro = escuro; }
 
+namespace {
+Escolha mostrarInterno(Categoria cat, const char* titulo, const char* mensagem, bool naoVermelho, int espera);
+}
+
+int g_abertos = 0;  // pop-ups na tela agora (um aviso do sistema não abre por cima)
+
+bool aberto() { return g_abertos > 0; }
+
 Escolha mostrar(Categoria cat, const char* titulo, const char* mensagem, bool naoVermelho) {
+    g_abertos++;
+    const Escolha e = mostrarInterno(cat, titulo, mensagem, naoVermelho, 0);
+    g_abertos--;
+    return e;
+}
+
+Escolha mostrarComEspera(const char* titulo, const char* mensagem, int segundos) {
+    g_abertos++;
+    const Escolha e = mostrarInterno(Categoria::Alerta, titulo, mensagem, false, segundos);
+    g_abertos--;
+    return e;
+}
+
+namespace {
+Escolha mostrarInterno(Categoria cat, const char* titulo, const char* mensagem, bool naoVermelho, int espera) {
     using idioma::T;
     using idioma::tr;
     using teclado::Tecla;
@@ -321,7 +344,11 @@ Escolha mostrar(Categoria cat, const char* titulo, const char* mensagem, bool na
         b.cor = c;
     };
     const uint16_t corNao = naoVermelho ? vermelho() : corTexto();
-    switch (cat) {
+    constexpr uint16_t CINZA_OK = 0xA514;  // #A1A1A1: o Ok ainda não vale
+    if (espera > 0) {
+        add(Escolha::Cancelar, T::Cancelar, corTexto());
+        add(Escolha::Ok, T::Ok, CINZA_OK);
+    } else switch (cat) {
         case Categoria::Alerta:
             add(Escolha::Cancelar, T::Cancelar, corTexto());
             add(Escolha::Nao, T::Nao, corNao);
@@ -349,7 +376,36 @@ Escolha mostrar(Categoria cat, const char* titulo, const char* mensagem, bool na
 
     montarOrdem(e, naoVermelho);
     e.foco = e.ordem[0];  // o ▼ quando há mais texto; senão o botão principal
+    if (espera > 0) e.foco = 0;  // com espera, o foco começa no Cancelar
     marcar(e, e.foco, true);
+
+    // Contador embaixo da mensagem (5.ª linha do texto); no fim, o Ok fica na cor de destaque.
+    const uint32_t fimEspera = millis() + (uint32_t)espera * 1000;
+    int ultimoSeg = -1;
+    texto::Caixa cxContador;
+    auto esperando = [&] { return espera > 0 && (int32_t)(fimEspera - millis()) > 0; };
+    auto atualizarContador = [&] {
+        if (espera <= 0) return;
+        const int32_t falta = (int32_t)(fimEspera - millis());
+        const int seg = falta > 0 ? (falta + 999) / 1000 : 0;
+        if (seg == ultimoSeg) return;
+        ultimoSeg = seg;
+        const int y = TXT_Y + (TXT_LINHAS - 1) * TXT_PASSO;
+        if (seg > 0) {
+            char buf[48];
+            snprintf(buf, sizeof(buf), idioma::atual() == idioma::Lingua::Pt ? "Aguarde %d s para continuar"
+                                       : idioma::atual() == idioma::Lingua::Es ? "Espera %d s para continuar"
+                                                                                : "Wait %d s to continue", seg);
+            cxContador = texto::trocar(caixa, cxContador, Fonte::M12, buf, TXT_X, y, seletor::cor());
+        } else {
+            cxContador = texto::trocar(caixa, cxContador, Fonte::M12, "", TXT_X, y, corTexto());
+            Botao& ok = e.botoes[1];
+            ok.cor = seletor::cor();
+            texto::desenhar(caixa, Fonte::M12, ok.rotulo, ok.x, BOT_Y, ok.cor);
+            t.drawFastHLine(ok.x, BOT_Y + 13, texto::largura(Fonte::M12, "O"), ok.cor);
+        }
+    };
+    atualizarContador();
 
     auto posicao = [&](int item) {
         for (int i = 0; i < e.nOrdem; i++) if (e.ordem[i] == item) return i;
@@ -361,6 +417,7 @@ Escolha mostrar(Categoria cat, const char* titulo, const char* mensagem, bool na
             return false;
         }
         if (item == ITEM_X) { saida = cat == Categoria::Alerta ? Escolha::Cancelar : Escolha::Ok; return true; }
+        if (e.botoes[item].escolha == Escolha::Ok && esperando()) return false;  // o Ok ainda não vale
         saida = e.botoes[item].escolha;
         return true;
     };
@@ -368,6 +425,7 @@ Escolha mostrar(Categoria cat, const char* titulo, const char* mensagem, bool na
 
     for (;;) {
         sistema::tick();
+        atualizarContador();
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
             if (ev.tipo == teclado::Tipo::Atalho) {
@@ -411,9 +469,11 @@ Escolha mostrar(Categoria cat, const char* titulo, const char* mensagem, bool na
             }
             if (car)
                 for (int i = 0; i < e.n; i++)
-                    if (e.botoes[i].atalho == c) return e.botoes[i].escolha;
+                    if (e.botoes[i].atalho == c && !(e.botoes[i].escolha == Escolha::Ok && esperando()))
+                        return e.botoes[i].escolha;
         }
     }
 }
+}  // namespace
 
 }  // namespace popup

@@ -129,8 +129,13 @@ MASCARAS = [
     ("ps_imagem", "image.svg", (9, 9)), ("ps_cores", "palette.svg", (9, 9)),
     ("ps_brilho", "brightness.svg", (9, 9)), ("ps_dev", "code_xml.svg", (9, 9)),
     ("ps_bloqueio", "desktop_windows_24dp_333_FILL0_wght400_GRAD0_opsz24.svg", (9, 9)),
-    ("ps_escolher", "image_search.svg", (9, 9)),
+    ("ps_escolher", "image_search.svg", (9, 9)), ("ps_contraste", "contrast.svg", (9, 9)),
     ("cf_bateria", "battery.svg", (9, 9)),
+    # Bateria (2026-12-21)
+    ("bt_carga", "battery_charging_50.svg", (9, 9)), ("bt_consumo", "electrical_services.svg", (9, 9)),
+    ("bt_barra", "width_full.svg", (9, 9)), ("bt_saude", "health_and_safety.svg", (9, 9)),
+    ("bt_plugue", "electrical_services.svg", (10, 10)), ("bt_agora", "battery_charging_50.svg", (10, 10)),
+    ("bt_aparelho", "M5Cardputer.svg", (11, 9)),
     # Clima da tela de bloqueio (Material Symbols, 2026-12-20)
     ("clima_sol", "clima/sunny.svg", (14, 14)),
     ("clima_lua", "clima/clear_night.svg", (14, 14)),

@@ -1,4 +1,6 @@
 #include "sistema.h"
+#include "bateria.h"
+#include "../ui/aviso_bateria.h"
 
 #include <Arduino.h>
 #include "esp_task_wdt.h"
@@ -42,6 +44,8 @@ void tick() {
     wifi::atualizar();
     m5remote::atualizar();
     pedido_remoto::verificar();  // um PC pedindo pelo cabo: pop-up em qualquer tela
+    bateria::atualizar();
+    aviso_bateria::verificar();  // 20% e 80% (9.12), por cima de qualquer tela
 
     const uint32_t agora = millis();
     const config::Aparelho& cfg = config::aparelho();
@@ -91,6 +95,29 @@ uint8_t brilho() { return g_brilho; }
 void definirBrilho(uint8_t valor) {
     g_brilho = valor;
     if (!g_apagada) hal::brilho(valor);
+}
+
+bool g_fadePendente = false;
+
+void apagarParaEntrar(int ms) {
+    esmaecer(false, ms);
+    g_fadePendente = true;
+}
+
+void acenderSePendente(int ms) {
+    if (!g_fadePendente) return;
+    g_fadePendente = false;
+    esmaecer(true, ms);
+}
+
+void esmaecer(bool acender, int ms) {
+    if (g_apagada) return;
+    constexpr int PASSOS = 12;
+    for (int i = 1; i <= PASSOS; i++) {
+        const int k = acender ? i : PASSOS - i;
+        hal::brilho((uint8_t)(g_brilho * k * k / (PASSOS * PASSOS)));  // curva suave para o olho
+        delay(ms / PASSOS);
+    }
 }
 
 }  // namespace sistema

@@ -19,6 +19,14 @@ enum class Escolha { Sim, Nao, Cancelar, Ok };
 // naoVermelho: o "Não" é o caminho indicado (fica vermelho e vem antes do Sim no Tab).
 Escolha mostrar(Categoria cat, const char* titulo, const char* mensagem, bool naoVermelho = false);
 
+// Alerta com [C]ancelar · [O]k em que o Ok só vale depois de `segundos` (um contador aparece
+// embaixo da mensagem). Para avisos de risco, como o modo desenvolvedor. A mensagem deve
+// caber em 4 linhas. Devolve Ok ou Cancelar.
+Escolha mostrarComEspera(const char* titulo, const char* mensagem, int segundos);
+
+// Há um pop-up aberto agora?
+bool aberto();
+
 void temaEscuro(bool escuro);
 
 }  // namespace popup

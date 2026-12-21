@@ -254,6 +254,9 @@ void soltarRemotas() {
 }
 
 bool fnFixado() { return g_fnFixado; }
+bool apertada(int x, int y) {
+    return !g_ignorar && x >= 0 && x < COLUNAS && y >= 0 && y < LINHAS && g_agora[id(x, y)];
+}
 bool altApertado() { return g_agora[K_ALT]; }
 
 bool capsLock() { return g_caps; }

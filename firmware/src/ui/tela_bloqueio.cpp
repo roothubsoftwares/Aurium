@@ -1,4 +1,5 @@
 #include "tela_bloqueio.h"
+#include "aviso_bateria.h"
 
 #include <Arduino.h>
 #include <SD.h>
@@ -117,14 +118,44 @@ void desenharTudo(Estado& e, int conta) {
     atualizarRelogio(e, true);
 }
 
-// ▲: a seta do Fn, ou ";" e ":" sem o Fn. As outras teclas não fazem nada, para o
-// aparelho não desbloquear sem querer dentro de uma bolsa.
-bool ehSetaCima(const teclado::Evento& ev) {
-    if (ev.tipo != teclado::Tipo::Tecla) return false;
-    return ev.tecla == Tecla::Cima || (ev.tecla == Tecla::Caractere && (ev.c == ';' || ev.c == ':'));
-}
+// Qualquer tecla abre (2026-12-21; antes só o ▲, que continua como a dica na tela).
+bool abre(const teclado::Evento& ev) { return ev.tipo == teclado::Tipo::Tecla; }
 
 bool g_fechou = false;
+
+// Ao abrir (2026-12-21): o bloco da hora (temperatura, hora, data e ▲, de y 58 até o fim)
+// sobe e sai pelo alto em 0,6 s; embaixo dele fica o wallpaper sem o gradiente, onde a tela de senha
+// é desenhada. O bloco é lido de volta da tela uma vez (240 x 77 x 2 = 37 KB, só durante a
+// animação). Sem RAM para isso, devolve false e quem chama faz o fade.
+bool subirBloco(const Fundo& f) {
+    constexpr int Y0 = 58, H = fundo::ALTURA - Y0;
+    auto& t = hal::tela();
+    uint16_t* buf = (uint16_t*)malloc(fundo::LARGURA * H * 2);
+    if (!buf) return false;
+    for (int y = 0; y < H; y += 8) t.readRect(0, Y0 + y, fundo::LARGURA, (H - y) < 8 ? H - y : 8, buf + y * fundo::LARGURA);
+    Fundo limpo = f;
+    limpo.gradiente = false;
+    // 0,6 s marcados pelo relógio, começando devagar e acelerando (y cai com o quadrado do tempo).
+    constexpr uint32_t DURACAO = 600;
+    const uint32_t t0 = millis();
+    int y = Y0;
+    while (y + H > 0) {
+        const uint32_t dt = millis() - t0;
+        const float k = dt >= DURACAO ? 1.0f : (float)dt / DURACAO;
+        int ny = Y0 - (int)((Y0 + H) * k * k + 0.5f);
+        if (dt >= DURACAO) ny = -H;
+        if (ny == y) { delay(2); continue; }
+        const int corte = ny < 0 ? -ny : 0;  // linhas do bloco que já saíram por cima
+        if (H - corte > 0)
+            t.pushImage(0, ny + corte, fundo::LARGURA, H - corte, (const lgfx::swap565_t*)(buf + corte * fundo::LARGURA));
+        const int ey = ny + H > 0 ? ny + H : 0;  // a faixa que o bloco deixou para trás
+        if (y + H - ey > 0) fundo::restaurar(limpo, 0, ey, fundo::LARGURA, y + H - ey);
+        y = ny;
+    }
+    free(buf);
+    return true;
+}
+bool g_acender = false;  // conta sem senha: a tela de antes entra acendendo
 
 // A tela de antes do bloqueio vai para o SD em faixas de 8 linhas (a tela devolve os
 // pixels pela SPI; sem framebuffer, seção 6) e volta depois de desbloquear.
@@ -210,6 +241,8 @@ bool noLugar() {
         if (!strcmp(contas::conta(i).id, config::idConta())) conta = i;
     if (conta < 0) return true;
     g_fechou = false;
+    aviso_bateria::pausar(true);  // nenhum aviso por cima do bloqueio e da senha
+    struct Retomar { ~Retomar() { aviso_bateria::pausar(false); } } retomar;
     const uint32_t t0 = millis();
     const bool guardou = guardarTela();
     const bool naRam = !guardou && guardarTelaRam();
@@ -217,14 +250,19 @@ bool noLugar() {
                   guardou ? "guardada no SD" : naRam ? "guardada na RAM" : "NAO guardada", millis() - t0);
     const Saida s = executar(conta);
     if (s == Saida::TrocarPerfil) {
+        if (g_acender) { g_acender = false; sistema::definirBrilho(sistema::brilho()); }
         if (guardou) SD.remove(ARQ_TELA);
         descartarTelaRam();
         return false;
     }
+    // A tela de antes volta com fade-in de 0,5 s (2026-12-21).
+    if (!g_acender) sistema::esmaecer(false, 150);  // com o fade de reserva, já está apagada
     const bool voltou = guardou ? restaurarTela() : restaurarTelaRam();
     Serial.printf("[bloqueio] desbloqueado; tela %s; pilha livre %u bytes\n", voltou ? "de volta" : "PERDIDA",
                   (unsigned)uxTaskGetStackHighWaterMark(nullptr));
     if (!voltou) hal::tela().fillScreen(0x0000);
+    g_acender = false;
+    sistema::esmaecer(true, 500);
     return true;
 }
 
@@ -252,9 +290,12 @@ Saida executar(int conta) {
                 if (!temSenha && contas::quantidade() > 1) return Saida::TrocarPerfil;
                 continue;
             }
-            if (!ehSetaCima(ev)) continue;
-            if (!temSenha) return Saida::Desbloqueou;
-            switch (tela_login::senhaDesbloqueio(conta)) {
+            if (!abre(ev)) continue;
+            // O bloco da hora sobe; sem RAM para isso, fade pela luz da tela.
+            const bool fade = !subirBloco(e.fundo);
+            if (fade) sistema::esmaecer(false);
+            if (!temSenha) { g_acender = fade; return Saida::Desbloqueou; }
+            switch (tela_login::senhaDesbloqueio(conta, fade)) {
                 case tela_login::Desbloqueio::Entrou: return Saida::Desbloqueou;
                 case tela_login::Desbloqueio::TrocarPerfil: g_fechou = true; return Saida::TrocarPerfil;
                 case tela_login::Desbloqueio::Voltou:

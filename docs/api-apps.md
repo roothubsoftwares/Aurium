@@ -27,11 +27,15 @@ Funções globais que o app pode definir (todas opcionais):
 | `on_start()` | o app abriu do zero |
 | `on_resume(estado)` | voltou da suspensão, com a tabela que `on_suspend` devolveu |
 | `on_draw()` | o sistema pede para redesenhar tudo (ao abrir, depois de um pop-up) |
-| `on_key(t)` | uma tecla: `t.tecla` é `"char"`, `"enter"`, `"del"`, `"esc"`, `"tab"`, `"espaco"`, `"cima"`, `"baixo"`, `"esquerda"`, `"direita"` ou `"opcoes"`; `t.char` traz o caractere; `t.shift`, `t.ctrl`, `t.alt` |
+| `on_key(t)` | uma tecla: `t.tecla` é `"char"`, `"enter"`, `"del"`, `"esc"`, `"tab"`, `"espaco"`, `"cima"`, `"baixo"`, `"esquerda"`, `"direita"` ou `"opcoes"`; `t.char` traz o caractere; `t.shift`, `t.ctrl`, `t.alt`. Devolva `true` se usou ↑ ou Tab (veja abaixo) |
 | `on_tick(ms)` | a cada ~100 ms |
 | `on_suspend()` | o app vai ser suspenso (Opt + H, Opt + Espaço, Alt + Tab, bloqueio): devolve uma tabela com o estado (vira JSON em `/tmp/<app_id>/state.json`) e, se quiser, uma linha de resumo para o cartão da Visão de tarefas: `return estado, "Editando notas.txt"` |
 | `on_close()` | Opt + Q: o app vai ser fechado de verdade (o estado é apagado) |
 
+- **Minimizar e Fechar** ficam na barra de todos os apps. ↑ e Tab levam o foco até eles, a menos que `on_key`
+  devolva `true` para essa tecla. Um jogo que usa ↑ precisa devolver `true`.
+- **Setas sem o Fn:** `; . , /` chegam como `"cima"`, `"baixo"`, `"esquerda"` e `"direita"`. Numa caixa de texto,
+  chame `ui.digitar(true)` para recebê-las como `"char"`, e `ui.digitar(false)` ao sair dela.
 - **Opt + qualquer tecla é do sistema:** o app não recebe. Opt + H suspende, Opt + Q fecha, Opt + L bloqueia,
   Opt + Espaço abre a Visão de tarefas. **Alt + Tab** (troca rápida) também é do sistema.
 - Um callback que passe de **5 s** é interrompido com erro (um app travado não trava o sistema).

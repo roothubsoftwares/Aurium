@@ -11,7 +11,7 @@ namespace seletor {
 constexpr int LARGURA = 5, ALTURA = 6, ESPACO = 4;
 constexpr int RECUO = LARGURA + ESPACO;  // do começo do triângulo ao começo do texto
 
-// Cor de destaque da conta (por enquanto sempre a padrão).
+// Cor de destaque da conta (padrão #008EB5); a barra superior usa a mesma.
 uint16_t cor();
 void definirCor(uint16_t c);
 

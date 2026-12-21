@@ -12,6 +12,7 @@
 #include "contas.h"
 #include "relogio.h"
 #include "memoria.h"
+#include "../ui/aviso_bateria.h"
 #include "../ui/tela_setup.h"
 #include "../ui/popup.h"
 #include "../ui/barra.h"
@@ -164,6 +165,12 @@ bool executar(char* linha, Print& out, Origem origem) {
         else if (!strcmp(o, "update")) barra::definirAtualizacao(on);
         else { out.println("uso: barra notif|update on|off"); return true; }
         out.printf("barra: %s %s\n", o, on ? "on" : "off");
+    } else if (!strcmp(linha, "aviso-bateria")) {
+        // Teste: mostra o aviso da Saúde da bateria de 20% ou de 80% (9.12) na próxima chance.
+        const int l = arg ? atoi(arg) : 0;
+        if (l != 20 && l != 80) { out.println("uso: aviso-bateria 20|80"); return true; }
+        aviso_bateria::testar(l);
+        out.printf("aviso-bateria: %d%% na proxima chance (conta aberta, sem bloqueio nem pop-up)\n", l);
     } else if (!strcmp(linha, "popup")) {
         // Teste de desenvolvimento: mostra um pop-up por cima da tela atual (seção 5).
         // Ao fechar, a tela de baixo não é redesenhada: é só um teste.

@@ -65,6 +65,10 @@ void ignorarAteSoltar();
 bool fnFixado();
 bool capsLock();
 
+// A tecla da coluna x (0 a 13), linha y (0 a 3) está apertada agora? Para quem precisa da
+// tecla segurada (o mouse do Aurium Remote). Falso logo depois de acordar a tela.
+bool apertada(int x, int y);
+
 // O Alt está apertado agora? (troca rápida: Alt + Tab abre o app escolhido ao soltar o Alt)
 bool altApertado();
 

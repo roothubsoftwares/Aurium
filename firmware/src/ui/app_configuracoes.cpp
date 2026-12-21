@@ -11,6 +11,7 @@
 #include "esp_task_wdt.h"
 #include "../core/apps.h"
 #include "../core/arquivos.h"
+#include "../core/bateria.h"
 #include "../core/config.h"
 #include "../core/contas.h"
 #include "../core/fusos.h"
@@ -455,26 +456,38 @@ int escolha(const char* tit, int atual) {
     return e < 0 ? -1 : e;
 }
 
-// Barra (volume, brilho): ↑/→ aumentam e ↓/← diminuem 10%, com o efeito na hora.
-void barraValor(const char* tit, uint8_t& valor, int minimo, const std::function<void(uint8_t)>& aplicar) {
-    limparTela();
-    titulo(tit);
+constexpr int TF_TIT_Y = 34, TF_ICONE_X = 20, TF_TEXTO_X = 32, TF_SELETOR_X = 17;
+
+// Barra (volume, brilho; protótipo de 2026-12-21): uma linha com o ícone e o nome, a barra à
+// direita (a parte cheia na cor de destaque, o resto cinza) e a porcentagem embaixo dela.
+// ◀ / ▶ mudam 10%, com o efeito na hora.
+void barraValor(const char* tit, uint8_t& valor, int minimo, const std::function<void(uint8_t)>& aplicar,
+                const uint8_t* icone = nullptr) {
+    constexpr int LIN_Y = 34, BX = 103, BW = 122, BH = 4, PCT_Y = 46;
+    constexpr int CY = LIN_Y + 7;
     texto::Caixa cx;
+    auto desenharLinha = [&] {
+        if (icone) icone_alfa::mascara(icone, 9, 9, TF_ICONE_X, LIN_Y + 3, corTexto(), corFundo());
+        texto::desenhar(fundoTela(), Fonte::M12, tit, TF_TEXTO_X, LIN_Y, corTexto());
+        seletor::desenhar(TF_SELETOR_X, LIN_Y, Fonte::M12, true, corFundo());
+    };
     auto desenhar = [&] {
         auto& t = hal::tela();
-        t.fillRect(20, 70, 200, 8, CINZA);
-        t.fillRect(20, 70, 200 * valor / 100, 8, corDestaque());
+        const int cheio = BW * valor / 100;
+        t.fillRect(BX, CY - BH / 2, cheio, BH, corDestaque());
+        t.fillRect(BX + cheio, CY - BH / 2, BW - cheio, BH, CINZA);
         char v[8];
         snprintf(v, sizeof(v), "%d%%", valor);
-        cx = texto::trocar(fundoTela(), cx, Fonte::R18, v, 120, 88, corTexto(), Alinha::Centro);
+        cx = texto::trocar(fundoTela(), cx, Fonte::M12, v, BX + BW / 2, PCT_Y, corTexto(), Alinha::Centro);
     };
-    desenhar();
+    auto tudo = [&] { limparTela(); titulo(tit); cx = texto::Caixa(); desenharLinha(); desenhar(); };
+    tudo();
     Zona jz = Zona::Lista;
     for (;;) {
         teclado::Evento ev;
         if (!esperar(ev)) break;
         if (jz != Zona::Lista) {
-            const RJanela rj = janelaTecla(jz, ev, [&] { limparTela(); titulo(tit); cx = texto::Caixa(); desenhar(); });
+            const RJanela rj = janelaTecla(jz, ev, tudo);
             if (rj == RJanela::Sair) break;
             continue;
         }
@@ -763,31 +776,6 @@ void itemWifi(const char* tit) {
 // bloqueio e Modo desenvolvedor
 // ==========================================================================================
 
-struct OpcaoCor { const char* nome[3]; int32_t cor; };
-const OpcaoCor BARRAS[] = {
-    {{"Azul (padrão)", "Blue (default)", "Azul (predeterminado)"}, 0x0476},
-    {{"Branco", "White", "Blanco"}, 0xFFFF},
-    {{"Cinza claro", "Light gray", "Gris claro"}, 0xE73C},
-    {{"Grafite", "Graphite", "Grafito"}, 0x3186},
-    {{"Preto", "Black", "Negro"}, 0x0000},
-};
-
-const char* nomeCor(const OpcaoCor* ops, int n, int32_t cor) {
-    for (int i = 0; i < n; i++) if (ops[i].cor == cor) return ops[i].nome[idioma::indice()];
-    return "?";
-}
-
-int32_t escolherCor(const char* tit, const OpcaoCor* ops, int n, int32_t atual) {
-    novaLista();
-    int sel = 0;
-    for (int i = 0; i < n; i++) {
-        add(ops[i].nome[idioma::indice()]);
-        if (ops[i].cor == atual) sel = i;
-    }
-    int e = escolha(tit, sel);
-    return e < 0 ? atual : ops[e].cor;
-}
-
 uint16_t rgb565(uint32_t rgb) {
     return (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
 }
@@ -1073,7 +1061,6 @@ int32_t escolhaDaCor(uint16_t inicial) {
 
 // --- Tela de fundo (área de trabalho ou bloqueio) -------------------------------------------
 
-constexpr int TF_TIT_Y = 34, TF_ICONE_X = 20, TF_TEXTO_X = 32, TF_SELETOR_X = 17;
 constexpr int MINI_X0 = 37, MINI_PASSO_X = 47, MINI_Y0 = 49, MINI_PASSO_Y = 31;
 constexpr int COR_X0 = 37, COR_PASSO_X = 29, COR_Y0 = 48, COR_PASSO_Y = 22, COR_TAM = 12;
 constexpr int TF_ESC_Y = 118;
@@ -1257,32 +1244,124 @@ void telaFundo(const char* tit, bool bloqueio) {
     }
 }
 
+// Ligar o modo desenvolvedor (só administrador; a opção nem aparece para as outras contas):
+// pop-up de risco com o Ok liberado só depois de 10 s. Desligar não pergunta nada.
 void alternarDesenvolvedor() {
     config::Aparelho& a = config::aparelho();
+    if (!eu().admin) return;
     if (!a.modoDesenvolvedor &&
-        popup::mostrar(popup::Categoria::Alerta, L("Modo desenvolvedor", "Developer mode", "Modo desarrollador"),
-                       L("Permite instalar apps não assinados neste aparelho.",
-                         "Allows installing unsigned apps on this device.",
-                         "Permite instalar apps sin firma en este equipo.")) != popup::Escolha::Sim)
+        popup::mostrarComEspera(L("Modo desenvolvedor", "Developer mode", "Modo desarrollador"),
+                                L("Isso pode danificar o sistema. Ao continuar, você concorda com os riscos.",
+                                  "This may damage the system. By continuing, you accept the risks.",
+                                  "Esto puede dañar el sistema. Al continuar, aceptas los riesgos."),
+                                10) != popup::Escolha::Ok)
         return;
     a.modoDesenvolvedor = !a.modoDesenvolvedor;
     config::salvar();
 }
 
+// Cores (protótipo de 2026-12-21): Tema escuro e a cor em destaque, que vale para a barra
+// superior, o seletor, as chaves, as caixas de texto e os botões (seletor::cor()).
 void itemCores(const char* tit) {
-    Rolagem r;
     config::Conta& c = config::conta();
-    constexpr int NB = sizeof(BARRAS) / sizeof(BARRAS[0]);
-    for (;;) {
-        const char* fBarra = L("Cor da barra superior", "Top bar color", "Color de la barra");
-        novaLista();
-        add(L("Tema escuro", "Dark theme", "Tema oscuro"), "", c.temaEscuro);
-        add(fBarra, nomeCor(BARRAS, NB, c.corBarra));
-        int e = lista(tit, r);
-        if (e < 0) return;
-        if (e == 0) c.temaEscuro = !c.temaEscuro;
-        else c.corBarra = (uint16_t)escolherCor(fBarra, BARRAS, NB, c.corBarra);
+    constexpr int TEMA_Y = 34, DEST_Y = 52, GRADE_Y0 = 70, GRADE_PASSO_Y = 18, ESC_Y = 121;
+    constexpr int NADA = -5, TEMA = -1, ESCOLHER = 100;
+    int foco = TEMA, voltarPara = TEMA;
+    Zona jz = Zona::Lista;
+    auto& t = hal::tela();
+    auto atual = [&]() -> int {
+        for (int i = 0; i < 18; i++) if (rgb565(CORES[i]) == c.corBarra) return i;
+        return -1;
+    };
+    auto desenharCelula = [&](int i) {
+        const int x = COR_X0 + (i % 6) * COR_PASSO_X, y = GRADE_Y0 + (i / 6) * GRADE_PASSO_Y;
+        seletor::desenharEm(x, y + COR_TAM / 2, i == foco, corFundo());
+        t.fillRect(x - 2, y - 2, COR_TAM + 4, COR_TAM + 4, corFundo());
+        t.fillRect(x, y, COR_TAM, COR_TAM, rgb565(CORES[i]));
+        if (CORES[i] == 0xF2F2F2 || (escuro() && CORES[i] == 0)) t.drawRect(x, y, COR_TAM, COR_TAM, corLinha());
+        if (i == atual()) t.drawRect(x - 2, y - 2, COR_TAM + 4, COR_TAM + 4, corTexto());
+    };
+    auto desenharTema = [&] {
+        t.fillRect(0, TEMA_Y - 1, 240, 15, corFundo());
+        icone_alfa::mascara(ps_contraste, 9, 9, TF_ICONE_X, TEMA_Y + 3, corTexto(), corFundo());
+        texto::desenhar(fundoTela(), Fonte::M12, L("Tema escuro", "Dark theme", "Tema oscuro"), TF_TEXTO_X, TEMA_Y, corTexto());
+        desenharChave(TEMA_Y + 7, c.temaEscuro);
+        if (foco == TEMA) seletor::desenhar(TF_SELETOR_X, TEMA_Y, Fonte::M12, true, corFundo());
+    };
+    auto desenharEscolher = [&] {
+        t.fillRect(0, ESC_Y - 2, 240, 135 - ESC_Y + 2, corFundo());
+        icone_alfa::mascara(ps_escolher, 9, 9, TF_ICONE_X, ESC_Y + 3, corTexto(), corFundo());
+        texto::desenhar(fundoTela(), Fonte::M12, L("Escolher", "Choose", "Elegir"), TF_TEXTO_X, ESC_Y, corTexto());
+        if (foco == ESCOLHER) seletor::desenhar(TF_SELETOR_X, ESC_Y, Fonte::M12, true, corFundo());
+    };
+    auto tudo = [&] {
+        limparTela();
+        titulo(tit);
+        desenharTema();
+        icone_alfa::mascara(ps_cores, 9, 9, TF_ICONE_X, DEST_Y + 3, corTexto(), corFundo());
+        texto::desenhar(fundoTela(), Fonte::M12, L("Cor em destaque", "Accent color", "Color de acento"), TF_TEXTO_X, DEST_Y, corTexto());
+        for (int i = 0; i < 18; i++) desenharCelula(i);
+        desenharEscolher();
+    };
+    // A cor nova muda a barra, as chaves e o seletor: a tela inteira é redesenhada.
+    auto aplicar = [&](uint16_t nova) {
+        c.corBarra = nova;
         config::salvarConta();
+        barra::desenhar();
+        tudo();
+    };
+    auto trocarFoco = [&](int novo) {
+        const int velho = foco;
+        foco = novo;
+        if (velho == TEMA || novo == TEMA) desenharTema();
+        if (velho == ESCOLHER || novo == ESCOLHER) desenharEscolher();
+        if (velho >= 0 && velho < ESCOLHER) desenharCelula(velho);
+        if (novo >= 0 && novo < ESCOLHER) desenharCelula(novo);
+    };
+    auto paraJanela = [&](Zona z) {
+        voltarPara = foco;
+        trocarFoco(NADA);
+        janelaEntrar(jz, z);
+    };
+    tudo();
+    for (;;) {
+        teclado::Evento ev;
+        if (!esperar(ev)) return;
+        const Tecla k = ev.tecla;
+        if (jz != Zona::Lista) {
+            const RJanela rj = janelaTecla(jz, ev, tudo);
+            if (rj == RJanela::Sair) return;
+            if (rj == RJanela::Tela) trocarFoco(k == Tecla::Tab ? TEMA : voltarPara);
+            continue;
+        }
+        if (voltar(ev)) return;
+        if (k == Tecla::Tab) {
+            if (foco == ESCOLHER) paraJanela(Zona::Buscar);
+            else trocarFoco(foco == TEMA ? 0 : ESCOLHER);
+        } else if (foco == TEMA) {
+            if (k == Tecla::Baixo) trocarFoco(0);
+            else if (k == Tecla::Direita) paraJanela(Zona::Buscar);
+            else if (k == Tecla::Cima) paraJanela(Zona::Minimizar);
+            else if (k == Tecla::Enter) {
+                c.temaEscuro = !c.temaEscuro;
+                config::salvarConta();
+                tudo();
+            }
+        } else if (foco == ESCOLHER) {
+            if (k == Tecla::Cima) trocarFoco(12);
+            else if (k == Tecla::Enter) {
+                const int32_t nova = escolhaDaCor(c.corBarra);
+                if (g_sair) return;
+                if (nova >= 0) aplicar((uint16_t)nova);
+                else tudo();
+            }
+        } else {
+            if (k == Tecla::Esquerda && foco > 0) trocarFoco(foco - 1);
+            else if (k == Tecla::Direita && foco < 17) trocarFoco(foco + 1);
+            else if (k == Tecla::Cima) trocarFoco(foco >= 6 ? foco - 6 : TEMA);
+            else if (k == Tecla::Baixo) trocarFoco(foco + 6 < 18 ? foco + 6 : ESCOLHER);
+            else if (k == Tecla::Enter) aplicar(rgb565(CORES[foco]));
+        }
         if (g_sair) return;
     }
 }
@@ -1307,7 +1386,7 @@ void itemPersonalizar(const char* tit) {
         switch (e) {
             case 0: telaFundo(fundoT, false); break;
             case 1: itemCores(cores); break;
-            case 2: barraValor(brilho, a.brilho, 10, [](uint8_t v) { sistema::definirBrilho(v * 255 / 100); }); break;
+            case 2: barraValor(brilho, a.brilho, 10, [](uint8_t v) { sistema::definirBrilho(v * 255 / 100); }, ps_brilho); break;
             case 3: telaFundo(bloq, true); break;
             case 4: alternarDesenvolvedor(); break;
         }
@@ -1319,26 +1398,487 @@ void itemPersonalizar(const char* tit) {
 // Bateria (2026-12-20): a carga, a porcentagem na barra e a saúde da bateria (9.12)
 // ==========================================================================================
 
+// ==========================================================================================
+// Bateria (2026-12-21): a carga, o tempo na bateria, o gráfico da carga, a previsão e o
+// consumo de cada parte e de cada app (core/bateria). A tela é mais alta que a tela do
+// aparelho: o conteúdo rola por paradas (topo, gráfico, previsão e cada opção).
+// ==========================================================================================
+
+uint16_t misturar565(uint16_t a, uint16_t b, int alfa) {  // alfa 0..255 de 'a' sobre 'b'
+    const int ra = (a >> 11) & 31, ga = (a >> 5) & 63, ba = a & 31;
+    const int rb = (b >> 11) & 31, gb = (b >> 5) & 63, bb = b & 31;
+    const int r = (ra * alfa + rb * (255 - alfa)) / 255, g = (ga * alfa + gb * (255 - alfa)) / 255,
+              bl = (ba * alfa + bb * (255 - alfa)) / 255;
+    return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+
+// "9h57min", "57min".
+void formatarDuracao(uint32_t s, char* out, size_t tam) {
+    const uint32_t h = s / 3600, m = (s % 3600) / 60;
+    if (h) snprintf(out, tam, "%luh%02lumin", (unsigned long)h, (unsigned long)m);
+    else snprintf(out, tam, "%lumin", (unsigned long)m);
+}
+
+// A hora de uma amostra ("16h42"). Sem hora acertada, quanto tempo ligado antes ou depois
+// de agora ("-2h10", "+35min").
+void formatarMomento(uint32_t epoca, int32_t relativo, char* out, size_t tam) {
+    if (epoca) {
+        time_t t = epoca;
+        struct tm tm;
+        localtime_r(&t, &tm);
+        int h = tm.tm_hour;
+        if (!config::aparelho().formato24h) { h %= 12; if (!h) h = 12; }
+        snprintf(out, tam, "%dh%02d", h, tm.tm_min);
+        return;
+    }
+    if (relativo == 0) { strlcpy(out, L("Agora", "Now", "Ahora"), tam); return; }
+    const uint32_t a = relativo < 0 ? -relativo : relativo;
+    const uint32_t h = a / 3600, m = (a % 3600) / 60;
+    if (h) snprintf(out, tam, "%c%luh%02lu", relativo < 0 ? '-' : '+', (unsigned long)h, (unsigned long)m);
+    else snprintf(out, tam, "%c%lumin", relativo < 0 ? '-' : '+', (unsigned long)m);
+}
+
+// Porcentagem com 3 algarismos ("88,8%", "6,06%"), com a vírgula no português e no espanhol.
+void formatarPorcento(float v, char* out, size_t tam) {
+    if (v >= 99.95f) snprintf(out, tam, "100%%");
+    else if (v >= 10) snprintf(out, tam, "%.1f%%", v);
+    else snprintf(out, tam, "%.2f%%", v);
+    if (idioma::atual() != idioma::Lingua::En)
+        for (char* p = out; *p; p++) if (*p == '.') *p = ',';
+}
+
+// Texto quebrado por palavra em linhas de 'largura'. Devolve quantas linhas desenhou.
+int desenharQuebrado(const Fundo& fd, Fonte f, const char* txt, int x, int y, int largura, int passo,
+                     uint16_t cor, bool desenhar = true) {
+    char linha[96] = "";
+    int n = 0;
+    const char* p = txt;
+    while (*p) {
+        const char* fim = strchr(p, ' ');
+        const size_t len = fim ? (size_t)(fim - p) : strlen(p);
+        char tenta[96];
+        snprintf(tenta, sizeof(tenta), "%s%s%.*s", linha, linha[0] ? " " : "", (int)len, p);
+        if (linha[0] && texto::largura(f, tenta) > largura) {
+            if (desenhar) texto::desenhar(fd, f, linha, x, y + n * passo, cor);
+            n++;
+            snprintf(linha, sizeof(linha), "%.*s", (int)len, p);
+        } else strlcpy(linha, tenta, sizeof(linha));
+        p += len;
+        while (*p == ' ') p++;
+    }
+    if (linha[0]) { if (desenhar) texto::desenhar(fd, f, linha, x, y + n * passo, cor); n++; }
+    return n;
+}
+
+void linhaPontilhadaH(int x0, int x1, int y, uint16_t cor) {
+    for (int x = x0; x <= x1; x += 3) hal::tela().drawPixel(x, y, cor);
+}
+void linhaPontilhadaV(int x, int y0, int y1, uint16_t cor) {
+    for (int y = y0; y <= y1; y += 3) hal::tela().drawPixel(x, y, cor);
+}
+
+// Um rótulo de hora no alto de um gráfico, sem encostar no anterior. 'x' é o centro (ou a
+// borda, para o primeiro e o último). Devolve false se não coube.
+struct Rotulos {
+    int ocupadoAte = -1000;
+    int limite = 240;
+    bool por(const Fundo& fd, const char* s, int x, int y, Alinha a, const uint8_t* icone = nullptr) {
+        const int w = texto::largura(Fonte::R12, s) + (icone ? 12 : 0);
+        int x0 = a == Alinha::Esquerda ? x : a == Alinha::Direita ? x - w : x - w / 2;
+        if (x0 < 4) x0 = 4;
+        if (x0 + w > limite) x0 = limite - w;
+        if (x0 < ocupadoAte + 6) return false;
+        int xt = x0;
+        if (icone) { icone_alfa::mascara(icone, 10, 10, x0, y + 2, corTexto(), fd.corSolida); xt += 12; }
+        texto::desenhar(fd, Fonte::R12, s, xt, y, corValor());
+        ocupadoAte = x0 + w;
+        return true;
+    }
+};
+
+// Consumo da bateria: as partes do aparelho e os apps, com a barra na cor de destaque.
+void telaConsumo(const char* tit) {
+    struct Item { const char* nome; const char* id; const uint8_t* icone; int iw; float pct; };
+    Item partes[bateria::N_PARTES];
+    Item lapps[16];
+    int np = 0, na = 0;
+    const float total = bateria::consumoTotal();
+    if (total > 0) {
+        const struct { bateria::Parte p; const char* nome; const uint8_t* icone; int iw; } P[] = {
+            {bateria::Tela, L("Tela", "Screen", "Pantalla"), ps_brilho, 9},
+            {bateria::WiFi, "Wi-Fi", cf_wifi, 9},
+            {bateria::Bluetooth, "Bluetooth", cf_bluetooth, 9},
+            {bateria::Processador, L("Processador", "Processor", "Procesador"), bt_aparelho, 11},
+        };
+        for (const auto& q : P) {
+            const float v = bateria::consumoParte(q.p) * 100.0f / total;
+            if (v >= 0.005f) partes[np++] = {q.nome, nullptr, q.icone, q.iw, v};
+        }
+        for (int i = 0; i < bateria::appsComConsumo() && na < 16; i++) {
+            const float v = bateria::consumoApp(i) * 100.0f / total;
+            if (v < 0.005f) continue;
+            const char* id = bateria::appId(i);
+            const int k = apps::procurar(id);
+            lapps[na++] = {k >= 0 ? apps::nome(k) : id, id, nullptr, 0, v};
+        }
+        auto ordenar = [](Item* v, int n) {
+            for (int i = 1; i < n; i++)
+                for (int j = i; j > 0 && v[j].pct > v[j - 1].pct; j--) std::swap(v[j], v[j - 1]);
+        };
+        ordenar(partes, np);
+        ordenar(lapps, na);
+    }
+    constexpr int Y0 = 34, SEC_H = 18, PARTE_H = 24, APP_H = 28, VIS_Y1 = 134;
+    const int altura = np ? SEC_H + np * PARTE_H + (na ? SEC_H + na * APP_H : 0) : 40;
+    const int maxOff = max(0, Y0 + altura - VIS_Y1);
+    int off = 0;
+    Zona jz = Zona::Lista;
+    auto& t = hal::tela();
+    auto conteudo = [&] {
+        const Fundo fd = fundoTela();
+        t.fillRect(0, LINHA_Y + 1, 240, 135 - LINHA_Y - 1, corFundo());
+        t.setClipRect(0, LINHA_Y + 1, 240, 135 - LINHA_Y - 1);
+        int y = Y0 - off;
+        char pct[16];
+        if (!np) {
+            const char* msg = bateria::carregando()
+                ? L("Na carga, o consumo não é contado.", "While charging, usage is not counted.",
+                    "Mientras carga, el consumo no se cuenta.")
+                : L("Ainda não há consumo desde a última carga completa.",
+                    "No usage since the last full charge yet.",
+                    "Aún no hay consumo desde la última carga completa.");
+            desenharQuebrado(fd, Fonte::R12, msg, 10, y, 216, 14, corValor());
+        } else {
+            texto::desenhar(fd, Fonte::M12, L("Consumo do dispositivo", "Device usage", "Consumo del dispositivo"), 8, y, corTexto());
+            y += SEC_H;
+            for (int i = 0; i < np; i++, y += PARTE_H) {
+                if (y > VIS_Y1 || y + PARTE_H < LINHA_Y) continue;
+                const Item& it = partes[i];
+                icone_alfa::mascara(it.icone, it.iw, 9, 20, y + 3, corTexto(), corFundo());
+                texto::desenhar(fd, Fonte::M12, it.nome, 34, y, corTexto());
+                formatarPorcento(it.pct, pct, sizeof(pct));
+                texto::desenhar(fd, Fonte::R12, pct, FIM_X, y, corValor(), Alinha::Direita);
+                const int w = (int)(194 * it.pct / 100.0f + 0.5f);
+                t.fillRoundRect(34, y + 16, 194, 3, 1, CINZA);
+                if (w > 0) t.fillRoundRect(34, y + 16, max(w, 2), 3, 1, corDestaque());
+            }
+            if (na) {
+                texto::desenhar(fd, Fonte::M12, L("Consumo por apps", "Usage by app", "Consumo por apps"), 8, y, corTexto());
+                y += SEC_H;
+                for (int i = 0; i < na; i++, y += APP_H) {
+                    if (y > VIS_Y1 || y + APP_H < LINHA_Y) continue;
+                    const Item& it = lapps[i];
+                    const int cy = y + 12;
+                    const uint8_t* g = icones_apps::lista(it.id);
+                    const int k = apps::procurar(it.id);
+                    if (g) icone_alfa::desenhar(g, 16, cy - 10, fd);
+                    else t.fillRoundRect(16, cy - 10, 20, 20, 4, k >= 0 ? apps::app(k).cor : CINZA);
+                    char nome[48];
+                    formatarPorcento(it.pct, pct, sizeof(pct));
+                    const int wp = texto::largura(Fonte::R12, pct);
+                    cortar(Fonte::R12, it.nome, nome, sizeof(nome), FIM_X - wp - 8 - 44);
+                    texto::desenhar(fd, Fonte::R12, nome, 44, cy - 10, corTexto());
+                    texto::desenhar(fd, Fonte::R12, pct, FIM_X, cy - 10, corValor(), Alinha::Direita);
+                    const int w = (int)(184 * it.pct / 100.0f + 0.5f);
+                    t.fillRoundRect(44, cy + 5, 184, 3, 1, CINZA);
+                    if (w > 0) t.fillRoundRect(44, cy + 5, max(w, 2), 3, 1, corDestaque());
+                }
+            }
+        }
+        t.clearClipRect();
+    };
+    auto tudo = [&] { limparTela(); titulo(tit); conteudo(); };
+    tudo();
+    for (;;) {
+        teclado::Evento ev;
+        if (!esperar(ev)) return;
+        const Tecla k = ev.tecla;
+        if (jz != Zona::Lista) {
+            const RJanela rj = janelaTecla(jz, ev, tudo);
+            if (rj == RJanela::Sair) return;
+            continue;
+        }
+        if (voltar(ev)) return;
+        if (k == Tecla::Tab || (k == Tecla::Cima && off == 0)) { janelaEntrar(jz); continue; }
+        if (k == Tecla::Cima) { off = max(0, off - PARTE_H); conteudo(); }
+        else if (k == Tecla::Baixo && off < maxOff) { off = min(maxOff, off + PARTE_H); conteudo(); }
+    }
+}
+
 void itemBateria(const char* tit) {
-    Rolagem r;
+    using bateria::Amostra;
     config::Conta& c = config::conta();
     config::Aparelho& a = config::aparelho();
+    // Medidas da tela inteira (y com a rolagem em 0; a parte que aparece é y 30 a 134).
+    constexpr int CARGA_Y = 34, ATIVO_Y = 55, TEMPO_Y = 69, LEGENDA_Y = 92;
+    constexpr int G1_ROT_Y = 124, G1_Y0 = 141, G1_Y1 = 190, G1_X0 = 10, G1_X1 = 202, G1_EIXO_X = 207;
+    constexpr int G2_Y = 200, G2_H = 54, G2_X = 6, G2_W = 228, G2_ROT_Y = 204, G2_Y0 = 221, G2_Y1 = 248;
+    constexpr int G2_X0 = 14, G2_X1 = 225;
+    constexpr int OP_Y0 = 262, OP_PASSO = 19, NOTA_Y = OP_Y0 + 3 * OP_PASSO + 1, VIS_Y0 = 30, VIS_Y1 = 134;
+    // Paradas da rolagem: 0 topo, 1 gráfico, 2 previsão, 3.. as opções.
+    enum { TOPO, GRAF, PREV, CONSUMO, PORCENT, SAUDE, N_PARADAS };
+    const char* NOTA = L("Avisa para carregar o aparelho em 20% e para tirar da tomada em 80%.",
+                         "Reminds you to charge the device at 20% and to unplug it at 80%.",
+                         "Avisa para cargar el dispositivo al 20% y para desenchufarlo al 80%.");
+    const char* LEGENDA = L("Tempo na bateria desde a última carga acima de 90%",
+                            "Time on battery since it was last charged above 90%",
+                            "Tiempo con batería desde la última carga por encima del 90%");
+
+    Amostra* am = (Amostra*)malloc(sizeof(Amostra) * (bateria::MAX_AMOSTRAS + 1));
+    int n = 0;
+    uint32_t lidoEm = 0;
+    auto ler = [&] {
+        n = am ? bateria::amostras(am, bateria::MAX_AMOSTRAS + 1) : 0;
+        lidoEm = millis();
+    };
+    ler();
+
+    int parada = TOPO, off = 0;
+    Zona jz = Zona::Lista;
+    bool naJanela = false;
+    auto& t = hal::tela();
+
+    auto alturaNota = [&] {
+        return a.saudeBateria ? desenharQuebrado(fundoTela(), Fonte::R12, NOTA, SUB_TEXTO_X, 0, FIM_X - SUB_TEXTO_X, 14, 0, false) * 14 : 0;
+    };
+    // Uma página por vez (2026-12-21): o topo, o gráfico, a previsão e as opções, cada uma
+    // com o ▼ no canto quando há mais embaixo.
+    constexpr int OFF_PAGINA[4] = {0, 80, 154, 226};
+    auto pagina = [&] { return parada < CONSUMO ? parada : 3; };
+    auto ajustarRolagem = [&] { off = OFF_PAGINA[pagina()]; };
+    // Sem leitura ou carregando: a previsão não tem o que mostrar.
+    auto semPrevisao = [&] { return n < 1 || (am[n - 1].flags & bateria::AM_CARREGANDO); };
+    // Gráfico 1: a carga ao longo do tempo (desde a descarga antes da última carga).
+    auto grafico1 = [&](int dy) {
+        const Fundo fd = fundoTela();
+        const int y0 = G1_Y0 - dy, y1 = G1_Y1 - dy;
+        // As linhas de 100%, 50% e 0% e os números à direita.
+        linhaPontilhadaH(G1_X0, G1_X1, y0, corLinha());
+        linhaPontilhadaH(G1_X0, G1_X1, (y0 + y1) / 2, corLinha());
+        t.drawFastHLine(G1_X0, y1, G1_X1 - G1_X0 + 1, corLinha());
+        texto::desenhar(fd, Fonte::R12, "100", G1_EIXO_X, y0 - 6, corValor());
+        texto::desenhar(fd, Fonte::R12, "50", G1_EIXO_X, (y0 + y1) / 2 - 6, corValor());
+        texto::desenhar(fd, Fonte::R12, "0", G1_EIXO_X, y1 - 6, corValor());
+        if (n < 1) return;
+        auto chg = [&](int i) { return (am[i].flags & bateria::AM_CARREGANDO) != 0; };
+        int ini = 0, carga = -1;
+        for (int i = n - 1; i >= 0; i--) if (chg(i) && (i == 0 || !chg(i - 1))) { carga = i; break; }
+        const int ate = carga >= 0 ? carga : n;
+        for (int i = ate - 1; i >= 0; i--) if (!chg(i) && (i == 0 || chg(i - 1))) { ini = i; break; }
+        const uint32_t t0 = am[ini].ligado, tn = am[n - 1].ligado;
+        const uint32_t span = max<uint32_t>(tn - t0, 600);
+        const int W = G1_X1 - G1_X0;
+        auto xDe = [&](uint32_t lig) { return G1_X0 + (int)((uint64_t)(lig - t0) * W / span); };
+        auto yDe = [&](int pct) { return y1 - (pct * (y1 - y0) + 50) / 100; };
+        // Área clara embaixo da linha e a linha de 2 px na cor de destaque.
+        const uint16_t claro = misturar565(corDestaque(), corFundo(), 60);
+        for (int i = ini; i + 1 < n; i++) {
+            const int xa = xDe(am[i].ligado), xb = xDe(am[i + 1].ligado);
+            for (int x = xa; x <= xb; x++) {
+                const int pct = xb == xa ? am[i + 1].pct : am[i].pct + (am[i + 1].pct - am[i].pct) * (x - xa) / (xb - xa);
+                const int y = yDe(pct);
+                if (y < y1) t.drawFastVLine(x, y, y1 - y, claro);
+            }
+        }
+        for (int i = ini; i + 1 < n; i++) {
+            const int xa = xDe(am[i].ligado), xb = xDe(am[i + 1].ligado);
+            t.drawLine(xa, yDe(am[i].pct), xb, yDe(am[i + 1].pct), corDestaque());
+            t.drawLine(xa, yDe(am[i].pct) - 1, xb, yDe(am[i + 1].pct) - 1, corDestaque());
+        }
+        if (n == 1 || xDe(tn) == G1_X0) t.fillCircle(G1_X0, yDe(am[n - 1].pct), 2, corDestaque());
+        // Rótulos: o começo, a ligação na carga (com o plugue), os 100% e agora.
+        int cheio = -1;
+        if (carga >= 0)
+            for (int i = carga; i < n; i++) if (chg(i) && am[i].pct >= 100) { cheio = i; break; }
+        Rotulos r;
+        r.limite = G1_X1 + 2;
+        char s[16];
+        const int ry = G1_ROT_Y - dy;
+        auto rel = [&](int i) { return (int32_t)am[i].ligado - (int32_t)tn; };
+        formatarMomento(am[ini].epoca, rel(ini), s, sizeof(s));
+        r.por(fd, s, G1_X0, ry, Alinha::Esquerda);
+        // "Agora" primeiro na conta do espaço: fica sempre.
+        char sAgora[16];
+        formatarMomento(am[n - 1].epoca, 0, sAgora, sizeof(sAgora));
+        const int wAgora = texto::largura(Fonte::R12, sAgora);
+        r.limite = G1_X1 + 2 - wAgora - 6;
+        for (int i : {carga, cheio}) {
+            if (i <= ini || i >= n - 1) continue;
+            const int x = xDe(am[i].ligado);
+            formatarMomento(am[i].epoca, rel(i), s, sizeof(s));
+            if (r.por(fd, s, x, ry, Alinha::Centro, i == carga ? bt_plugue : nullptr))
+                linhaPontilhadaV(x, ry + 13, y1 - 1, corLinha());
+        }
+        r.limite = G1_X1 + 2;
+        r.ocupadoAte = min(r.ocupadoAte, G1_X1 + 2 - wAgora - 6);
+        r.por(fd, sAgora, G1_X1 + 2, ry, Alinha::Direita);
+    };
+
+    // Gráfico 2: desde que saiu da carga até agora e a previsão até acabar a bateria.
+    auto grafico2 = [&](int dy) {
+        const uint16_t cinza = escuro() ? 0x4208 : 0xEF7D;  // #444444 / #EEEEEE
+        const Fundo fd = Fundo::cor(cinza);
+        const int by = G2_Y - dy;
+        t.fillRoundRect(G2_X, by, G2_W, G2_H, 4, cinza);
+        const int y0 = G2_Y0 - dy, y1 = G2_Y1 - dy, ry = G2_ROT_Y - dy;
+        auto chg = [&](int i) { return (am[i].flags & bateria::AM_CARREGANDO) != 0; };
+        if (n < 1 || chg(n - 1)) {
+            texto::desenhar(fd, Fonte::R12, n < 1 ? L("Sem leitura da bateria", "No battery reading", "Sin lectura de la batería")
+                                                  : L("Carregando", "Charging", "Cargando"),
+                            G2_X + G2_W / 2, by + G2_H / 2 - 7, corValor(), Alinha::Centro);
+            return;
+        }
+        int u = 0;
+        for (int i = n - 1; i >= 0; i--) if (!chg(i) && (i == 0 || chg(i - 1))) { u = i; break; }
+        const Amostra& ag = am[n - 1];
+        const uint32_t passado = ag.ligado - am[u].ligado;
+        const int caiu = (int)am[u].pct - (int)ag.pct;
+        uint32_t resta = 0;
+        if (passado >= 600 && caiu >= 1) {
+            resta = (uint32_t)((uint64_t)ag.pct * passado / caiu);
+            if (resta > 72UL * 3600) resta = 72UL * 3600;
+        }
+        const uint32_t span = max<uint32_t>(passado + resta, 600);
+        const int W = G2_X1 - G2_X0;
+        auto xDe = [&](uint32_t d) { return G2_X0 + (int)((uint64_t)d * W / span); };
+        auto yDe = [&](int pct) { return y1 - (pct * (y1 - y0) + 50) / 100; };
+        t.drawFastHLine(G2_X0, y1, W + 1, misturar565(corLinha(), cinza, 160));
+        // O que passou, cheio na cor de destaque.
+        for (int i = u; i + 1 < n; i++) {
+            const int xa = xDe(am[i].ligado - am[u].ligado), xb = xDe(am[i + 1].ligado - am[u].ligado);
+            for (int x = xa; x <= xb; x++) {
+                const int pct = xb == xa ? am[i + 1].pct : am[i].pct + (am[i + 1].pct - am[i].pct) * (x - xa) / (xb - xa);
+                const int y = yDe(pct);
+                if (y < y1) t.drawFastVLine(x, y, y1 - y, corDestaque());
+            }
+        }
+        const int xAgora = xDe(passado);
+        // A previsão, na cor de destaque com 60% de transparência.
+        if (resta) {
+            const uint16_t prev = misturar565(corDestaque(), cinza, 102);
+            const int xFim = xDe(passado + resta);
+            for (int x = xAgora + 1; x <= xFim; x++) {
+                const int pct = (int)ag.pct - (int)ag.pct * (x - xAgora) / max(1, xFim - xAgora);
+                const int y = yDe(pct);
+                if (y < y1) t.drawFastVLine(x, y, y1 - y, prev);
+            }
+        }
+        // Agora: a linha pontilhada e a bateria em cima.
+        linhaPontilhadaV(xAgora, y0 - 2, y1, corTexto());
+        Rotulos r;
+        r.limite = G2_X1 + 2;
+        char s[16], sAgora[16], sFim[16];
+        formatarMomento(am[u].epoca, (int32_t)am[u].ligado - (int32_t)ag.ligado, s, sizeof(s));
+        formatarMomento(ag.epoca, 0, sAgora, sizeof(sAgora));
+        if (resta) formatarMomento(ag.epoca ? ag.epoca + resta : 0, (int32_t)resta, sFim, sizeof(sFim));
+        else strlcpy(sFim, L("Calculando…", "Estimating…", "Calculando…"), sizeof(sFim));
+        const int wFim = texto::largura(Fonte::R12, sFim);
+        const int wAgora = texto::largura(Fonte::R12, sAgora) + 12;
+        // Agora vale mais que o começo: entra primeiro no espaço, no centro da linha.
+        int xa0 = xAgora - wAgora / 2;
+        xa0 = constrain(xa0, G2_X0 - 4, G2_X1 + 2 - wFim - 6 - wAgora);
+        if (u < n - 1 && texto::largura(Fonte::R12, s) + G2_X0 + 6 <= xa0) r.por(fd, s, G2_X0 - 4, ry, Alinha::Esquerda);
+        r.ocupadoAte = min(r.ocupadoAte, xa0 - 6);
+        r.por(fd, sAgora, xa0, ry, Alinha::Esquerda, bt_agora);
+        r.por(fd, sFim, G2_X1 + 2, ry, Alinha::Direita);
+    };
+
+    auto conteudo = [&] {
+        const Fundo fd = fundoTela();
+        t.fillRect(0, LINHA_Y + 1, 240, 135 - LINHA_Y - 1, corFundo());
+        t.setClipRect(0, LINHA_Y + 1, 240, 135 - LINHA_Y - 1);
+        const int pg = pagina();
+        auto ve = [&](int y, int h) { (void)h; return y < OP_Y0 ? (y < G1_ROT_Y ? pg == 0 : y < G2_Y ? pg == 1 : pg == 2) : pg == 3; };
+        char s[24];
+        if (ve(CARGA_Y, 19)) {
+            const int pct = bateria::porcento();
+            if (pct >= 0) snprintf(s, sizeof(s), "%d%%", pct); else strlcpy(s, "--", sizeof(s));
+            icone_alfa::mascara(bt_carga, 9, 9, SUB_ICONE_X, CARGA_Y - off + 3, corValor(), corFundo());
+            texto::desenhar(fd, Fonte::M12, L("Carga", "Charge", "Carga"), SUB_TEXTO_X, CARGA_Y - off, corValor());
+            texto::desenhar(fd, Fonte::R12, s, FIM_X, CARGA_Y - off, corValor(), Alinha::Direita);
+        }
+        if (ve(ATIVO_Y, 40)) {
+            texto::desenhar(fd, Fonte::M12, L("Ativo", "Active", "Activo"), 10, ATIVO_Y - off, corTexto());
+            formatarDuracao(bateria::segundosNaBateria(), s, sizeof(s));
+            texto::desenhar(fd, Fonte::R18, s, 10, TEMPO_Y - off, corTexto());
+        }
+        if (ve(LEGENDA_Y, 28)) desenharQuebrado(fd, Fonte::R12, LEGENDA, 10, LEGENDA_Y - off, 218, 14, corValor());
+        if (ve(G1_ROT_Y, G1_Y1 - G1_ROT_Y + 1)) grafico1(off);
+        if (ve(G2_Y, G2_H)) grafico2(off);
+        struct Op { const uint8_t* icone; const char* rot; int chave; };
+        const Op ops[3] = {
+            {bt_consumo, L("Consumo da bateria", "Battery usage", "Consumo de la batería"), -1},
+            {bt_barra, L("Porcentagem na barra", "Percentage in the bar", "Porcentaje en la barra"), c.porcentagem},
+            {bt_saude, L("Saúde da bateria", "Battery health", "Salud de la batería"), a.saudeBateria},
+        };
+        for (int i = 0; i < 3; i++) {
+            const int y = OP_Y0 + i * OP_PASSO;
+            if (!ve(y, OP_PASSO)) continue;
+            // Só um administrador muda a Saúde da bateria (9.12); os outros veem em cinza.
+            const bool cinzaOp = i == 2 && !eu().admin;
+            icone_alfa::mascara(ops[i].icone, 9, 9, SUB_ICONE_X, y - off + 3, cinzaOp ? corValor() : corTexto(), corFundo());
+            texto::desenhar(fd, Fonte::M12, ops[i].rot, SUB_TEXTO_X, y - off, cinzaOp ? corValor() : corTexto());
+            if (ops[i].chave >= 0) desenharChave(y - off + 7, ops[i].chave);
+            if (!naJanela && parada == CONSUMO + i) seletor::desenhar(SUB_SELETOR_X, y - off, Fonte::M12, true, corFundo());
+        }
+        if (a.saudeBateria && ve(NOTA_Y, alturaNota()))
+            desenharQuebrado(fd, Fonte::R12, NOTA, SUB_TEXTO_X, NOTA_Y - off, FIM_X - SUB_TEXTO_X, 14, corValor());
+        if (pg < 3) t.fillTriangle(222, 127, 228, 127, 225, 131, corTexto());  // ▼: tem mais embaixo
+        t.clearClipRect();
+    };
+    auto tudo = [&] { limparTela(); titulo(tit); conteudo(); };
+    tudo();
     for (;;) {
-        char carga[8] = "--";
-        const int pct = hal::bateriaPorcento();
-        if (pct >= 0) snprintf(carga, sizeof(carga), "%d%%", pct);
-        novaLista();
-        add(L("Carga", "Charge", "Carga"), carga).status = true;
-        add(L("Porcentagem na barra", "Percentage in the bar", "Porcentaje en la barra"), "", c.porcentagem);
-        // Só um administrador muda; os outros veem o estado (9.12).
-        Linha& sb = add(L("Saúde da bateria", "Battery health", "Salud de la batería"), "", a.saudeBateria);
-        if (!eu().admin) sb.status = true;
-        int e = lista(tit, r);
-        if (e < 0) return;
-        if (e == 1) { c.porcentagem = !c.porcentagem; config::salvarConta(); barra::desenhar(); }
-        else if (e == 2) { a.saudeBateria = !a.saudeBateria; config::salvar(); }
-        if (g_sair) return;
+        teclado::Evento ev;
+        // A cada 30 s a tela relê o registro (a carga, o tempo e o "agora" dos gráficos).
+        const bool ok = esperar(ev, [&] {
+            if (millis() - lidoEm < 30000) return;
+            ler();
+            if (parada == PREV && semPrevisao()) { parada = GRAF; ajustarRolagem(); }
+            conteudo();
+        });
+        if (!ok) break;
+        const Tecla k = ev.tecla;
+        if (jz != Zona::Lista) {
+            const RJanela rj = janelaTecla(jz, ev, tudo);
+            if (rj == RJanela::Sair) break;
+            if (rj == RJanela::Tela) { naJanela = false; if (k == Tecla::Tab) parada = TOPO; ajustarRolagem(); conteudo(); }
+            continue;
+        }
+        if (voltar(ev)) break;
+        if ((k == Tecla::Cima && parada == TOPO) || (k == Tecla::Tab && parada == SAUDE)) {
+            naJanela = true;
+            conteudo();
+            janelaEntrar(jz);
+            continue;
+        }
+        if (k == Tecla::Cima || k == Tecla::Baixo || k == Tecla::Tab) {
+            parada += k == Tecla::Cima ? -1 : 1;
+            if (parada == SAUDE && !eu().admin && k == Tecla::Tab) parada = SAUDE;
+            parada = constrain(parada, (int)TOPO, (int)SAUDE);
+            // Na carga não há previsão: a página dela é pulada (2026-12-21).
+            if (parada == PREV && semPrevisao()) parada = k == Tecla::Cima ? GRAF : CONSUMO;
+            ajustarRolagem();
+            conteudo();
+        } else if (k == Tecla::Enter) {
+            if (parada == CONSUMO) {
+                telaConsumo(L("Consumo da bateria", "Battery usage", "Consumo de la batería"));
+                if (g_sair) break;
+                tudo();
+            } else if (parada == PORCENT) {
+                c.porcentagem = !c.porcentagem;
+                config::salvarConta();
+                barra::desenhar();
+                conteudo();
+            } else if (parada == SAUDE && eu().admin) {
+                a.saudeBateria = !a.saudeBateria;
+                config::salvar();
+                ajustarRolagem();
+                conteudo();
+            }
+        }
     }
+    free(am);
 }
 
 // ==========================================================================================
@@ -1566,15 +2106,69 @@ bool telaApp(int indice) {
     }
 }
 
+// Lista dos apps (protótipo de 2026-12-21): ícone de 20 px (x 16) e o nome em Roboto 12
+// (x 46), 4 por tela com 24 px entre elas, o seletor antes do ícone.
 void itemAplicativos(const char* tit) {
-    Rolagem r;
+    constexpr int VIS = 4, PASSO = 24, CY0 = 44, ICONE_X = 16, NOME_X = 46;
+    int foco = 0, topo = 0, voltarPara = 0;
+    bool naJanela = false;
+    Zona jz = Zona::Lista;
+    auto& t = hal::tela();
+    auto linha = [&](int i) {
+        if (i < topo || i >= topo + VIS) return;
+        const int cy = CY0 + (i - topo) * PASSO;
+        t.fillRect(0, cy - PASSO / 2, 240, PASSO, corFundo());
+        const uint8_t* g = icones_apps::lista(apps::app(i).id);
+        if (g) icone_alfa::desenhar(g, ICONE_X, cy - 10, fundoTela());
+        else t.fillRoundRect(ICONE_X, cy - 10, 20, 20, 4, apps::app(i).cor);
+        char nome[48];
+        cortar(Fonte::R12, apps::nome(i), nome, sizeof(nome), FIM_X - NOME_X);
+        texto::desenhar(fundoTela(), Fonte::R12, nome, NOME_X, cy - 7, corTexto());
+        seletor::desenharEm(ICONE_X - 1, cy, i == foco && !naJanela, corFundo());
+    };
+    auto tudo = [&] {
+        limparTela();
+        titulo(tit);
+        for (int i = topo; i < topo + VIS && i < apps::quantidade(); i++) linha(i);
+    };
+    tudo();
     for (;;) {
-        novaLista();
-        for (int i = 0; i < apps::quantidade(); i++) add(apps::nome(i));
-        const int e = lista(tit, r);
-        if (e < 0) return;
-        if (telaApp(e) && r.foco >= apps::quantidade()) r.foco = 0;
-        if (g_sair) return;
+        teclado::Evento ev;
+        if (!esperar(ev)) return;
+        const int total = apps::quantidade();
+        const Tecla k = ev.tecla;
+        if (jz != Zona::Lista) {
+            const RJanela rj = janelaTecla(jz, ev, tudo);
+            if (rj == RJanela::Sair) return;
+            if (rj == RJanela::Tela) { naJanela = false; foco = k == Tecla::Tab ? 0 : voltarPara; topo = foco < topo ? foco : topo; tudo(); }
+            continue;
+        }
+        if (voltar(ev)) return;
+        if (total == 0) continue;
+        if ((k == Tecla::Cima && foco == 0) || (k == Tecla::Tab && foco == total - 1)) {
+            voltarPara = foco;
+            naJanela = true;
+            linha(foco);
+            janelaEntrar(jz);
+            continue;
+        }
+        if (k == Tecla::Enter) {
+            if (telaApp(foco) && foco >= apps::quantidade()) foco = topo = 0;
+            if (g_sair) return;
+            if (topo + VIS > apps::quantidade()) topo = apps::quantidade() > VIS ? apps::quantidade() - VIS : 0;
+            tudo();
+            continue;
+        }
+        int novo = foco;
+        if (k == Tecla::Baixo || k == Tecla::Tab) novo = foco + 1 < total ? foco + 1 : foco;
+        else if (k == Tecla::Cima) novo = foco - 1;
+        if (novo == foco) continue;
+        const int velho = foco, topoAntes = topo;
+        foco = novo;
+        if (foco < topo) topo = foco;
+        if (foco >= topo + VIS) topo = foco - VIS + 1;
+        if (topo != topoAntes) tudo();
+        else { linha(velho); linha(foco); }
     }
 }
 
@@ -1781,7 +2375,7 @@ void itemSom(const char* tit) {
     barraValor(tit, config::aparelho().volume, 0, [](uint8_t v) {
         hal::volume(v);
         hal::bip();
-    });
+    }, cf_som);
 }
 
 // ==========================================================================================
@@ -1831,7 +2425,7 @@ void itemTela(const char* tit) {
         int iSenha = linhasSenha();
         int e = lista(tit, r);
         if (e < 0) return;
-        if (e == 0) barraValor(brilho, a.brilho, 10, [](uint8_t v) { sistema::definirBrilho(v * 255 / 100); });
+        if (e == 0) barraValor(brilho, a.brilho, 10, [](uint8_t v) { sistema::definirBrilho(v * 255 / 100); }, ps_brilho);
         else if (e == 1) escolherTempo(apagar, APAGAR, a.apagarTelaSeg);
         else if (e == 2) escolherTempo(bloquear, BLOQUEAR, a.bloquearSeg);
         else acaoSenha(e - iSenha);
@@ -2363,7 +2957,7 @@ const char* nomeItem(int i) {
         case WIFI: return "Wi-Fi";
         case PERS: return L("Personalizar", "Personalize", "Personalizar");
         case BATERIA: return L("Bateria", "Battery", "Batería");
-        case APPS: return L("Aplicativos", "Apps", "Aplicaciones");
+        case APPS: return L("Apps", "Apps", "Apps");
         case DATA: return L("Data e hora", "Date and time", "Fecha y hora");
         case IDIOMA: return L("Região e idioma", "Region and language", "Región e idioma");
         case ACESS: return L("Acessibilidade", "Accessibility", "Accesibilidad");

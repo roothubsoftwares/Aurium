@@ -1,6 +1,8 @@
 #include "barra.h"
+#include "../core/bateria.h"
 
 #include <Arduino.h>
+#include <math.h>
 #include <M5GFX.h>
 #include "../core/apps.h"
 #include "../core/config.h"
@@ -94,9 +96,26 @@ Estado lerEstado() {
     return e;
 }
 
-bool corEscura(uint16_t c) {
-    int r = (c >> 11) << 3, g = ((c >> 5) & 0x3F) << 2, b = (c & 0x1F) << 3;
-    return (r * 299 + g * 587 + b * 114) / 1000 < 128;
+// Luminância relativa (WCAG), em milésimos, de uma cor RGB565.
+int luminancia(uint16_t c) {
+    auto canal = [](int v) {  // 0..255 → linear, em milésimos
+        const float s = v / 255.0f;
+        return (int)(1000 * (s <= 0.04045f ? s / 12.92f : powf((s + 0.055f) / 1.055f, 2.4f)));
+    };
+    const int r = canal(((c >> 11) & 0x1F) * 255 / 31), g = canal(((c >> 5) & 0x3F) * 255 / 63), b = canal((c & 0x1F) * 255 / 31);
+    return (2126 * r + 7152 * g + 722 * b) / 10000;
+}
+
+// Contraste WCAG entre duas cores, x100 (100 = nenhum, 2100 = preto com branco).
+int contraste(uint16_t a, uint16_t b) {
+    int la = luminancia(a), lb = luminancia(b);
+    if (la < lb) { const int t = la; la = lb; lb = t; }
+    return (la + 50) * 100 / (lb + 50);
+}
+
+// Texto e ícones da barra: o branco ou o preto, o que contrastar mais com a cor da barra.
+uint16_t corDaFrente(uint16_t fundo) {
+    return contraste(cor::BRANCO, fundo) >= contraste(cor::PRETO, fundo) ? cor::BRANCO : cor::PRETO;
 }
 
 // Escreve o texto terminando em xFim, centrado na altura. Devolve onde ele começa.
@@ -137,7 +156,7 @@ void desenharEstado(const Estado& e) {
         return;
     }
     const uint16_t fundo = e.corBarra;
-    const uint16_t corT = corEscura(fundo) ? cor::BRANCO : cor::PRETO;
+    const uint16_t corT = corDaFrente(fundo);
     s.fillScreen(fundo);
     s.setTextDatum(top_left);
 
@@ -174,8 +193,11 @@ void desenharEstado(const Estado& e) {
     const int pct = e.bateria < 0 ? 0 : (e.bateria > 100 ? 100 : e.bateria);
     const uint16_t cb = corBateria(pct);
     const int bx = x - 2 - BAT_W;
-    s.fillRect(bx + BAT_W, BAT_Y + 3, 2, 5, cb);  // pino
-    s.drawRect(bx, BAT_Y, BAT_W, BAT_H, cb);
+    // Contorno e pino na cor da carga; se ela some na cor da barra (ex.: verde numa barra
+    // verde), ficam na cor do texto da barra.
+    const uint16_t cc = contraste(cb, fundo) < 200 ? corT : cb;
+    s.fillRect(bx + BAT_W, BAT_Y + 3, 2, 5, cc);  // pino
+    s.drawRect(bx, BAT_Y, BAT_W, BAT_H, cc);
     s.fillRect(bx + 1, BAT_Y + 1, BAT_W - 2, BAT_H - 2, cor::BRANCO);
     const int carga = ((BAT_W - 4) * pct + 50) / 100;
     if (carga > 0) s.fillRect(bx + 2, BAT_Y + 2, carga, BAT_H - 4, cb);
@@ -240,7 +262,10 @@ void definirJanela(bool sim) {
     atualizar();
 }
 
-void definirAppNaTela(const char* id) { strlcpy(g_naTela, id ? id : "", sizeof(g_naTela)); }
+void definirAppNaTela(const char* id) {
+    strlcpy(g_naTela, id ? id : "", sizeof(g_naTela));
+    bateria::definirApp(id);
+}
 
 int quantidadeAbertos() { return g_nAbertos; }
 const char* aberto(int i) { return i >= 0 && i < g_nAbertos ? g_abertos[i] : ""; }

@@ -272,6 +272,13 @@ bool g_fin = false;         // FIN do quadro atual
 
 // Vendo um PC: o JPEG recebido.
 constexpr size_t QUADRO_MAX = 32 * 1024;
+// Sessão só de teclado e mouse: ida e volta do 'P' (qualidade da conexão).
+constexpr uint32_t ECO_MS = 2000;
+bool g_soEntrada = false;
+bool g_ecoPendente = false;
+uint32_t g_ecoEm = 0;
+int g_ping = -1;
+
 uint8_t* g_jpg = nullptr;
 size_t g_jpgTam = 0;
 bool g_jpgPronto = false;   // chegou inteiro e falta desenhar
@@ -430,6 +437,7 @@ bool conectar() {
     g_tls->setTimeout(6);
     Serial.printf("[remote] conectando em %s:%u%s...\n", g_host, g_porta, g_semTls ? " (SEM TLS: teste)" : "");
     if (!g_tls->connect(g_host, g_porta)) { falhar("servidor inacessivel"); return false; }
+    g_tls->setNoDelay(true);  // as entradas são pacotes pequenos: não espera juntar
 
     uint8_t chave[16];
     for (int i = 0; i < 16; i++) chave[i] = esp_random();
@@ -514,7 +522,7 @@ bool mandarFaixa(int y, int h, const uint16_t* px, size_t n) {
     const bool usarRle = rle < cru;
     const size_t dados = usarRle ? rle : cru;
     const uint8_t opcode = g_mensagemAberta ? 0x0 : 0x2;
-    uint8_t cab[10];
+    uint8_t cab[16];  // 'I' (5 bytes, só na primeira) + 'S' (6)
     int c = 0;
     if (g_mandarInfo) {
         auto& t = hal::tela();
@@ -609,8 +617,8 @@ void tratarTexto(const char* s) {
         if (!strcmp(d["papel"] | "", "controla")) {
             // Este aparelho vai ver o PC.
             if (g_estado != Estado::Pedindo) { mandarTexto("{\"t\":\"fim\"}"); return; }
-            g_jpg = (uint8_t*)malloc(QUADRO_MAX);
-            if (!g_jpg) {
+            g_jpg = g_soEntrada ? nullptr : (uint8_t*)malloc(QUADRO_MAX);
+            if (!g_jpg && !g_soEntrada) {
                 Serial.println("[remote] sem RAM para o quadro; encerrando");
                 strlcpy(g_resultado, "sem_ram", sizeof(g_resultado));
                 g_estado = Estado::Pronto;
@@ -621,7 +629,13 @@ void tratarTexto(const char* s) {
             g_jpgPronto = false;
             g_resultado[0] = 0;
             g_estado = Estado::Vendo;
-            Serial.printf("[remote] vendo o PC %s (%s)\n", g_comId, g_comNome);
+            g_ping = -1;
+            g_ecoPendente = false;
+            g_ecoEm = millis() - ECO_MS;
+            const uint8_t modo[2] = {'E', (uint8_t)g_soEntrada};
+            Parte pm{modo, 2};
+            if (!mandarQuadro(0x2, true, &pm, 1)) { falhar("falha no envio"); return; }
+            Serial.printf("[remote] %s o PC %s (%s)\n", g_soEntrada ? "teclado e mouse para" : "vendo", g_comId, g_comNome);
             memoria::imprimir("remote vendo");
             return;
         }
@@ -655,6 +669,15 @@ void tratarTexto(const char* s) {
 }
 
 void tratarBinario(const uint8_t* p, size_t n) {
+    if (g_estado == Estado::Vendo && g_soEntrada && n == 5 && p[0] == 'P') {
+        uint32_t quando;
+        memcpy(&quando, p + 1, 4);
+        if (!g_ecoPendente || quando != g_ecoEm) return;  // resposta velha
+        g_ecoPendente = false;
+        const int ms = (int)(millis() - quando);
+        g_ping = g_ping < 0 ? ms : (g_ping * 2 + ms) / 3;
+        return;
+    }
     if (g_estado != Estado::EmSessao) return;
     for (size_t i = 0; i < n;) {
         if (p[i] == 'K' && i + 4 <= n) { teclado::remota(p[i + 1], p[i + 2], p[i + 3] != 0); i += 4; }
@@ -1078,7 +1101,7 @@ void encerrarSessao() {
     mandarTexto("{\"t\":\"fim\"}");
 }
 
-bool pedir(const char* id9) {
+bool pedir(const char* id9, bool soEntrada) {
     if (g_estado != Estado::Pronto || !g_tls || strlen(id9) != 9) return false;
     JsonDocument d;
     d["t"] = "pedir";
@@ -1087,12 +1110,39 @@ bool pedir(const char* id9) {
     strlcpy(g_comId, id9, sizeof(g_comId));
     g_comNome[0] = 0;
     if (!mandarJson(d)) { falhar("falha no envio"); return false; }
+    g_soEntrada = soEntrada;
     g_estado = Estado::Pedindo;
     Serial.printf("[remote] pedindo acesso a %s\n", id9);
     return true;
 }
 
 const char* resultadoPedido() { return g_resultado; }
+
+bool soEntrada() { return g_soEntrada; }
+int pingMs() { return g_ping; }
+
+Conexao conexao() {
+    const int espera = g_ecoPendente ? (int)(millis() - g_ecoEm) : 0;
+    if (espera > 5000) return Conexao::SemResposta;
+    if (g_ping < 0) return Conexao::Medindo;
+    const int v = espera > g_ping ? espera : g_ping;  // o que ainda não voltou também conta
+    // Pelo servidor, numa rede boa, já são ~300 ms (medido em 2026-12-21: ele fica longe).
+    return v < 500 ? Conexao::Estavel : v < 1000 ? Conexao::Instavel : Conexao::Ruim;
+}
+
+// Também roda com o app minimizado: o PC sabe que o aparelho continua ali.
+static void ecoar() {
+    if (g_estado != Estado::Vendo || !g_soEntrada || millis() - g_ecoEm < ECO_MS) return;
+    if (g_ecoPendente) {
+        if (millis() - g_ecoEm < 10000) return;  // ainda espera a resposta
+        g_ping = 5000;                           // perdida: "ruim" até voltar uma boa
+    }
+    g_ecoEm = millis();
+    g_ecoPendente = true;
+    uint8_t m[5] = {'P'};
+    memcpy(m + 1, &g_ecoEm, 4);
+    mandarEntrada(m, 5);
+}
 
 bool quadro(const uint8_t*& jpg, size_t& n) {
     if (g_estado != Estado::Vendo || !g_jpgPronto) return false;
@@ -1213,6 +1263,10 @@ void quem() {
 
 void atualizar() {
     atualizarLocal();
+    // Como teclado e mouse, o rádio não cochila entre os pacotes (atrasaria o ponteiro).
+    static bool acordado = false;
+    const bool quer = g_estado == Estado::Vendo && g_soEntrada;
+    if (quer != acordado) { acordado = quer; WiFi.setSleep(!quer); }
     if (wifi::estado() == wifi::Estado::Conectado) avisarNaRede();
     if (g_link != Link::Servidor) return;  // durante a sessão local, o servidor espera
     const bool querConectado = g_ligado || g_estado == Estado::EmSessao || g_estado == Estado::Vendo;
@@ -1235,6 +1289,7 @@ void atualizar() {
     receber();
     if (!g_tls) return;
     if (g_estado == Estado::EmSessao && g_buf) transmitir();
+    if (g_tls) ecoar();
     if (!g_tls) return;
     if (!g_mensagemAberta && millis() - g_ultimoEnvio > PING_MS) mandarTexto("ping");
 }
@@ -1269,6 +1324,7 @@ void imprimirEstado() {
     Serial.printf("remote: %s, ID %s, servidor %s:%u%s", NOMES[(int)g_estado], f, g_host, g_porta, g_semTls ? " sem TLS" : "");
     if (g_estado == Estado::Pedido) Serial.printf(", pedido de %s (%s)", g_pedidoDe, g_pedidoNome);
     if (g_estado == Estado::EmSessao) Serial.printf(", com %s (%s)", g_comId, g_comNome);
+    if (g_estado == Estado::Vendo) Serial.printf(", %s %s, ida e volta %d ms", g_soEntrada ? "teclado e mouse para" : "vendo", g_comId, g_ping);
     if (g_erro[0]) Serial.printf(", ultimo erro: %s", g_erro);
     Serial.println();
 }

@@ -35,11 +35,11 @@ const char* L(const char* pt, const char* en, const char* es) {
     }
 }
 
-// --- Cores (protótipo de 2026-12-21): fundo #007394, caminho #0FCBFF, o resto do Ubuntu --
+// --- Cores (protótipo de 2026-12-21): fundo #000000, caminho #0FCBFF, o resto do Ubuntu --
 constexpr uint16_t rgb(uint32_t c) {
     return (uint16_t)((((c >> 19) & 0x1F) << 11) | (((c >> 10) & 0x3F) << 5) | ((c >> 3) & 0x1F));
 }
-constexpr uint16_t COR_FUNDO = rgb(0x007394);
+constexpr uint16_t COR_FUNDO = rgb(0x000000);
 enum Cor : uint8_t { Branco, Verde, Azul, Vermelho, Amarelo, Cinza, Ciano, N_CORES };
 const uint16_t PALETA[N_CORES] = {rgb(0xFFFFFF), rgb(0x8AE234), rgb(0x0FCBFF), rgb(0xEF2929),
                                   rgb(0xFCE94F), rgb(0xD3D7CF), rgb(0x34E2E2)};

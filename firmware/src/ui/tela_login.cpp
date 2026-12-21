@@ -372,11 +372,12 @@ int executar() {
     }
 }
 
-Desbloqueio senhaDesbloqueio(int conta) {
+Desbloqueio senhaDesbloqueio(int conta, bool comFade) {
     Estado e;
     e.conta = conta;
     e.desbloqueio = true;
     desenharSenha(e);
+    if (comFade) sistema::esmaecer(true);
     sistema::limparBloqueio();
     for (;;) {
         sistema::tick();

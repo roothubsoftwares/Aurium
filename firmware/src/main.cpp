@@ -5,6 +5,7 @@
 // barra superior, área de trabalho (carrossel, grade e menu de energia) e o bloqueio pós-login (Opt + L ou
 // tela apagada), com desbloqueio pela seta ▲ e troca de perfil (Opt + Esc).
 
+#include "core/bateria.h"
 #include <Arduino.h>
 #include <SD.h>
 #include "core/drives.h"
@@ -100,6 +101,7 @@ void setup() {
     tela_boot::animar();
     idioma::carregarInstalados();  // idiomas de pacote (/system/lang/), antes do idioma salvo
     config::carregar();  // idioma e fuso do aparelho
+    bateria::iniciar();  // o registro da bateria (C:), antes do primeiro tick
     // Já durante a tela de carregamento (2026-12-19): se o Wi-Fi ficou ligado, começa a
     // conectar na rede salva ao alcance (9.2), e a procura de atualização (9.11) espera a
     // conexão numa tarefa à parte. O boot não espera nenhum dos dois.
@@ -151,6 +153,7 @@ void loop() {
         sistema::limparBloqueio();
         // O bloqueio abre por cima da tela em que a pessoa está e volta para ela.
         sistema::definirBloqueioNoLugar(tela_bloqueio::noLugar);
+        sistema::apagarParaEntrar();  // a área de trabalho entra com fade-in de 0,5 s
         bool trocar = tela_area::executar(conta) == tela_area::Saida::TrocarConta;
         sistema::definirBloqueioNoLugar(nullptr);
         if (!trocar && sistema::trocaPendente()) {

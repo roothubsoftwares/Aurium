@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <SD.h>
 #include "../core/drives.h"
+#include "../core/bateria.h"
 #include "esp_sleep.h"
 #include "../core/arquivos.h"
 #include "../core/idioma.h"
@@ -108,6 +109,7 @@ void telaFinal(idioma::T mensagem) {
 }
 
 void prepararParaDesligar() {
+    bateria::salvar();
     if (hal::sdMontado()) SD.end();
     Serial.println("[energia] SD fechado");
 }
