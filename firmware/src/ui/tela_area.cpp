@@ -834,6 +834,8 @@ void enterBarra(Estado& e) {
             abrirTerminal(e);
         else if (!strcmp(copia, "remote"))
             abrirRemote(e);
+        else if (!strcmp(copia, "instalador"))
+            abrirInstalador(e);
         else if (copia[0]) rodarLua(e, copia);
         return;
     }
