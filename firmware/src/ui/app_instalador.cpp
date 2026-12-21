@@ -1,6 +1,7 @@
 #include "app_instalador.h"
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <M5GFX.h>
 #include <SD.h>
 #include "../core/apps.h"
@@ -83,6 +84,8 @@ Tecla seta(const teclado::Evento& ev) {
     return Tecla::Nenhuma;
 }
 
+Pedido g_pedido = Pedido::Nenhum;
+
 // A próxima tecla. Falso quando a tela tem de sair (Opt + H, Opt + Q ou troca de conta).
 bool esperar(Tecla& k) {
     for (;;) {
@@ -93,7 +96,8 @@ bool esperar(Tecla& k) {
         while (teclado::proximo(ev)) {
             if (ev.tipo == Tipo::Atalho) {
                 if (ev.c == 'l') sistema::pedirBloqueio();
-                if (ev.c == 'h' || ev.c == 'q') return false;
+                if (ev.c == 'h') { g_pedido = Pedido::Minimizar; return false; }
+                if (ev.c == 'q') { g_pedido = Pedido::Fechar; return false; }
                 continue;
             }
             if (ev.tipo != Tipo::Tecla) continue;
@@ -101,6 +105,31 @@ bool esperar(Tecla& k) {
             if (k != Tecla::Nenhuma) return true;
         }
     }
+}
+
+// O foco subiu para o Minimizar e o Fechar da barra. true = voltou para a tela; false = a
+// tela tem de sair (g_pedido diz como, ou é o bloqueio).
+bool naBarra() {
+    bool fechar = false;
+    Tecla k;
+    for (;;) {
+        barra::Foco f;
+        f.item = fechar ? barra::Item::Fechar : barra::Item::Minimizar;
+        barra::definirFoco(f);
+        if (!esperar(k)) break;
+        if (k == Tecla::Esquerda) fechar = false;
+        else if (k == Tecla::Direita) fechar = true;
+        else if (k == Tecla::Tab && !fechar) fechar = true;
+        else if (k == Tecla::Tab || k == Tecla::Baixo || k == Tecla::Esc || k == Tecla::Del) {
+            barra::definirFoco({});
+            return true;
+        } else if (k == Tecla::Enter) {
+            g_pedido = fechar ? Pedido::Fechar : Pedido::Minimizar;
+            break;
+        }
+    }
+    barra::definirFoco({});
+    return false;
 }
 
 void limpar() {
@@ -194,13 +223,14 @@ void desenharPermissoes(const aup::Info& a) {
     if (corte) escrever(Fonte::R12, corte, PEDE_X, PEDE_Y + 14, corTexto(), PEDE_LARG);
 }
 
-enum class Foco { Disco, Instalar, Cancelar };
+enum class Foco { Disco, Instalar, Cancelar, Barra };
 
 // Pergunta se instala. noC entra com o disco sugerido e sai com o escolhido.
 bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool& noC) {
     const char* nome = a.nome[idioma::indice()];
     const bool podeTrocar = !a.instalado && drives::cMontado() && hal::sdMontado();
     const int cmp = a.instalado ? aup::compararVersoes(a.versao, a.versaoInstalada) : 1;
+    const Foco primeiro = podeTrocar ? Foco::Disco : Foco::Instalar;  // o de cima
     const char* acao = !a.instalado ? L("Instalar", "Install", "Instalar")
                        : cmp > 0    ? L("Atualizar", "Update", "Actualizar")
                        : cmp == 0   ? L("Reinstalar", "Reinstall", "Reinstalar")
@@ -252,9 +282,9 @@ bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool& noC) {
         switch (k) {
             case Tecla::Esc: case Tecla::Del: return false;
             case Tecla::Tab:
-                foco = foco == Foco::Instalar ? Foco::Cancelar : foco == Foco::Cancelar && podeTrocar ? Foco::Disco : Foco::Instalar;
+                foco = foco == Foco::Disco ? Foco::Instalar : foco == Foco::Instalar ? Foco::Cancelar : Foco::Barra;
                 break;
-            case Tecla::Cima: if (podeTrocar) foco = Foco::Disco; break;
+            case Tecla::Cima: foco = foco == Foco::Disco || !podeTrocar ? Foco::Barra : Foco::Disco; break;
             case Tecla::Baixo: if (foco == Foco::Disco) foco = Foco::Instalar; break;
             case Tecla::Esquerda: case Tecla::Direita:
                 if (foco == Foco::Disco) { noC = !noC; desenharDisco(); }
@@ -268,7 +298,14 @@ bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool& noC) {
                 break;
             default: break;
         }
-        if (foco != antes) { desenharDisco(); desenharBotoes(); }
+        if (foco == antes) continue;
+        desenharDisco();
+        desenharBotoes();
+        if (foco != Foco::Barra) continue;
+        if (!naBarra()) return false;
+        foco = primeiro;
+        desenharDisco();
+        desenharBotoes();
     }
     return false;
 }
@@ -343,9 +380,54 @@ void listar() {
     d.close();
 }
 
+// Minimizar (seção 7): state.json guarda o pacote em foco. Os abertos só listam apps com ele.
+void caminhoEstado(char* out, size_t tam, const char* arq) {
+    snprintf(out, tam, "/usuarios/%s/tmp/instalador%s", config::idConta(), arq);
+}
+
+void salvarEstado(const char* pacote) {
+    char c[96];
+    caminhoEstado(c, sizeof(c), "");
+    arquivos::criarPastas(c);
+    caminhoEstado(c, sizeof(c), "/state.json");
+    File f = drives::de(c).open(c, FILE_WRITE);
+    if (!f) { Serial.println("[instalador] nao gravou o estado"); return; }
+    JsonDocument doc;
+    doc["pacote"] = pacote;
+    serializeJson(doc, f);
+    f.close();
+    char resumo[64];
+    if (*pacote) strlcpy(resumo, pacote, sizeof(resumo));
+    else strlcpy(resumo, L("Nenhum pacote", "No packages", "Ningún paquete"), sizeof(resumo));
+    tarefas::registrar(config::idConta(), "instalador", resumo);
+}
+
+// O índice do pacote guardado, ou 0. O estado sai: a janela está aberta de novo.
+int lerEstado() {
+    char c[96];
+    caminhoEstado(c, sizeof(c), "/state.json");
+    int foco = 0;
+    if (drives::montado(c) && drives::existe(c)) {
+        File f = drives::de(c).open(c, FILE_READ);
+        JsonDocument doc;
+        if (f && !deserializeJson(doc, f)) {
+            const char* p = doc["pacote"] | "";
+            for (int i = 0; i < g_n; i++) if (!strcmp(g_nomes[i], p)) foco = i;
+        }
+        if (f) f.close();
+        caminhoEstado(c, sizeof(c), "");
+        arquivos::apagarRecursivo(c);
+    }
+    tarefas::remover(config::idConta(), "instalador");
+    return foco;
+}
+
 }  // namespace
 
+Pedido pedido() { return g_pedido; }
+
 bool abrir(fs::FS& fs, const char* arquivo) {
+    g_pedido = Pedido::Nenhum;
     const char* b = strrchr(arquivo, '/');
     char titulo[64];
     strlcpy(titulo, b ? b + 1 : arquivo, sizeof(titulo));
@@ -380,13 +462,15 @@ bool abrir(fs::FS& fs, const char* arquivo) {
 
 Saida executar() {
     int foco = 0, topo = 0;
+    bool barraEmFoco = false;
+    g_pedido = Pedido::Nenhum;
     const Fundo fd = Fundo::cor(corFundo());
     auto linha = [&](int i) {
         const int y = LISTA_Y + (i - topo) * PASSO;
         hal::tela().fillRect(0, y - 1, 240, 17, corFundo());
         if (i >= g_n) return;
         escrever(Fonte::R12, g_nomes[i], 20, y, corTexto(), 210);
-        if (i == foco) seletor::desenhar(20, y, Fonte::R12, true, corFundo());
+        if (i == foco && !barraEmFoco) seletor::desenhar(20, y, Fonte::R12, true, corFundo());
     };
     auto tudo = [&] {
         limpar();
@@ -402,22 +486,33 @@ Saida executar() {
         for (int i = topo; i < topo + VIS && g_n; i++) linha(i);
     };
     listar();
+    foco = lerEstado();
+    if (foco >= VIS) topo = foco - VIS + 1;
+    barra::definirJanela(true);
     tudo();
     Tecla k;
     while (esperar(k)) {
-        if (k == Tecla::Esc || k == Tecla::Del) return Saida::Fechar;
+        if (k == Tecla::Esc || k == Tecla::Del) break;
+        if (k == Tecla::Tab || (k == Tecla::Cima && foco == 0)) {  // sobe para o Minimizar
+            barraEmFoco = true;
+            linha(foco);
+            if (!naBarra()) break;
+            barraEmFoco = false;
+            linha(foco);
+            continue;
+        }
         if (!g_n) continue;
         if (k == Tecla::Enter || k == Tecla::Direita) {
             char c[96];
             snprintf(c, sizeof(c), "%s/%s", PASTA, g_nomes[foco]);
             abrir(SD, c);
-            if (sistema::bloqueioPendente()) break;
+            if (sistema::bloqueioPendente() || g_pedido != Pedido::Nenhum) break;
             tudo();
             continue;
         }
         const int antes = foco;
         if (k == Tecla::Cima && foco > 0) foco--;
-        if ((k == Tecla::Baixo || k == Tecla::Tab) && foco < g_n - 1) foco++;
+        if (k == Tecla::Baixo && foco < g_n - 1) foco++;
         if (foco == antes) continue;
         const int topoAntes = topo;
         if (foco < topo) topo = foco;
@@ -425,7 +520,12 @@ Saida executar() {
         if (topo != topoAntes) for (int i = topo; i < topo + VIS; i++) linha(i);
         else { linha(antes); linha(foco); }
     }
-    return sistema::bloqueioPendente() ? Saida::Bloquear : Saida::Fechar;
+    barra::definirFoco({});
+    barra::definirJanela(false);
+    const bool minimizar = g_pedido == Pedido::Minimizar;
+    if (minimizar || sistema::bloqueioPendente()) salvarEstado(g_n ? g_nomes[foco] : "");
+    if (sistema::bloqueioPendente()) return Saida::Bloquear;
+    return minimizar ? Saida::Minimizar : Saida::Fechar;
 }
 
 }  // namespace app_instalador

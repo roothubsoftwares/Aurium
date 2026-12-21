@@ -329,6 +329,9 @@ void guardarHistorico(const char* s) {
 
 // --- Desenho ------------------------------------------------------------------------------
 bool g_cursorAceso = true;
+bool g_sair = false;
+bool g_minimizar = false;  // o Instalador aberto pelo install foi minimizado: o Terminal vai junto
+
 // Foco (2026-12-21): na linha de comando ou nos botões da barra (Minimizar e Fechar). Fn + ▲
 // passa do comando mais antigo do histórico para o Minimizar.
 enum class Zona : uint8_t { Linha, Minimizar, Fechar };
@@ -801,9 +804,8 @@ void cmdInstall(int argc, char** argv) {
     char v[160], j[160];
     if (argc < 2) { erro("install", L("uso: install <arquivo.aup>", "usage: install <file.aup>", "uso: install <archivo.aup>")); return; }
     if (!resolver(argv[1], v, sizeof(v)) || tipoDe(v, j, sizeof(j)) != Tipo2::Arquivo) { erro("install", T_NAO_EXISTE(), argv[1]); return; }
-    barra::definirJanela(false);
     const bool ok = app_instalador::abrir(app_pastas::disco(j), app_pastas::caminhoNoDisco(j));
-    barra::definirJanela(true);
+    if (app_instalador::pedido() == app_instalador::Pedido::Minimizar) g_sair = g_minimizar = true;
     barra::desenhar();
     if (ok) g_out.println(L("instalado", "installed", "instalado"));
     else erro("install", L("não instalado", "not installed", "no instalado"));
@@ -866,7 +868,6 @@ int separar(char* s, char** argv) {
     return n;
 }
 
-bool g_sair = false;
 
 void rodar(const char* linhaOriginal) {
     char buf[MAX_ENTRADA + 1];
@@ -1098,7 +1099,7 @@ Saida executar() {
     g_in[0] = 0;
     g_posHist = -1;
     g_nHist = 0;
-    g_sair = false;
+    g_sair = g_minimizar = false;
     g_zona = Zona::Linha;
     char j[TAM_CAM];
     cam::documentos(j, sizeof(j));
@@ -1219,7 +1220,7 @@ Saida executar() {
                     break;
                 default: break;
             }
-            if (g_sair) { saida = Saida::Fechar; sair = true; }
+            if (g_sair) { saida = g_minimizar ? Saida::Minimizar : Saida::Fechar; sair = true; }
         }
         if (mudou && !sair) desenhar();
     }

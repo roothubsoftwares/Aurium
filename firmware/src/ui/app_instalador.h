@@ -6,7 +6,7 @@
 
 namespace app_instalador {
 
-enum class Saida { Fechar, Bloquear };
+enum class Saida { Fechar, Minimizar, Bloquear };
 
 // O app: a lista dos .aup de /instalar/ do cartão.
 Saida executar();
@@ -14,5 +14,10 @@ Saida executar();
 // Abre um pacote (pelo Arquivos ou pelo Terminal). Desenha por cima da tela; quem chamou
 // redesenha depois. true = instalou.
 bool abrir(fs::FS& fs, const char* arquivo);
+
+// Como a pessoa saiu do último abrir(): por Minimizar ou Fechar (barra, Opt + H, Opt + Q)?
+// Quem abriu por cima da própria janela (Arquivos, Terminal) se minimiza junto.
+enum class Pedido { Nenhum, Minimizar, Fechar };
+Pedido pedido();
 
 }  // namespace app_instalador

@@ -52,6 +52,7 @@ char g_conta[24] = "";
 uint32_t g_inicioCb = 0;
 bool g_pedirFechar = false;
 bool g_redesenhar = false;
+bool g_digitando = false;  // ui.digitar(true): ; . , / escrevem em vez de serem setas
 
 bool escuro() { return config::conta().temaEscuro; }
 uint16_t corFundo() { return escuro() ? 0x3186 : 0xE73C; }
@@ -322,6 +323,8 @@ int ui_popup(lua_State* l) {
 // API: sys
 // ==========================================================================================
 
+int ui_digitar(lua_State* l) { g_digitando = lua_toboolean(l, 1); return 0; }
+
 int sys_millis(lua_State* l) { lua_pushinteger(l, (lua_Integer)(millis() & 0x7FFFFFFF)); return 1; }
 
 // sys.hora() -> hora, minuto, acertada
@@ -490,6 +493,7 @@ void montarAmbiente() {
         {"limpar", ui_limpar}, {"texto", ui_texto}, {"largura_texto", ui_largura_texto},
         {"altura_texto", ui_altura_texto}, {"retangulo", ui_retangulo}, {"circulo", ui_circulo},
         {"linha", ui_linha}, {"triangulo", ui_triangulo}, {"cor", ui_cor}, {"popup", ui_popup},
+        {"digitar", ui_digitar},
         {nullptr, nullptr}};
     luaL_newlib(L, UI);
     lua_pushinteger(L, LARGURA); lua_setfield(L, -2, "LARGURA");
@@ -605,10 +609,48 @@ void mostrarErro() {
     popup::mostrar(popup::Categoria::Erro, g_nome, g_erro);
 }
 
+// Fora de um campo de texto (ui.digitar), ; . , / são as setas, com ou sem o Fn (seção 5).
+Tecla teclaDe(const teclado::Evento& ev) {
+    if (ev.tecla != Tecla::Caractere || g_digitando) return ev.tecla;
+    switch (ev.c) {
+        case ';': case ':': return Tecla::Cima;
+        case '.': case '>': return Tecla::Baixo;
+        case ',': case '<': return Tecla::Esquerda;
+        case '/': case '?': return Tecla::Direita;
+    }
+    return ev.tecla;
+}
+
+// Todo app tem Minimizar e Fechar na barra (2026-12-21). ↑ e Tab levam até eles quando o
+// on_key() do app não devolve true ("usei esta tecla").
+bool g_naBarra = false, g_focoFechar = false;
+
+void focarBarra(bool sim) {
+    g_naBarra = sim;
+    if (!sim) g_focoFechar = false;
+    barra::Foco f;
+    if (sim) f.item = g_focoFechar ? barra::Item::Fechar : barra::Item::Minimizar;
+    barra::definirFoco(f);
+}
+
+// Uma tecla com o foco na barra. Devolve 'h' (minimizar), 'q' (fechar) ou 0.
+char teclaNaBarra(const teclado::Evento& ev) {
+    const Tecla t = ev.ehEsc() ? Tecla::Esc : teclaDe(ev);
+    if (t == Tecla::Enter) return g_focoFechar ? 'q' : 'h';
+    if (t == Tecla::Baixo || t == Tecla::Esc || t == Tecla::Del || (t == Tecla::Tab && g_focoFechar)) {
+        focarBarra(false);
+        return 0;
+    }
+    if (t == Tecla::Esquerda) g_focoFechar = false;
+    else if (t == Tecla::Direita || t == Tecla::Tab) g_focoFechar = true;
+    focarBarra(true);
+    return 0;
+}
+
 void empurrarTecla(const teclado::Evento& ev) {
     lua_createtable(L, 0, 5);
     const char* nome = "char";
-    switch (ev.tecla) {
+    switch (teclaDe(ev)) {
         case Tecla::Enter: nome = "enter"; break;
         case Tecla::Del: nome = "del"; break;
         case Tecla::Tab: nome = "tab"; break;
@@ -709,7 +751,7 @@ Saida executar(const char* id, int conta) {
     for (int i = 0; i < apps::quantidade(); i++)
         if (!strcmp(apps::app(i).id, id)) { strlcpy(g_nome, apps::nome(i), sizeof(g_nome)); assinado = apps::app(i).assinado; }
     g_usado = g_pico = 0;
-    g_pedirFechar = g_redesenhar = false;
+    g_pedirFechar = g_redesenhar = g_digitando = g_naBarra = g_focoFechar = false;
     memoria::imprimir("antes do app");
 
     // Apps não assinados só rodam no modo desenvolvedor (12.1 e 12.3).
@@ -764,6 +806,7 @@ Saida executar(const char* id, int conta) {
     }
     registrar("aberto: %u KB de %u KB", (unsigned)(g_usado / 1024), (unsigned)LIMITE_KB);
 
+    barra::definirJanela(true);
     telaInicial();
     // Volta da suspensão (com o estado) ou começa do zero.
     if (r == Res::Ok) {
@@ -810,6 +853,13 @@ Saida executar(const char* id, int conta) {
                 if (!tem) continue;
                 ev = outro;  // fechou o visor com outro atalho (ex.: Opt + H): trata agora
             }
+            if (g_naBarra && ev.tipo != teclado::Tipo::Atalho && !ev.alt) {
+                const char c = ev.tipo == teclado::Tipo::Tecla ? teclaNaBarra(ev) : 0;
+                if (!c) continue;
+                ev = {};  // o botão faz o mesmo que o atalho
+                ev.tipo = teclado::Tipo::Atalho;
+                ev.c = c;
+            }
             if (ev.tipo == teclado::Tipo::Atalho) {
                 // Opt + tecla é do sistema: o app não recebe (seção 5).
                 if (ev.c == 'h') { suspender(); saida = Saida::Suspendeu; acabou = true; }
@@ -824,8 +874,14 @@ Saida executar(const char* id, int conta) {
                 continue;
             }
             empurrarTecla(ev);
-            r = chamar("on_key", 1);
+            r = chamar("on_key", 1, 1);
+            bool usou = false;
+            if (r == Res::Ok) { usou = lua_toboolean(L, -1); lua_pop(L, 1); }
             if (r == Res::NaoExiste) r = Res::Ok;
+            const Tecla t = teclaDe(ev);
+            if (r == Res::Ok && !usou && !g_digitando && !g_pedirFechar && ev.tipo == teclado::Tipo::Tecla &&
+                (t == Tecla::Cima || t == Tecla::Tab))
+                focarBarra(true);
         }
         if (acabou) break;
         if (r == Res::Ok && temTick && millis() - ultimoTick >= TICK_MS) {
@@ -841,6 +897,8 @@ Saida executar(const char* id, int conta) {
         if (r == Res::Ok && g_pedirFechar) { fechar(); saida = Saida::Fechou; break; }
     }
 
+    barra::definirFoco({});
+    barra::definirJanela(false);
     if (r == Res::Memoria) {
         registrar("estourou a memoria: pico %u KB de %u KB", (unsigned)(g_pico / 1024), (unsigned)LIMITE_KB);
         telaAzul();

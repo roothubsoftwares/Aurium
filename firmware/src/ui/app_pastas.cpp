@@ -518,6 +518,8 @@ void emBreve(Estado& e, const char* titulo) {
     desenharTudo(e);
 }
 
+bool g_minimizar = false;  // o Instalador, aberto por cima, foi minimizado: a janela vai junto
+
 void abrirItem(Estado& e) {
     if (!g_n) return;
     const Item& it = g_itens[e.foco];
@@ -534,10 +536,9 @@ void abrirItem(Estado& e) {
         char c[160];
         if (strlen(e.caminho) + nNome + 2 > sizeof(c)) return;
         juntar(c, sizeof(c), e.caminho, it.nome);
-        barra::definirJanela(false);
         app_instalador::abrir(fsDe(c), real(c));
-        barra::definirJanela(true);
-        if (!sistema::bloqueioPendente()) desenharTudo(e);
+        g_minimizar = app_instalador::pedido() == app_instalador::Pedido::Minimizar;
+        if (!sistema::bloqueioPendente() && !g_minimizar) desenharTudo(e);
         return;
     }
     // PROVISÓRIO: os outros apps que abrem arquivos (Editor, Gravador) ainda não existem.
@@ -1571,6 +1572,7 @@ Saida executar(Inicio inicio) {
                         } else if (e.lixeira && t == Tecla::Direita) {
                         } else if (t == Tecla::Direita || enter) {
                             abrirItem(e);
+                            if (g_minimizar) { g_minimizar = false; saida = Saida::Minimizar; sair = true; }
                         } else if (t == Tecla::Esquerda || voltar) {
                             // No aparelho não há para onde voltar: Esc e Del fecham a janela.
                             if (!subir(e) && voltar) { saida = Saida::Fechar; sair = true; }

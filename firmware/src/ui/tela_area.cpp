@@ -505,6 +505,7 @@ void abrirConfiguracoes(Estado& e, int direto = -1) {
 // Roda um app em Lua e segue as trocas que ele pedir: Opt + Espaço (Visão de tarefas) e
 void abrirPastas(Estado& e, app_pastas::Inicio inicio);
 void abrirTerminal(Estado& e);
+void abrirInstalador(Estado& e);
 bool ehPastas(const char* id) { return !strcmp(id, "meu_m5") || !strcmp(id, "arquivos") || !strcmp(id, "lixeira"); }
 app_pastas::Inicio inicioDe(const char* id) {
     if (!strcmp(id, "meu_m5")) return app_pastas::Inicio::MeuM5;
@@ -536,6 +537,7 @@ void rodarLua(Estado& e, const char* primeiro) {
             }
             if (!strcmp(escolhido, "configuracoes")) { abrirConfiguracoes(e); return; }
             if (!strcmp(escolhido, "terminal")) { abrirTerminal(e); return; }
+            if (!strcmp(escolhido, "instalador")) { abrirInstalador(e); return; }
             strlcpy(atual, escolhido, sizeof(atual));
             continue;
         }
@@ -560,6 +562,8 @@ void abrirTarefas(Estado& e, bool rapida) {
             abrirConfiguracoes(e);
         else if (!strcmp(escolhido, "terminal"))
             abrirTerminal(e);
+        else if (!strcmp(escolhido, "instalador"))
+            abrirInstalador(e);
         else rodarLua(e, escolhido);
         return;
     }
