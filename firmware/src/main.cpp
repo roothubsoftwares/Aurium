@@ -11,6 +11,7 @@
 #include "core/ota.h"
 
 #include "core/arquivos.h"
+#include "core/aup.h"
 #include "core/config.h"
 #include "core/contas.h"
 #include "core/idioma.h"
@@ -43,6 +44,10 @@ void registrarBoot() {
     f.close();
 }
 }  // namespace
+
+// 10 KB em vez dos 8 KB do Arduino: as telas se chamam umas às outras (área de trabalho, pastas,
+// Instalador, pop-up), e com 8 KB sobrava pouco mais de 1 KB (medido em 2026-12-21).
+SET_LOOP_TASK_STACK_SIZE(10 * 1024);
 
 void setup() {
     // Espera curta pelo PC. NUNCA 0: no HWCDC do framework (Arduino 2.0.17) o contador de
@@ -89,6 +94,7 @@ void setup() {
     arquivos::prepararEstrutura();
     tela_boot::animar();
     arquivos::limparTmp();
+    aup::recuperar();  // uma instalação de app que a falta de energia interrompeu
     tela_boot::animar();
     if (sd) registrarBoot();
     tela_boot::animar();

@@ -38,6 +38,10 @@ Resultado conferir(const char* arquivo, const char* arqSig = nullptr, Manifesto*
 // Só o manifesto e a assinatura, sem ler o arquivo (para saber a versão sem esperar o hash).
 Resultado conferirManifesto(const char* arqSig, Manifesto* m);
 
+// O mesmo, com o conteúdo do .sig já na memória e terminado em 0 (a SIGNATURE de um .aup,
+// core/aup.h). O Ed25519 gasta uns 3 KB de pilha: numa tela funda, chamar de outra tarefa.
+Resultado conferirTexto(const char* sig, Manifesto* m);
+
 const char* texto(Resultado r);
 
 }  // namespace assinatura

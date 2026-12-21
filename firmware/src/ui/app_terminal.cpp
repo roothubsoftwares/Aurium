@@ -14,6 +14,7 @@
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
 #include "app_pastas.h"
+#include "app_instalador.h"
 #include "barra.h"
 #include "texto.h"
 
@@ -795,6 +796,19 @@ void cmdKill(int argc, char** argv) {
     erro("kill", L("não está aberto", "not running", "no está abierto"), argv[1]);
 }
 
+// Abre a tela do Instalador por cima do Terminal.
+void cmdInstall(int argc, char** argv) {
+    char v[160], j[160];
+    if (argc < 2) { erro("install", L("uso: install <arquivo.aup>", "usage: install <file.aup>", "uso: install <archivo.aup>")); return; }
+    if (!resolver(argv[1], v, sizeof(v)) || tipoDe(v, j, sizeof(j)) != Tipo2::Arquivo) { erro("install", T_NAO_EXISTE(), argv[1]); return; }
+    barra::definirJanela(false);
+    const bool ok = app_instalador::abrir(app_pastas::disco(j), app_pastas::caminhoNoDisco(j));
+    barra::definirJanela(true);
+    barra::desenhar();
+    if (ok) g_out.println(L("instalado", "installed", "instalado"));
+    else erro("install", L("não instalado", "not installed", "no instalado"));
+}
+
 void cmdApps() {
     for (int i = 0; i < apps::quantidade(); i++) {
         const auto& a = apps::app(i);
@@ -882,6 +896,7 @@ void rodar(const char* linhaOriginal) {
     else if (eh("ps") || eh("Get-Process") || eh("tasklist")) cmdPs();
     else if (eh("kill") || eh("Stop-Process") || eh("taskkill")) cmdKill(argc, argv);
     else if (eh("apps")) cmdApps();
+    else if (eh("install")) cmdInstall(argc, argv);
     else if (eh("whoami")) g_out.println(config::idConta());
     else if (eh("hostname")) { char h[24]; nomeHost(h, sizeof(h)); g_out.println(h); }
     else if (eh("uname")) {
@@ -890,7 +905,7 @@ void rodar(const char* linhaOriginal) {
     } else if (eh("help") || eh("ajuda") || eh("?")) cmdHelp();
     else if (eh("exit") || eh("logout")) g_sair = true;
     else if (eh("date")) { char d[] = "data"; shell::executar(d, g_out, shell::Origem::Tela); }
-    else if (eh("sudo") || eh("wifi") || eh("bt") || eh("ping") || eh("install") || eh("uninstall") ||
+    else if (eh("sudo") || eh("wifi") || eh("bt") || eh("ping") || eh("uninstall") ||
              eh("lua") || eh("nano") || eh("vi")) {
         g_out.attr = Amarelo;
         g_out.printf(L("%s: em breve\n", "%s: coming soon\n", "%s: próximamente\n"), c);

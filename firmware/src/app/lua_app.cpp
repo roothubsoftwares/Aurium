@@ -14,6 +14,7 @@ extern "C" {
 #include "lualib.h"
 }
 
+#include "../core/aup.h"
 #include "../core/apps.h"
 #include "../core/arquivos.h"
 #include "../core/config.h"
@@ -704,14 +705,16 @@ Saida executar(const char* id, int conta) {
     strlcpy(g_id, id, sizeof(g_id));
     strlcpy(g_conta, contas::conta(conta).id, sizeof(g_conta));
     strlcpy(g_nome, id, sizeof(g_nome));
+    bool assinado = false;
     for (int i = 0; i < apps::quantidade(); i++)
-        if (!strcmp(apps::app(i).id, id)) strlcpy(g_nome, apps::nome(i), sizeof(g_nome));
+        if (!strcmp(apps::app(i).id, id)) { strlcpy(g_nome, apps::nome(i), sizeof(g_nome)); assinado = apps::app(i).assinado; }
     g_usado = g_pico = 0;
     g_pedirFechar = g_redesenhar = false;
     memoria::imprimir("antes do app");
 
     // Apps não assinados só rodam no modo desenvolvedor (12.1 e 12.3).
-    if (!config::aparelho().modoDesenvolvedor) {
+    const bool dev = config::aparelho().modoDesenvolvedor;
+    if (!dev && !assinado) {
         popup::mostrar(popup::Categoria::Erro, g_nome,
                        idioma::atual() == idioma::Lingua::Pt ? "App não assinado: ligue o modo desenvolvedor."
                        : idioma::atual() == idioma::Lingua::Es ? "App sin firma: activa el modo desarrollador."
@@ -724,6 +727,17 @@ Saida executar(const char* id, int conta) {
     if (!codigo) {
         strlcpy(g_erro, "main.lua nao encontrado", sizeof(g_erro));
         mostrarErro();
+        return Saida::Erro;
+    }
+
+    // O código que vai rodar é o que foi assinado (7.1). No modo desenvolvedor pode mudar.
+    if (!dev && !aup::conteudoConfere(apps::disco(id), id, "main.lua", (const uint8_t*)codigo, n)) {
+        free(codigo);
+        Serial.printf("[app:%s] main.lua diferente do assinado: bloqueado\n", id);
+        popup::mostrar(popup::Categoria::Bloqueio, g_nome,
+                       idioma::atual() == idioma::Lingua::Pt ? "Os arquivos deste app foram alterados. Instale o app de novo."
+                       : idioma::atual() == idioma::Lingua::Es ? "Los archivos de esta app fueron alterados. Instala la app de nuevo."
+                                                               : "This app's files were changed. Install the app again.");
         return Saida::Erro;
     }
 

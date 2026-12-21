@@ -1039,7 +1039,7 @@ Regras comuns:
   - Caminhos: `~` = Documentos da conta; `/c` (C:) e `/d` (D:), também como `C:\` e `D:/`. Valem as regras de visibilidade e escrita da janela de pastas (`app_pastas::caminhos`); raízes, `/usuarios`, pastas das contas e as raízes dos Documentos não podem ser apagadas nem movidas.
   - Os comandos do shell da serial ficam em `core/shell.cpp` e servem os dois lados; os que só fazem sentido na serial (`arq-*`, `remote`) ficam em `shell_serial.cpp`.
   - Teclas: Enter executa, Tab completa, Fn + ← / → movem o cursor, **Fn + ▲ / ▼** andam pelo histórico (16 comandos) e, passando do mais antigo, sobem ao **_** e ao **X** da barra; **Fn + →** com a linha vazia vai direto ao **_** (← / → trocam, Enter aperta, ▼, Esc ou digitar voltam); Shift ou Ctrl + Fn + ▲ / ▼ rolam a tela; Ctrl + C, L, A, E, U; Opt + H minimiza (pasta e histórico em `/tmp/terminal/state.json` da conta), Opt + Q fecha, Opt + I mostra a ajuda.
-  - Ainda "em breve": `sudo`, `wifi`, `bt`, `ping`, `install`, `uninstall`, `lua`, scripts.
+  - Ainda "em breve": `sudo`, `wifi`, `bt`, `ping`, `uninstall`, `lua`, scripts.
 
 ### App Arquivos
 - Navega pelas pastas do SD; abre em `/documentos/` por padrão.
@@ -1047,6 +1047,15 @@ Regras comuns:
 - Operações: abrir, copiar, mover, renomear, excluir (com confirmação), nova pasta, propriedades (tamanho, data).
 - Abre cada tipo no app associado: `.txt` → Editor, `.wav` → Gravador, `.aup` → Instalador.
 - Pastas do sistema (`/system`, `/apps`, `/config`) ficam **ocultas ou somente leitura** para o usuário comum; aparecem no modo desenvolvedor. A NVS nunca aparece.
+
+### Instalador de Pacotes (2026-12-21; testado no aparelho, layout proposto, falta a aprovação)
+- Código: `core/aup.cpp` (conferir, instalar, recuperar) e `ui/app_instalador.cpp` (telas). Abre de três jeitos: o app Instalador (lista os `.aup` de `/instalar` do cartão), **Enter num `.aup`** nas pastas e `install <arquivo.aup>` no Terminal.
+- **Confirmação:** ícone de 36 px, nome, versão (e a instalada), autor, origem (verde "Assinado", vermelho "Não assinado"), as permissões, **Instalar em** (C: ou D:, ← / → trocam; o padrão é o cartão, e uma atualização fica no disco onde o app já está) e os botões Cancelar e Instalar (ou Atualizar, Reinstalar, Voltar versão). Os resultados saem em pop-ups.
+- **Só administrador instala.** [ABERTO: pedir a senha de um administrador ao usuário comum; perguntar sozinho quando aparecer um `.aup` em `/instalar`.]
+- **Sem assinatura**, só com o modo desenvolvedor ligado; com ele desligado, esses apps também somem da lista e não abrem. Um app assinado tem a assinatura conferida ao montar a lista e o `main.lua` ao abrir. [ABERTO: conferir os textos e as imagens ao carregar.]
+- A instalação extrai para `/apps/.<id>.novo`, confere de novo e só então troca; se cair no meio, o boot termina de arrumar (`aup::recuperar`).
+- **Pilha:** conferir o Ed25519 com a FAT gasta uns 6 KB e estourava a tarefa principal (o aparelho reiniciava). Roda numa tarefa própria de 12 KB, só enquanto dura, e a principal passou de 8 para **10 KB** (`SET_LOOP_TASK_STACK_SIZE`).
+- Teste (modo desenvolvedor): `aup conferir|instalar <arquivo do cartão> [c]` no shell da serial.
 
 ### Janela de pastas: Meu M5 e Arquivos (2026-12-19; lista nova de 2026-12-20, aprovada no aparelho)
 - **Uma janela só** para os dois apps: o **Meu M5** começa no aparelho (o cartão SD aparece como um disco) e o **Arquivos** (também **Opt + E**) começa nos **Documentos** da conta. Código: `firmware/src/ui/app_pastas.cpp`.

@@ -33,17 +33,11 @@ bool deHex(const char* s, size_t nHex, uint8_t* saida) {
     return true;
 }
 
-// Lê o .sig: manifesto (linha 1) e assinatura (linha 2). O manifesto fica em "linha".
-Resultado lerSig(const char* arqSig, char* linha, size_t* nLinha, uint8_t* sig) {
-    File f = SD.open(arqSig, FILE_READ);
-    if (!f) return Resultado::SemAssinatura;
-    char buf[MAX_MANIFESTO + TAM_SIG_HEX + 8];
-    const size_t n = f.read((uint8_t*)buf, sizeof(buf) - 1);
-    const bool sobrou = f.available() > 2;  // além de um "\n" ou "\r\n" final
-    f.close();
-    if (sobrou) return Resultado::FormatoInvalido;
-    buf[n] = 0;
-    char* quebra = strchr(buf, '\n');
+constexpr size_t MAX_SIG = MAX_MANIFESTO + TAM_SIG_HEX + 7;
+
+// Separa o .sig: manifesto (linha 1) e assinatura (linha 2). O manifesto fica em "linha".
+Resultado separarSig(const char* buf, char* linha, size_t* nLinha, uint8_t* sig) {
+    const char* quebra = strchr(buf, '\n');
     if (!quebra) return Resultado::FormatoInvalido;
     const size_t tam = quebra - buf;
     if (tam == 0 || tam > MAX_MANIFESTO) return Resultado::FormatoInvalido;
@@ -61,6 +55,18 @@ Resultado lerSig(const char* arqSig, char* linha, size_t* nLinha, uint8_t* sig) 
 
 Resultado conferirManifesto(const char* arqSig, Manifesto* m) {
     if (!hal::sdMontado()) return Resultado::ErroLeitura;
+    File f = SD.open(arqSig, FILE_READ);
+    if (!f) return Resultado::SemAssinatura;
+    char buf[MAX_SIG + 1];
+    const size_t n = f.read((uint8_t*)buf, MAX_SIG);
+    const bool sobrou = f.available() > 2;  // além de um "\n" ou "\r\n" final
+    f.close();
+    if (sobrou) return Resultado::FormatoInvalido;
+    buf[n] = 0;
+    return conferirTexto(buf, m);
+}
+
+Resultado conferirTexto(const char* buf, Manifesto* m) {
     static bool iniciado = false;
     if (!iniciado) iniciado = sodium_init() >= 0;
     if (!iniciado) return Resultado::ErroLeitura;
@@ -68,7 +74,7 @@ Resultado conferirManifesto(const char* arqSig, Manifesto* m) {
     char linha[MAX_MANIFESTO + 1];
     size_t nLinha = 0;
     uint8_t sig[64];
-    const Resultado r = lerSig(arqSig, linha, &nLinha, sig);
+    const Resultado r = separarSig(buf, linha, &nLinha, sig);
     if (r != Resultado::Ok) return r;
 
     // A assinatura vem antes de qualquer leitura do conteúdo do manifesto.

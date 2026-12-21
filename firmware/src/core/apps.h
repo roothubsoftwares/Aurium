@@ -16,11 +16,12 @@ struct App {
     const char* nome[3];     // pt, en, es
     uint16_t cor;            // cor do ícone provisório
     bool lua;                // app em Lua instalado em /apps/<id>/
+    bool assinado;           // app em Lua com assinatura válida: roda sem o modo desenvolvedor
     bool noC;                // o app em Lua está na memória interna (C:); senão, no cartão (D:)
 };
 
-// Relê os apps em Lua de /apps/. Por enquanto nenhum é assinado (12.1), então só
-// aparecem com o modo desenvolvedor ligado (12.3).
+// Relê os apps em Lua de /apps/. Os assinados (12.1) aparecem sempre; os outros, só com o
+// modo desenvolvedor ligado (12.3).
 void recarregar();
 
 // Ordena de novo (chamar depois de trocar o idioma).
@@ -29,6 +30,7 @@ void ordenar();
 int quantidade();
 const App& app(int i);
 const char* nome(int i);  // no idioma atual
+bool nativo(const char* id);   // o id é de um app do sistema?
 int procurar(const char* id);  // índice na lista, ou -1
 
 // Os arquivos de um app em Lua, no disco em que ele está (2026-12-21: C: ou cartão).

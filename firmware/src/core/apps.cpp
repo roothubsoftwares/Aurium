@@ -9,6 +9,7 @@
 #include "config.h"
 #include "idioma.h"
 #include "drives.h"
+#include "aup.h"
 
 namespace apps {
 
@@ -102,6 +103,8 @@ void lerDisco(fs::FS& fs, bool noC) {
         for (int i = 0; i < g_nLua; i++) repetido |= !strcmp(g_lua[i].id, gd.id);
         if (repetido) { Serial.printf("[apps] %s esta nos dois discos: vale o do C:\n", gd.id); continue; }
         if (!drives::existeEm(fs, (dir + "/manifest.json").c_str()) || !drives::existeEm(fs, (dir + "/main.lua").c_str())) continue;
+        const bool assinado = aup::appAssinado(fs, gd.id);
+        if (!assinado && !config::aparelho().modoDesenvolvedor) continue;
         File m = fs.open(dir + "/manifest.json");
         if (!m) continue;
         JsonDocument doc;
@@ -119,6 +122,7 @@ void lerDisco(fs::FS& fs, bool noC) {
         for (int l = 0; l < 3; l++) a.nome[l] = gd.nome[l];
         a.cor = corDeTexto(doc["cor"] | "", 0x528A);
         a.lua = true;
+        a.assinado = assinado;
         a.noC = noC;
         g_nLua++;
     }
@@ -129,10 +133,8 @@ void lerDisco(fs::FS& fs, bool noC) {
 
 void recarregar() {
     g_nLua = 0;
-    if (config::aparelho().modoDesenvolvedor) {
-        if (drives::cMontado()) lerDisco(drives::c(), true);
-        if (hal::sdMontado()) lerDisco(SD, false);  // sem o cartão, os apps dele não aparecem
-    }
+    if (drives::cMontado()) lerDisco(drives::c(), true);
+    if (hal::sdMontado()) lerDisco(SD, false);  // sem o cartão, os apps dele não aparecem
     g_n = N_NATIVOS + g_nLua;
     Serial.printf("[apps] %d nativo(s) + %d em Lua\n", N_NATIVOS, g_nLua);
     ordenar();
@@ -161,6 +163,12 @@ const App& app(int i) {
 }
 
 const char* nome(int i) { return app(i).nome[idioma::indice()]; }
+
+bool nativo(const char* id) {
+    for (const App& a : NATIVOS)
+        if (!strcmp(a.id, id)) return true;
+    return false;
+}
 
 int procurar(const char* id) {
     for (int i = 0; i < g_n; i++)

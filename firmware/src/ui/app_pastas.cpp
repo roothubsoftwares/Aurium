@@ -1,4 +1,5 @@
 #include "app_pastas.h"
+#include "app_instalador.h"
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -528,7 +529,18 @@ void abrirItem(Estado& e) {
         irPara(e, c, nullptr);
         return;
     }
-    // PROVISÓRIO: os apps que abrem arquivos (Editor, Gravador, Instalador) ainda não existem.
+    const size_t nNome = strlen(it.nome);
+    if (nNome > 4 && !strcasecmp(it.nome + nNome - 4, ".aup")) {  // pacote de app: o Instalador
+        char c[160];
+        if (strlen(e.caminho) + nNome + 2 > sizeof(c)) return;
+        juntar(c, sizeof(c), e.caminho, it.nome);
+        barra::definirJanela(false);
+        app_instalador::abrir(fsDe(c), real(c));
+        barra::definirJanela(true);
+        if (!sistema::bloqueioPendente()) desenharTudo(e);
+        return;
+    }
+    // PROVISÓRIO: os outros apps que abrem arquivos (Editor, Gravador) ainda não existem.
     char tit[64];
     strlcpy(tit, it.nome, sizeof(tit));
     popup::mostrar(popup::Categoria::Info, tit,

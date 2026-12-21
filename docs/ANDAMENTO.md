@@ -112,17 +112,19 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - Os wallpapers do SD não eram atualizados porque o boot comparava só o tamanho: agora compara o conteúdo.
 - Um `git stash` com um arquivo `.cdr` aberto apagou imagens não rastreadas de `img/` (recuperadas do stash, que continua lá como `stash@{0}`).
 - O Gadgetbridge só repassa notificações depois de liberar o "Acesso a notificações" no Android; a versão da Play Store não instala em Android recente (usar a F-Droid).
+- **Ed25519 na tarefa principal estoura a pilha** (2026-12-21): o aparelho reiniciava ao conferir um `.aup`. Conferências pesadas vão para uma tarefa própria (`emTarefa`, `core/aup.cpp`); a tarefa principal passou a ter 10 KB.
+- **Instalador de Pacotes** testado no aparelho com 18 pacotes (bons, adulterados, cortados, de outra chave): 14 a 57 ms para conferir, 0,4 s para instalar no cartão e 1,6 s no C:.
 
 ## O que ainda não existe
 
 **Núcleo**
 - Bluetooth no firmware principal (só existe nas provas de `poc/`), notificações e a lista do Opt + N, áudio e o serviço de música.
-- Assinatura Ed25519, índice assinado, instalação de `.aup`, Loja, Aurium Update de verdade (hoje só procura e mostra o ícone).
+- Assinatura Ed25519, índice assinado, Loja, Aurium Update de verdade (hoje só procura e mostra o ícone).
 - "Deseja salvar?" ao fechar um app, segurar Enter (menu de opções), serviços em segundo plano na Visão de tarefas.
 - Bloco fixo de RAM para o TLS e para o Bluetooth.
 
 **Apps nativos (seção 11)**
-- Arquivos e Meu M5 completos (a janela de pastas com Minimizar já existe; faltam as operações com arquivos), Lixeira, Editor de texto, Gravador, Gerenciador de tarefas, Instalador de Pacotes, Loja.
+- Arquivos e Meu M5 completos (a janela de pastas com Minimizar já existe; faltam as operações com arquivos), Lixeira, Editor de texto, Gravador, Gerenciador de tarefas, Loja.
 
 **Configurações**
 - Bluetooth, opções por app, Buscar agora, Gerenciador de tarefas, Armazenamento USB, foto da conta, Tamanho do texto (a escolha é salva, mas não muda a tela).

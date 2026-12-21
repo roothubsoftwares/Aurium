@@ -7,6 +7,7 @@
 #include "ota.h"
 #include "../hal/hal.h"
 #include "arquivos.h"
+#include "aup.h"
 #include "config.h"
 #include "contas.h"
 #include "relogio.h"
@@ -108,7 +109,7 @@ bool executar(char* linha, Print& out, Origem origem) {
     }
 
     if (!strcmp(linha, "help")) {
-        out.println("comandos: help ver free uptime df (os outros so com o modo desenvolvedor:) ls [pasta] cat <arquivo> data contas conta-criar conta-apagar sistema fabrica reboot");
+        out.println("comandos: help ver free uptime df (os outros so com o modo desenvolvedor:) ls [pasta] cat <arquivo> data contas conta-criar conta-apagar sistema aup fabrica reboot");
         if (origem == Origem::Serial)
             out.println("so na serial: arq-abrir arq-b64 arq-bin arq-fechar rm remote [on|off|aceitar|recusar|fim|pedir <id>|servidor host[:porta] [ws]|servidor padrao]");
     } else if (!strcmp(linha, "ver")) {
@@ -228,6 +229,22 @@ bool executar(char* linha, Print& out, Origem origem) {
         } else {
             out.println("uso: sistema [estado|instalar <arquivo>|anterior]");
         }
+    } else if (!strcmp(linha, "aup")) {
+        // Teste de desenvolvimento: "aup conferir|instalar <arquivo do cartão> [c]" (core/aup.h),
+        // sem a tela do Instalador.
+        char* op = proximoArg(arg);
+        char* arq = proximoArg(arg);
+        char* disco = proximoArg(arg);
+        if (!op || !arq) { out.println("uso: aup conferir|instalar <arquivo> [c]"); return true; }
+        aup::Info i;
+        aup::Resultado r = aup::conferir(SD, arq, i);
+        if (r == aup::Resultado::Ok) {
+            out.printf("aup: %s %s, %s, %u arquivo(s), %u bytes%s%s\n", i.id, i.versao,
+                       i.assinado ? (i.chaveTeste ? "assinado (teste)" : "assinado") : "NAO ASSINADO", (unsigned)i.arquivos,
+                       (unsigned)i.tamanho, i.instalado ? ", ja instalado: " : "", i.instalado ? i.versaoInstalada : "");
+            if (!strcmp(op, "instalar")) r = aup::instalar(SD, arq, i, i.instalado ? i.instaladoNoC : disco && !strcasecmp(disco, "c"));
+        }
+        out.printf("aup %s: %s\n", op, aup::texto(r));
     } else if (!strcmp(linha, "reboot")) {
         out.println("reiniciando...");
         out.flush();

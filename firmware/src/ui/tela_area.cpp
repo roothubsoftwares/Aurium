@@ -13,6 +13,7 @@
 #include "../app/lua_app.h"
 #include "app_configuracoes.h"
 #include "app_pastas.h"
+#include "app_instalador.h"
 #include "app_terminal.h"
 #include "app_remote.h"
 #include "barra.h"
@@ -587,6 +588,14 @@ void abrirPastas(Estado& e, app_pastas::Inicio inicio) {
     if (!g_bloquear) desenharTudo(e);
 }
 
+void abrirInstalador(Estado& e) {
+    barra::definirFoco({});
+    barra::definirAppNaTela("instalador");
+    g_bloquear = app_instalador::executar() == app_instalador::Saida::Bloquear;
+    barra::definirAppNaTela(nullptr);
+    if (!g_bloquear) desenharTudo(e);
+}
+
 void abrirApp(Estado& e, int app) {
     Serial.printf("[area] abrir %s\n", apps::app(app).id);
     if (!strcmp(apps::app(app).id, "configuracoes")) { abrirConfiguracoes(e); return; }
@@ -606,6 +615,7 @@ void abrirApp(Estado& e, int app) {
         return;
     }
     if (!strcmp(apps::app(app).id, "terminal")) { abrirTerminal(e); return; }
+    if (!strcmp(apps::app(app).id, "instalador")) { abrirInstalador(e); return; }
     if (apps::app(app).lua) {
         char id[24];
         strlcpy(id, apps::app(app).id, sizeof(id));
