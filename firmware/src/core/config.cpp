@@ -173,6 +173,32 @@ void entrarNaConta(const char* id) {
 
 Conta& conta() { return g_conta; }
 
+namespace {
+int casaNaArea(const char* id) {
+    for (int i = 0; i < g_conta.nArea; i++)
+        if (!strcmp(g_conta.area[i], id)) return i;
+    return -1;
+}
+}  // namespace
+
+bool naArea(const char* id) { return casaNaArea(id) >= 0; }
+
+bool porNaArea(const char* id) {
+    if (naArea(id)) return true;
+    if (g_conta.nArea >= Conta::MAX_AREA || g_conta.nArea >= CASAS_AREA) return false;
+    strlcpy(g_conta.area[g_conta.nArea++], id, sizeof(g_conta.area[0]));
+    salvarConta();
+    return true;
+}
+
+void tirarDaArea(const char* id) {
+    const int i = casaNaArea(id);
+    if (i < 0) return;
+    g_conta.nArea--;
+    memmove(g_conta.area[i], g_conta.area[i + 1], (g_conta.nArea - i) * sizeof(g_conta.area[0]));
+    salvarConta();
+}
+
 void salvarConta() {
     if (!g_idConta[0]) return;
     gravarConta(g_idConta, g_conta);

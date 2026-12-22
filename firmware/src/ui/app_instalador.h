@@ -1,6 +1,7 @@
 #pragma once
 // Instalador de Pacotes (CLAUDE.md, seções 11 e 12.2): mostra o que um .aup vai instalar
 // (nome, versão, autor, origem e permissões), pergunta o disco e instala (core/aup.h).
+// Também desinstala.
 
 #include <FS.h>
 #include "janela.h"
@@ -14,7 +15,20 @@ Saida executar();
 
 // Abre um pacote (pelo Arquivos ou pelo Terminal). Desenha por cima da tela; quem chamou
 // redesenha depois. true = instalou.
-bool abrir(fs::FS& fs, const char* arquivo);
+struct Combinado {  // o que a pessoa já aceitou na Loja: instala sem perguntar de novo
+    const char* id;
+    const char* versao;
+    uint8_t permissoes;
+    bool noC;
+};
+bool abrir(fs::FS& fs, const char* arquivo, const Combinado* c = nullptr);
+
+// "Onde você quer instalar?": C: ou D:, com o espaço livre e as permissões do app. Falso se
+// a pessoa desistiu.
+bool escolherDisco(const char* nome, uint8_t permissoes, bool& noC);
+
+// Desinstala para todas as contas, com as perguntas (administrador). true = saiu.
+bool desinstalar(const char* id, const char* nome);
 
 // "Internet, Bluetooth": os nomes das permissões (bit i = aup::PERMISSOES[i]).
 void listaPermissoes(uint8_t permissoes, char* out, size_t tam);

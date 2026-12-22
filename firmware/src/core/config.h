@@ -53,6 +53,12 @@ Aparelho& aparelho();
 // Carrega as preferências e aplica idioma e tema. nullptr = nenhuma (telas antes do login).
 void entrarNaConta(const char* idConta);
 Conta& conta();
+
+// Os apps na área de trabalho da conta aberta (cabem 8, mais o "+"). Já gravam.
+constexpr int CASAS_AREA = 8;
+bool naArea(const char* id);
+bool porNaArea(const char* id);  // falso se não cabe mais nenhum
+void tirarDaArea(const char* id);
 const char* idConta();  // "" antes do login
 void salvarConta();
 

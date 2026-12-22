@@ -3,14 +3,12 @@
 // um. O catálogo e os downloads são de core/loja.h; quem instala é o Instalador.
 
 #include <stddef.h>
-#include "fundo.h"
 
 namespace app_loja {
 
 enum class Saida { Fechar, Minimizar, Bloquear, AbrirApp };
 
-// 'fundoArea' é o wallpaper da área de trabalho, usado na grade. Em AbrirApp, 'app' recebe o
-// id do app que a pessoa mandou abrir.
-Saida executar(const Fundo& fundoArea, char* app, size_t tam);
+// Em AbrirApp, 'app' recebe o id do app que a pessoa mandou abrir.
+Saida executar(char* app, size_t tam);
 
 }  // namespace app_loja

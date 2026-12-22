@@ -22,6 +22,7 @@
 #include "../core/wifi.h"
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
+#include "app_instalador.h"
 #include "app_pastas.h"
 #include "barra.h"
 #include "fundo.h"
@@ -1920,39 +1921,6 @@ void definirNotificacoes(const char* id, bool ligadas) {
     if (f) { serializeJson(doc, f); f.close(); }
 }
 
-void desinstalarApp(const char* id, const char* nome) {
-    char tit[64];
-    snprintf(tit, sizeof(tit), L("Desinstalar %s?", "Uninstall %s?", "¿Desinstalar %s?"), nome);
-    if (popup::mostrar(popup::Categoria::Decisao, tit,
-                       L("O app será removido para todas as contas do aparelho.",
-                         "The app will be removed for every account on this device.",
-                         "La app se quitará para todas las cuentas del equipo."), true) != popup::Escolha::Sim)
-        return;
-    // Os dados do app ficam, a não ser que a pessoa peça (7.1).
-    const bool dados = popup::mostrar(popup::Categoria::Decisao, L("Dados do app", "App data", "Datos de la app"),
-                                      L("Apagar também os dados do app em todas as contas?",
-                                        "Also delete the app's data in every account?",
-                                        "¿Borrar también los datos de la app en todas las cuentas?")) == popup::Escolha::Sim;
-    char p[96];
-    snprintf(p, sizeof(p), "/apps/%s", id);
-    const bool ok = drives::apagarPasta(apps::disco(id), p);  // C: ou cartão
-    for (int i = 0; i < contas::quantidade(); i++) {
-        snprintf(p, sizeof(p), "/usuarios/%s/tmp/%s", contas::conta(i).id, id);
-        if (drives::montado(p) && drives::existe(p)) arquivos::apagarRecursivo(p);
-        if (dados) {
-            snprintf(p, sizeof(p), "/usuarios/%s/data/%s", contas::conta(i).id, id);
-            if (SD.exists(p)) arquivos::apagarRecursivo(p);
-        }
-    }
-    tarefas::remover(config::idConta(), id);
-    Serial.printf("[apps] %s desinstalado (%s)%s\n", id, ok ? "ok" : "com falha", dados ? " com os dados" : "");
-    apps::recarregar();
-    aviso(ok ? popup::Categoria::Sucesso : popup::Categoria::Erro, L("Desinstalar", "Uninstall", "Desinstalar"),
-          ok ? L("O app foi desinstalado.", "The app was uninstalled.", "La app se desinstaló.")
-             : L("Não foi possível apagar todos os arquivos do app.", "Some of the app's files could not be deleted.",
-                 "No se pudieron borrar todos los archivos de la app."));
-}
-
 // Devolve true se o app foi desinstalado (a lista tem de ser refeita).
 bool telaApp(int indice) {
     const apps::App ap = apps::app(indice);
@@ -1983,126 +1951,143 @@ bool telaApp(int indice) {
     bool notif = notificacoesLigadas(id);
     // Desinstalar: só administrador (9.13) e só os apps instalados (os nativos não saem).
     const bool podeDesinstalar = eu().admin && ap.lua;
-
-    constexpr int ICONE_X = 10, ICONE_Y = 33, NOME_X = 36, NOME_Y = 32, VERSAO_Y = 46;
-    constexpr int LIN_X = 10, LIN_Y0 = 64, LIN_PASSO = 15, BOT_Y = 116;
-    enum Foco { Local, Notif, Desinstalar, Buscar, Nada };  // Nada: na faixa da janela
-    // Local (2026-12-21): Enter na linha do armazenamento leva o app para o outro disco (só
-    // administrador, só apps em Lua e com os dois discos).
+    // Enter na linha do armazenamento leva o app para o outro disco (só administrador, só
+    // apps em Lua e com os dois discos).
     const bool podeMover = eu().admin && ap.lua && hal::sdMontado() && drives::cMontado();
-    Foco foco = podeMover ? Local : Notif, voltarPara = foco;
-    const Foco primeiro = foco;
+
+    // Layout (protótipo de 2026-12-21): tudo numa coluna mais alta que a tela. Com o foco nas
+    // ações, o conteúdo sobe ROLA px e as três aparecem; o ícone e o nome saem por cima.
+    constexpr int ICONE_X = 10, ICONE_Y = 33, NOME_X = 36, NOME_Y = 32, VERSAO_Y = 46;
+    constexpr int LIN_X = 10, LIN_Y0 = 64, LIN_PASSO = 15, ACAO_Y0 = 117, ROLA = 32, TOPO_Y = LINHA_Y + 1;
+    enum Foco { Local, Notif, Buscar, Area, Desinstalar, Nada };  // Nada: na faixa da janela
+    const Foco primeiro = podeMover ? Local : Notif, ultimo = podeDesinstalar ? Desinstalar : Area;
+    Foco foco = primeiro, voltarPara = foco;
+    int rola = 0;
     Zona jz = Zona::Lista;
     auto& t = hal::tela();
     const Fundo fd = fundoTela();
-    const char* tDesinst = L("Desinstalar", "Uninstall", "Desinstalar");
     const char* tBuscar = L("Buscar atualização", "Check for update", "Buscar actualización");
-    auto desenharLinha = [&](int l, const char* rot, const char* val, int chave) {
-        const int y = LIN_Y0 + l * LIN_PASSO;
+
+    auto linha = [&](int l, const char* rot, const char* val, int chave, bool emFoco) {
+        const int y = LIN_Y0 + l * LIN_PASSO - rola;
         t.fillRect(0, y - 1, 240, LIN_PASSO, corFundo());
         texto::desenhar(fd, Fonte::R12, rot, LIN_X, y, corTexto());
         if (chave >= 0) desenharChave(y + 7, chave);
         else texto::desenhar(fd, Fonte::R12, val, FIM_X, y, corTexto(), Alinha::Direita);
-        if ((l == 2 && foco == Notif) || (l == 0 && foco == Local)) seletor::desenhar(LIN_X, y, Fonte::R12, true, corFundo());
+        if (emFoco) seletor::desenhar(LIN_X, y, Fonte::R12, true, corFundo());
     };
-    auto desenharBotoes = [&] {
-        t.fillRect(0, BOT_Y - 2, 240, 135 - BOT_Y + 2, corFundo());
-        if (podeDesinstalar) {
-            texto::desenhar(fd, Fonte::M12, tDesinst, LIN_X, BOT_Y, 0xB800);  // #BA0000
-            if (foco == Desinstalar) seletor::desenhar(LIN_X, BOT_Y, Fonte::M12, true, corFundo());
-        }
-        texto::Caixa c = texto::desenhar(fd, Fonte::M12, tBuscar, FIM_X, BOT_Y, corDestaque(), Alinha::Direita);
-        if (foco == Buscar) seletor::desenhar(c.x, BOT_Y, Fonte::M12, true, corFundo());
-    };
-    char tamLocal[48];
-    auto armaz = [&] {
-        if (ap.lua) snprintf(tamLocal, sizeof(tamLocal), "%s (%s)", tamanho, ap.noC ? "C:" : "D:");
-        else strlcpy(tamLocal, tamanho, sizeof(tamLocal));
-        desenharLinha(0, L("Armazenamento", "Storage", "Almacenamiento"), tamLocal, -1);
+    auto acao = [&](Foco f, const char* rot, uint16_t cor) {
+        const int y = ACAO_Y0 + (f - Buscar) * LIN_PASSO - rola;
+        if (y > 120) return;  // não cabe inteira
+        t.fillRect(0, y - 1, 220, LIN_PASSO, corFundo());
+        texto::desenhar(fd, Fonte::M12, rot, LIN_X, y, cor);
+        if (foco == f) seletor::desenhar(LIN_X, y, Fonte::M12, true, corFundo());
     };
     auto desenharFoco = [&] {
-        armaz();
-        desenharLinha(2, L("Notificações", "Notifications", "Notificaciones"), "", notif);
-        desenharBotoes();
+        t.setClipRect(0, TOPO_Y, 240, 135 - TOPO_Y);
+        char local[48];
+        if (ap.lua) snprintf(local, sizeof(local), "%s (%s)", tamanho, ap.noC ? "C:" : "D:");
+        else strlcpy(local, tamanho, sizeof(local));
+        linha(0, L("Armazenamento", "Storage", "Almacenamiento"), local, -1, foco == Local);
+        linha(2, L("Notificações", "Notifications", "Notificaciones"), "", notif, foco == Notif);
+        acao(Buscar, tBuscar, corDestaque());
+        acao(Area, config::naArea(id) ? L("Remover da tela inicial", "Remove from home screen", "Quitar de inicio")
+                                      : L("Adicionar à tela inicial", "Add to home screen", "Añadir a inicio"), corDestaque());
+        if (podeDesinstalar) acao(Desinstalar, L("Desinstalar", "Uninstall", "Desinstalar"), janela::corVermelho());
+        t.clearClipRect();
+    };
+    auto conteudo = [&] {
+        t.setClipRect(0, TOPO_Y, 240, 135 - TOPO_Y);
+        t.fillRect(0, TOPO_Y, 240, 135 - TOPO_Y, corFundo());
+        if (!rola) {
+            const uint8_t* ic = icones_apps::lista(id);
+            if (ic) icone_alfa::desenhar(ic, ICONE_X, ICONE_Y, fd);
+            else t.fillRoundRect(ICONE_X, ICONE_Y, 20, 20, 4, ap.cor);
+            char b[64];
+            cortar(Fonte::M12, nome, b, sizeof(b), FIM_X - NOME_X);
+            texto::desenhar(fd, Fonte::M12, b, NOME_X, NOME_Y, corTexto());
+            snprintf(b, sizeof(b), "%s %s", L("Versão", "Version", "Versión"), versao);
+            texto::desenhar(fd, Fonte::R12, b, NOME_X, VERSAO_Y, corValor());
+            t.fillTriangle(222, 127, 228, 127, 225, 131, corTexto());  // ▼: há mais embaixo
+        }
+        linha(1, L("Uso de rede", "Network use", "Uso de red"), rede, -1, false);
+        t.clearClipRect();
+        desenharFoco();
     };
     auto tudo = [&] {
         limparTela();
         titulo(nome);
-        const uint8_t* ic = icones_apps::lista(id);
-        if (ic) icone_alfa::desenhar(ic, ICONE_X, ICONE_Y, fd);
-        else t.fillRoundRect(ICONE_X, ICONE_Y, 20, 20, 4, ap.cor);
-        char b[64];
-        cortar(Fonte::M12, nome, b, sizeof(b), FIM_X - NOME_X);
-        texto::desenhar(fd, Fonte::M12, b, NOME_X, NOME_Y, corTexto());
-        snprintf(b, sizeof(b), "%s %s", L("Versão:", "Version:", "Versión:"), versao);
-        texto::desenhar(fd, Fonte::R12, b, NOME_X, VERSAO_Y, corValor());
-        desenharLinha(1, L("Uso de rede", "Network use", "Uso de red"), rede, -1);
-        desenharFoco();
+        conteudo();
     };
     tudo();
     for (;;) {
         teclado::Evento ev;
         if (!esperar(ev)) return false;
         const Tecla k = ev.tecla;
-        const Foco antes = foco;
         if (jz != Zona::Lista) {
             const RJanela rj = janelaTecla(jz, ev, tudo);
             if (rj == RJanela::Sair) return false;
-            if (rj == RJanela::Tela) { foco = k == Tecla::Tab ? primeiro : voltarPara; desenharFoco(); }
-            continue;
-        }
-        if (voltar(ev)) return false;
-        auto paraJanela = [&] {
+            if (rj != RJanela::Tela) continue;
+            foco = k == Tecla::Tab ? primeiro : voltarPara;
+        } else if (voltar(ev)) {
+            return false;
+        } else if ((k == Tecla::Tab && foco == ultimo) || (k == Tecla::Cima && foco == primeiro)) {
             voltarPara = foco;
             foco = Nada;
             desenharFoco();
             janelaEntrar(jz);
-        };
-        if (k == Tecla::Tab && foco == Buscar) { paraJanela(); continue; }
-        if (k == Tecla::Cima && foco == primeiro) { paraJanela(); continue; }
-        if (k == Tecla::Tab && foco == Local) foco = Notif;
-        else if (k == Tecla::Baixo && foco == Local) foco = Notif;
-        else if (k == Tecla::Cima && foco == Notif) foco = Local;
-        else if (k == Tecla::Tab) foco = foco == Notif ? (podeDesinstalar ? Desinstalar : Buscar) : Buscar;
-        else if (k == Tecla::Baixo && foco == Notif) foco = podeDesinstalar ? Desinstalar : Buscar;
-        else if (k == Tecla::Cima && foco != Notif) foco = Notif;
-        else if (k == Tecla::Direita && foco == Desinstalar) foco = Buscar;
-        else if (k == Tecla::Esquerda && foco == Buscar && podeDesinstalar) foco = Desinstalar;
-        else if (k == Tecla::Enter) {
-            if (foco == Notif) { notif = !notif; definirNotificacoes(id, notif); }
-            else if (foco == Local) {
-                const bool paraC = !ap.noC;
-                if (popup::mostrar(popup::Categoria::Decisao, nome,
-                                   paraC ? L("Mover o app para a memória interna (C:)? Ele abre mesmo sem o cartão.",
-                                             "Move the app to internal storage (C:)? It opens even without the card.",
-                                             "¿Mover la app a la memoria interna (C:)? Se abre incluso sin la tarjeta.")
-                                         : L("Mover o app para o cartão SD (D:)? Sem o cartão, ele não aparece.",
-                                             "Move the app to the SD card (D:)? Without the card, it won't show up.",
-                                             "¿Mover la app a la tarjeta SD (D:)? Sin la tarjeta, no aparece.")) == popup::Escolha::Sim) {
-                    mensagem(nome, L("Movendo…", "Moving…", "Moviendo…"));
-                    if (!apps::mover(id, paraC))
-                        aviso(popup::Categoria::Erro, nome, L("Não foi possível mover (falta espaço?).", "Couldn't move (out of space?).",
-                                                              "No se pudo mover (¿falta espacio?)."));
-                    return true;  // a lista de apps mudou: volta para ela
-                }
+            continue;
+        } else if (k == Tecla::Tab || k == Tecla::Baixo) {
+            if (foco == ultimo) continue;
+            foco = (Foco)(foco + 1);
+        } else if (k == Tecla::Cima) {
+            foco = (Foco)(foco - 1);
+        } else if (k != Tecla::Enter) {
+            continue;
+        } else if (foco == Notif) {
+            notif = !notif;
+            definirNotificacoes(id, notif);
+        } else if (foco == Local) {
+            const bool paraC = !ap.noC;
+            if (popup::mostrar(popup::Categoria::Decisao, nome,
+                               paraC ? L("Mover o app para a memória interna (C:)? Ele abre mesmo sem o cartão.",
+                                         "Move the app to internal storage (C:)? It opens even without the card.",
+                                         "¿Mover la app a la memoria interna (C:)? Se abre incluso sin la tarjeta.")
+                                     : L("Mover o app para o cartão SD (D:)? Sem o cartão, ele não aparece.",
+                                         "Move the app to the SD card (D:)? Without the card, it won't show up.",
+                                         "¿Mover la app a la tarjeta SD (D:)? Sin la tarjeta, no aparece.")) == popup::Escolha::Sim) {
+                mensagem(nome, L("Movendo…", "Moving…", "Moviendo…"));
+                if (!apps::mover(id, paraC))
+                    aviso(popup::Categoria::Erro, nome, L("Não foi possível mover (falta espaço?).", "Couldn't move (out of space?).",
+                                                          "No se pudo mover (¿falta espacio?)."));
+                return true;  // a lista de apps mudou: volta para ela
+            }
+            if (g_sair) return false;
+            tudo();
+            continue;
+        } else if (foco == Area) {
+            if (config::naArea(id)) config::tirarDaArea(id);
+            else if (!config::porNaArea(id)) {
+                aviso(popup::Categoria::Erro, L("Tela inicial", "Home screen", "Inicio"),
+                      L("Não cabe mais nenhum app.", "There is no room for another app.", "No cabe ninguna app más."));
                 if (g_sair) return false;
                 tudo();
                 continue;
             }
-            else if (foco == Buscar) {
-                aviso(popup::Categoria::Info, tBuscar, idioma::tr(idioma::T::EmBreve));  // vem depois
-                if (g_sair) return false;
-                tudo();
-                continue;
-            } else {
-                desinstalarApp(id, nome);
-                if (g_sair) return true;
-                if (apps::procurar(id) < 0) return true;
-                tudo();
-                continue;
-            }
-        } else continue;
-        if (foco != antes || k == Tecla::Enter) desenharFoco();
+        } else if (foco == Buscar) {
+            aviso(popup::Categoria::Info, tBuscar, idioma::tr(idioma::T::EmBreve));  // vem depois
+            if (g_sair) return false;
+            tudo();
+            continue;
+        } else {
+            app_instalador::desinstalar(id, nome);
+            if (g_sair || apps::procurar(id) < 0) return true;
+            tudo();
+            continue;
+        }
+        const int novo = foco >= Buscar ? ROLA : 0;
+        if (novo != rola) { rola = novo; conteudo(); }
+        else desenharFoco();
     }
 }
 

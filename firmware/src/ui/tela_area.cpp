@@ -48,6 +48,7 @@ constexpr uint16_t COR_FOCO = 0x3186;  // #333333
 // com o gradiente escuro nas últimas 25 linhas (fundo.h). Grade de 4 colunas x 2 linhas
 // (ícones de 36 px), preenchida de cima para baixo, coluna por coluna; o "+" é o nono
 // ícone, fora da grade, embaixo à direita (protótipo de 2026-12-20).
+static_assert(config::CASAS_AREA == 8, "a grade tem 4 x 2 casas");
 constexpr int AREA_COLS = 4, AREA_LINHAS = 2, CASA_MAIS = AREA_COLS * AREA_LINHAS, AREA_CASAS = CASA_MAIS + 1;
 constexpr int AREA_CX[AREA_COLS + 1] = {35, 84, 133, 182, 214};  // o último é o do "+"
 constexpr int AREA_CY[AREA_LINHAS] = {45, 91};
@@ -468,11 +469,9 @@ void abrirGrade(Estado& e, bool adicionar) {
 }
 
 void adicionarNaArea(Estado& e, int app) {
-    config::Conta& c = config::conta();
     const char* id = apps::app(app).id;
-    for (int i = 0; i < c.nArea; i++)
-        if (!strcmp(c.area[i], id)) { irPara(e, Modo::Area); return; }  // já está
-    if (c.nArea >= config::Conta::MAX_AREA || c.nArea >= CASA_MAIS) {
+    if (config::naArea(id)) { irPara(e, Modo::Area); return; }
+    if (!config::porNaArea(id)) {
         popup::mostrar(popup::Categoria::Erro, L3("Área de trabalho", "Desktop", "Escritorio"),
                        L3("Não cabe mais nenhum app.", "There is no room for another app.",
                           "No cabe ninguna app más."));
@@ -480,8 +479,6 @@ void adicionarNaArea(Estado& e, int app) {
         desenharTudo(e);
         return;
     }
-    strlcpy(c.area[c.nArea++], id, sizeof(c.area[0]));
-    config::salvarConta();
     Serial.printf("[area] %s adicionado a area de trabalho\n", id);
     montarCasas(e);
     for (int k = 0; k < CASA_MAIS; k++)
@@ -621,10 +618,12 @@ void abrirLoja(Estado& e) {
     barra::definirFoco({});
     barra::definirAppNaTela("loja");
     char app[24] = "";
-    const app_loja::Saida s = app_loja::executar(e.fundo, app, sizeof(app));
+    const app_loja::Saida s = app_loja::executar(app, sizeof(app));
     g_bloquear = s == app_loja::Saida::Bloquear;
     barra::definirAppNaTela(nullptr);
     if (g_bloquear) return;
+    if (e.foco >= apps::quantidade()) e.foco = 0;  // um app pode ter saído
+    montarCasas(e);
     if (s == app_loja::Saida::AbrirApp) rodarLua(e, app);
     else desenharTudo(e);
 }

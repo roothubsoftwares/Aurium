@@ -41,10 +41,10 @@ bool ehAdmin() {
 
 // --- Confirmação ------------------------------------------------------------------------
 // [Layout proposto em 2026-12-21.] Ícone 36x36, nome, versão e autor, origem; as
-// permissões; o disco; Cancelar e Instalar.
+// permissões; Cancelar e Instalar. O disco é perguntado depois, numa tela própria.
 constexpr int ICONE_X = 10, ICONE_Y = 21, ICONE_T = 36, INFO_X = 54, FIM_X = 230;
 constexpr int NOME_Y = 18, VERSAO_Y = 32, ORIGEM_Y = 46, LINHA1_Y = 63;
-constexpr int PEDE_Y = 67, PEDE_X = 14, PEDE_LARG = 216, DISCO_Y = 97, BOTOES_Y = 116;
+constexpr int PEDE_Y = 67, PEDE_X = 10, PEDE_LARG = 220, DISCO_Y = 97, BOTOES_Y = 116;
 constexpr uint32_t MAX_ICONE = 32 * 1024;
 
 uint16_t corDoApp(const aup::Info& a) {
@@ -67,20 +67,20 @@ void desenharIcone(fs::FS& fs, const char* arquivo, const aup::Info& a) {
     if (!ok) t.fillRoundRect(ICONE_X, ICONE_Y, ICONE_T, ICONE_T, 6, corDoApp(a));
 }
 
-void textoPermissoes(const aup::Info& a, char* out, size_t tam) {
-    if (!a.permissoes) {
+void textoPermissoes(uint8_t permissoes, char* out, size_t tam) {
+    if (!permissoes) {
         strlcpy(out, L("Não pede nenhuma permissão.", "Asks for no permissions.", "No pide ningún permiso."), tam);
         return;
     }
     char nomes[128];
-    listaPermissoes(a.permissoes, nomes, sizeof(nomes));
+    listaPermissoes(permissoes, nomes, sizeof(nomes));
     snprintf(out, tam, "%s%s", L("Quer usar: ", "Wants to use: ", "Quiere usar: "), nomes);
 }
 
 // Quebra em até 2 linhas, por palavra.
-void desenharPermissoes(const aup::Info& a) {
+void desenharPermissoes(uint8_t permissoes, int y) {
     char s[160];
-    textoPermissoes(a, s, sizeof(s));
+    textoPermissoes(permissoes, s, sizeof(s));
     char* corte = nullptr;
     if (texto::largura(Fonte::R12, s) > PEDE_LARG) {
         for (char* p = s; (p = strchr(p, ' ')); p++) {
@@ -92,18 +92,29 @@ void desenharPermissoes(const aup::Info& a) {
         }
         if (corte) *corte++ = 0;
     }
-    escrever(Fonte::R12, s, PEDE_X, PEDE_Y, corTexto(), PEDE_LARG);
-    if (corte) escrever(Fonte::R12, corte, PEDE_X, PEDE_Y + 14, corTexto(), PEDE_LARG);
+    escrever(Fonte::R12, s, PEDE_X, y, corTexto(), PEDE_LARG);
+    if (corte) escrever(Fonte::R12, corte, PEDE_X, y + 14, corTexto(), PEDE_LARG);
 }
 
-enum class Foco { Disco, Instalar, Cancelar, Barra };
+const char* nomeDisco(bool noC) {
+    return noC ? L("Memória interna (C:)", "Internal storage (C:)", "Memoria interna (C:)")
+               : L("Cartão SD (D:)", "SD card (D:)", "Tarjeta SD (D:)");
+}
 
-// Pergunta se instala. noC entra com o disco sugerido e sai com o escolhido.
-bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool& noC) {
+void textoLivre(bool noC, char* out, size_t tam) {
+    const uint64_t b = noC ? drives::cTotal() - drives::cUsado() : SD.totalBytes() - SD.usedBytes();
+    const bool gb = b >= (1ULL << 30);
+    snprintf(out, tam, L("%.1f %s livres", "%.1f %s free", "%.1f %s libres"), b / (gb ? 1073741824.0 : 1048576.0), gb ? "GB" : "MB");
+    if (idioma::atual() != idioma::Lingua::En)
+        if (char* p = strchr(out, '.')) *p = ',';
+}
+
+enum class Foco { Instalar, Cancelar, Barra };
+
+// Pergunta se instala. O disco vem depois (escolherDisco), se houver dois.
+bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool noC, bool perguntaDisco) {
     const char* nome = a.nome[idioma::indice()];
-    const bool podeTrocar = !a.instalado && drives::cMontado() && hal::sdMontado();
     const int cmp = a.instalado ? aup::compararVersoes(a.versao, a.versaoInstalada) : 1;
-    const Foco primeiro = podeTrocar ? Foco::Disco : Foco::Instalar;  // o de cima
     const char* acao = !a.instalado ? L("Instalar", "Install", "Instalar")
                        : cmp > 0    ? L("Atualizar", "Update", "Actualizar")
                        : cmp == 0   ? L("Reinstalar", "Reinstall", "Reinstalar")
@@ -112,14 +123,6 @@ bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool& noC) {
     const Fundo fd = Fundo::cor(corFundo());
     auto& t = hal::tela();
 
-    auto desenharDisco = [&] {
-        t.fillRect(0, DISCO_Y - 1, 240, 16, corFundo());
-        texto::desenhar(fd, Fonte::R12, L("Instalar em", "Install to", "Instalar en"), PEDE_X, DISCO_Y, corTexto());
-        texto::desenhar(fd, Fonte::R12, noC ? L("Memória interna (C:)", "Internal storage (C:)", "Memoria interna (C:)")
-                                            : L("Cartão SD (D:)", "SD card (D:)", "Tarjeta SD (D:)"),
-                        FIM_X, DISCO_Y, corValor(), Alinha::Direita);
-        if (foco == Foco::Disco) seletor::desenhar(PEDE_X, DISCO_Y, Fonte::R12, true, corFundo());
-    };
     auto desenharBotoes = [&] {
         t.fillRect(0, BOTOES_Y - 1, 240, 135 - BOTOES_Y + 1, corFundo());
         const texto::Caixa c = texto::desenhar(fd, Fonte::M12, acao, FIM_X, BOTOES_Y, seletor::cor(), Alinha::Direita);
@@ -145,8 +148,11 @@ bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool& noC) {
                                           : L("Oficial da Aurium Store", "Official, from Aurium Store", "Oficial de Aurium Store"),
                  INFO_X, ORIGEM_Y, corVerde(), FIM_X - INFO_X);
     t.drawFastHLine(10, LINHA1_Y, 220, corLinha());
-    desenharPermissoes(a);
-    desenharDisco();
+    desenharPermissoes(a.permissoes, PEDE_Y);
+    if (!perguntaDisco) {  // só há um lugar para ele: diz qual
+        texto::desenhar(fd, Fonte::R12, L("Instalar em", "Install to", "Instalar en"), PEDE_X, DISCO_Y, corTexto());
+        texto::desenhar(fd, Fonte::R12, nomeDisco(noC), FIM_X, DISCO_Y, corValor(), Alinha::Direita);
+    }
     desenharBotoes();
 
     Tecla k;
@@ -155,29 +161,19 @@ bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool& noC) {
         switch (k) {
             case Tecla::Esc: case Tecla::Del: return false;
             case Tecla::Tab:
-                foco = foco == Foco::Disco ? Foco::Instalar : foco == Foco::Instalar ? Foco::Cancelar : Foco::Barra;
+                foco = foco == Foco::Instalar ? Foco::Cancelar : Foco::Barra;
                 break;
-            case Tecla::Cima: foco = foco == Foco::Disco || !podeTrocar ? Foco::Barra : Foco::Disco; break;
-            case Tecla::Baixo: if (foco == Foco::Disco) foco = Foco::Instalar; break;
-            case Tecla::Esquerda: case Tecla::Direita:
-                if (foco == Foco::Disco) { noC = !noC; desenharDisco(); }
-                else foco = k == Tecla::Esquerda ? Foco::Cancelar : Foco::Instalar;
-                break;
-            case Tecla::Enter:
-                if (foco == Foco::Instalar) return true;
-                if (foco == Foco::Cancelar) return false;
-                noC = !noC;
-                desenharDisco();
-                break;
+            case Tecla::Cima: foco = Foco::Barra; break;
+            case Tecla::Esquerda: foco = Foco::Cancelar; break;
+            case Tecla::Direita: foco = Foco::Instalar; break;
+            case Tecla::Enter: return foco == Foco::Instalar;
             default: break;
         }
         if (foco == antes) continue;
-        desenharDisco();
         desenharBotoes();
         if (foco != Foco::Barra) continue;
         if (!naBarra()) return false;
-        foco = primeiro;
-        desenharDisco();
+        foco = Foco::Instalar;
         desenharBotoes();
     }
     return false;
@@ -271,12 +267,95 @@ void listaPermissoes(uint8_t permissoes, char* out, size_t tam) {
 bool permitido(const char* titulo) {
     if (ehAdmin()) return true;
     popup::mostrar(popup::Categoria::Bloqueio, titulo,
-                   L("Só um administrador pode instalar apps.", "Only an administrator can install apps.",
-                     "Solo un administrador puede instalar apps."));
+                   L("Só um administrador pode instalar ou desinstalar apps.", "Only an administrator can install or uninstall apps.",
+                     "Solo un administrador puede instalar o desinstalar apps."));
     return false;
 }
 
-bool abrir(fs::FS& fs, const char* arquivo) {
+bool escolherDisco(const char* nome, uint8_t permissoes, bool& noC) {
+    const bool tem[2] = {drives::cMontado(), hal::sdMontado()};  // C:, D:
+    if (!tem[0] && !tem[1]) return false;
+    constexpr int PERG_Y = 36, LIN_Y[2] = {55, 71}, LIN_X = 24, PERM_Y = 91, DICA_Y = 119;
+    int foco = tem[1] ? 1 : 0;  // o cartão é o sugerido: tem mais espaço
+    bool naJanela = false;
+    const Fundo fd = Fundo::cor(corFundo());
+    char tit[64], livre[2][24] = {"", ""};
+    snprintf(tit, sizeof(tit), L("Instalar %s", "Install %s", "Instalar %s"), nome);
+    auto linha = [&](int i) {
+        const int y = LIN_Y[i];
+        hal::tela().fillRect(0, y - 1, 240, 16, corFundo());
+        if (!tem[i]) return;
+        texto::desenhar(fd, Fonte::R12, nomeDisco(i == 0), LIN_X, y, corTexto());
+        texto::desenhar(fd, Fonte::R12, livre[i], FIM_X, y, corValor(), Alinha::Direita);
+        if (i == foco && !naJanela) seletor::desenhar(LIN_X, y, Fonte::R12, true, corFundo());
+    };
+    limpar();
+    escrever(Fonte::M12, tit, 10, 18, corTexto(), 220);
+    texto::desenhar(fd, Fonte::R12, L("Onde você quer instalar?", "Where do you want to install it?", "¿Dónde quieres instalarla?"),
+                    10, PERG_Y, corTexto());
+    desenharPermissoes(permissoes, PERM_Y);
+    texto::desenhar(fd, Fonte::R12, L("Enter instala · Esc cancela", "Enter installs · Esc cancels", "Enter instala · Esc cancela"),
+                    120, DICA_Y, corValor(), Alinha::Centro);
+    linha(0);
+    linha(1);
+    for (int i = 0; i < 2; i++)  // depois de desenhar: contar o espaço do cartão pode demorar
+        if (tem[i]) { textoLivre(i == 0, livre[i], sizeof(livre[i])); linha(i); }
+    Tecla k;
+    while (esperar(k)) {
+        if (k == Tecla::Esc || k == Tecla::Del) return false;
+        if (k == Tecla::Enter) { noC = foco == 0; return true; }
+        const int outro = 1 - foco;
+        const bool sobe = k == Tecla::Cima, desce = k == Tecla::Baixo, tab = k == Tecla::Tab;
+        if (tem[outro] && ((sobe && foco == 1) || ((desce || tab) && foco == 0))) {
+            foco = outro;
+            linha(0);
+            linha(1);
+        } else if (sobe || tab) {
+            naJanela = true;
+            linha(foco);
+            if (!naBarra()) return false;
+            naJanela = false;
+            foco = tem[0] ? 0 : 1;
+            linha(0);
+            linha(1);
+        }
+    }
+    return false;
+}
+
+bool desinstalar(const char* id, const char* nome) {
+    if (!permitido(nome)) return false;
+    char tit[64];
+    snprintf(tit, sizeof(tit), L("Desinstalar %s?", "Uninstall %s?", "¿Desinstalar %s?"), nome);
+    if (popup::mostrar(popup::Categoria::Decisao, tit,
+                       L("O app será removido para todas as contas do aparelho.",
+                         "The app will be removed for every account on this device.",
+                         "La app se quitará para todas las cuentas del equipo."), true) != popup::Escolha::Sim)
+        return false;
+    // Os dados do app ficam, a não ser que a pessoa peça (7.1).
+    const bool dados = popup::mostrar(popup::Categoria::Decisao, L("Dados do app", "App data", "Datos de la app"),
+                                      L("Apagar também os dados do app em todas as contas?",
+                                        "Also delete the app's data in every account?",
+                                        "¿Borrar también los datos de la app en todas las cuentas?")) == popup::Escolha::Sim;
+    char p[96];
+    snprintf(p, sizeof(p), "/apps/%s", id);
+    const bool ok = drives::apagarPasta(apps::disco(id), p);  // C: ou cartão
+    esquecerEstado(id);
+    for (int i = 0; dados && hal::sdMontado() && i < contas::quantidade(); i++) {
+        snprintf(p, sizeof(p), "/usuarios/%s/data/%s", contas::conta(i).id, id);
+        if (SD.exists(p)) arquivos::apagarRecursivo(p);
+    }
+    config::tirarDaArea(id);
+    Serial.printf("[apps] %s desinstalado (%s)%s\n", id, ok ? "ok" : "com falha", dados ? " com os dados" : "");
+    apps::recarregar();
+    popup::mostrar(ok ? popup::Categoria::Sucesso : popup::Categoria::Erro, L("Desinstalar", "Uninstall", "Desinstalar"),
+                   ok ? L("O app foi desinstalado.", "The app was uninstalled.", "La app se desinstaló.")
+                      : L("Não foi possível apagar todos os arquivos do app.", "Some of the app's files could not be deleted.",
+                          "No se pudieron borrar todos los archivos de la app."));
+    return ok;
+}
+
+bool abrir(fs::FS& fs, const char* arquivo, const Combinado* c) {
     janela::limparPedido();
     const char* b = strrchr(arquivo, '/');
     char titulo[64];
@@ -290,7 +369,17 @@ bool abrir(fs::FS& fs, const char* arquivo) {
     if (r != aup::Resultado::Ok) { avisarErro(titulo, r, a); return false; }
 
     bool noC = a.instalado ? a.instaladoNoC : !hal::sdMontado();
-    if (!confirmar(fs, arquivo, a, noC)) return false;
+    // A Loja já perguntou tudo; vale se o pacote é mesmo o que ela mostrou.
+    if (c && !a.instalado && !strcmp(c->id, a.id) && !strcmp(c->versao, a.versao) && c->permissoes == a.permissoes) {
+        noC = c->noC;
+    } else {
+        const bool pergunta = !a.instalado && drives::cMontado() && hal::sdMontado();
+        for (;;) {
+            if (!confirmar(fs, arquivo, a, noC, pergunta)) return false;
+            if (!pergunta || escolherDisco(a.nome[idioma::indice()], a.permissoes, noC)) break;
+            if (sistema::bloqueioPendente() || janela::pedido() != Pedido::Nenhum) return false;  // Esc volta à tela de antes
+        }
+    }
     const char* nome = a.nome[idioma::indice()];
     telaProgresso(nome, L("Instalando… não desligue o aparelho.", "Installing… don't turn off the device.",
                           "Instalando… no apagues el equipo."));

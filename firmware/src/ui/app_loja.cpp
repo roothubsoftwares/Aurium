@@ -31,7 +31,7 @@ const char* titulo() { return L("Loja", "Store", "Tienda"); }
 
 std::unique_ptr<loja::App[]> g_apps;
 int g_n = 0;
-Fundo g_fundo;
+Fundo g_fundo;  // a grade: liso, na cor do tema, com um degradê atrás do nome do app
 char g_abrir[24];  // o app que a pessoa mandou abrir
 
 bool sair() { return sistema::bloqueioPendente() || pedido() != Pedido::Nenhum || g_abrir[0]; }
@@ -138,7 +138,7 @@ Estado estadoDe(const loja::App& a) {
 // ==========================================================================================
 constexpr int MARGEM = 10, FIM_X = 230, INFO_X = 54;
 constexpr int PRINT_L = 96, PRINT_A = 54, PRINT_Y = 72, PRINT_X[2] = {18, 126};
-constexpr int TITULO_Y = 18, TEXTO_Y = 36, LINHA_H = 14, LINHAS_VIS = 6;
+constexpr int TITULO_Y = 18, REMOVER_Y = 33, TEXTO_Y = 36, LINHA_H = 14, LINHAS_VIS = 6;
 
 const char* nomeCategoria(const char* c) {
     if (!strcmp(c, "jogos")) return L("Jogos", "Games", "Juegos");
@@ -169,13 +169,13 @@ public:
 
 private:
     enum Parte { TOPO, SOBRE, DADOS, N_PARTES };
-    static constexpr int BOTAO = -1;
+    static constexpr int BOTAO = -1, NADA = -2, REMOVER = -3;  // Desinstalar, embaixo do botão
 
     const loja::App& m_a;
     loja::Ficha m_f;
     Estado m_estado = Estado::NaoTem;
     int m_parte = TOPO;
-    int m_foco = BOTAO;     // BOTAO ou o número do print
+    int m_foco = BOTAO;     // BOTAO, REMOVER ou o número do print
     int m_primeiro = 0;     // primeiro print na tela
     int m_linha = 0;        // primeira linha do Sobre na tela
     uint16_t m_ini[64], m_tam[64];
@@ -190,6 +190,9 @@ private:
                : m_estado == Estado::Antigo ? L("Atualizar", "Update", "Actualizar")
                                             : L("Abrir", "Open", "Abrir");
     }
+
+    bool instalado() const { return m_estado != Estado::NaoTem; }
+    static const char* remover() { return L("Desinstalar", "Uninstall", "Desinstalar"); }
 
     bool ocioso() {
         if (m_parte != TOPO) return false;
@@ -209,12 +212,13 @@ private:
 
     // --- Desenho ---
     void desenharBotao() {
-        auto& t = hal::tela();
         const int w = texto::largura(Fonte::M12, acao());
-        t.fillRect(FIM_X - 100, TITULO_Y - 1, 110, 16, corFundo());
         const bool cinza = !serve() && m_estado == Estado::NaoTem;
         texto::desenhar(Fundo::cor(corFundo()), Fonte::M12, acao(), FIM_X, TITULO_Y, cinza ? corValor() : seletor::cor(), Alinha::Direita);
-        if (m_foco == BOTAO) seletor::desenhar(FIM_X - w, TITULO_Y, Fonte::M12, true, corFundo());
+        seletor::desenhar(FIM_X - w, TITULO_Y, Fonte::M12, m_foco == BOTAO, corFundo());
+        if (!instalado()) return;
+        texto::desenhar(Fundo::cor(corFundo()), Fonte::M12, remover(), FIM_X, REMOVER_Y, corVermelho(), Alinha::Direita);
+        seletor::desenhar(FIM_X - texto::largura(Fonte::M12, remover()), REMOVER_Y, Fonte::M12, m_foco == REMOVER, corFundo());
     }
 
     void contornoPrint(int i) {
@@ -259,7 +263,8 @@ private:
             desenharIcone(m_a, MARGEM, 21, fd);
             escrever(Fonte::M12, m_a.nome, INFO_X, TITULO_Y, corTexto(),
                      FIM_X - INFO_X - texto::largura(Fonte::M12, acao()) - 16);
-            escrever(Fonte::R12, m_f.autor, INFO_X, TITULO_Y + 14, corValor(), FIM_X - INFO_X);
+            escrever(Fonte::R12, m_f.autor, INFO_X, TITULO_Y + 14, corValor(),
+                     FIM_X - INFO_X - (instalado() ? texto::largura(Fonte::M12, remover()) + 16 : 0));
             char b[64], tam[16];
             tamanho(tam, sizeof(tam));
             snprintf(b, sizeof(b), "%s · %s", nomeCategoria(m_f.categoria), tam);
@@ -354,19 +359,19 @@ private:
     void focar(int novo) {
         const int antes = m_foco;
         m_foco = novo;
-        if (novo != BOTAO && (novo < m_primeiro || novo >= m_primeiro + 2)) {
+        if (novo >= 0 && (novo < m_primeiro || novo >= m_primeiro + 2)) {
             m_primeiro = novo < m_primeiro ? novo : novo - 1;
             desenharPrints();
         } else {
-            if (antes != BOTAO) contornoPrint(antes);
-            if (novo != BOTAO) contornoPrint(novo);
+            if (antes >= 0) contornoPrint(antes);
+            if (novo >= 0) contornoPrint(novo);
         }
-        if (antes == BOTAO || novo == BOTAO) desenharBotao();
+        if (antes < 0 || novo < 0) desenharBotao();
     }
 
     void subirParaBarra() {
         const int volta = m_foco;
-        m_foco = -2;  // nada em foco na página
+        m_foco = NADA;
         if (m_parte == TOPO) {
             desenharBotao();
             if (volta >= 0) contornoPrint(volta);
@@ -381,7 +386,8 @@ private:
 
     void tecla(Tecla k) {
         if (k == Tecla::Tab) {
-            if (m_parte == TOPO && m_foco == BOTAO && m_f.nPrints) focar(m_primeiro);
+            if (m_parte == TOPO && m_foco == BOTAO && instalado()) focar(REMOVER);
+            else if (m_parte == TOPO && m_foco < 0 && m_f.nPrints) focar(m_primeiro);
             else {
                 if (m_parte == TOPO && m_foco != BOTAO) focar(BOTAO);
                 subirParaBarra();
@@ -402,16 +408,18 @@ private:
         switch (k) {
             case Tecla::Cima:
                 if (m_foco == BOTAO) subirParaBarra();
-                else focar(BOTAO);
+                else focar(m_foco >= 0 && instalado() ? REMOVER : BOTAO);
                 break;
             case Tecla::Baixo:
-                if (m_foco == BOTAO && m_f.nPrints) focar(m_primeiro);
+                if (m_foco == BOTAO && instalado()) focar(REMOVER);
+                else if (m_foco < 0 && m_f.nPrints) focar(m_primeiro);
                 else irParte(SOBRE);
                 break;
             case Tecla::Esquerda: if (m_foco > 0) focar(m_foco - 1); break;
             case Tecla::Direita: if (m_foco >= 0 && m_foco + 1 < m_f.nPrints) focar(m_foco + 1); break;
             case Tecla::Enter:
                 if (m_foco >= 0) verPrint();
+                else if (m_foco == REMOVER) apertarRemover();
                 else apertarBotao();
                 break;
             default: break;
@@ -463,29 +471,46 @@ private:
         } else if (app_instalador::permitido(m_a.nome)) {
             baixarEInstalar();
         }
+        voltarDaAcao();
+    }
+
+    void apertarRemover() {
+        m_baixador.parar();
+        app_instalador::desinstalar(m_a.id, m_a.nome);
+        voltarDaAcao();
+    }
+
+    void voltarDaAcao() {
         if (sair()) return;
         m_estado = estadoDe(m_a);
+        if (!instalado() && m_foco == REMOVER) m_foco = BOTAO;
         desenhar();
     }
 
     void baixarEInstalar() {
         m_baixador.parar();
+        // Primeira vez: pergunta o disco antes de baixar. Uma atualização fica onde o app está.
+        app_instalador::Combinado c{m_a.id, m_a.versao, m_f.permissoes, false};
+        const bool novo = !instalado();
+        if (novo && !app_instalador::escolherDisco(m_a.nome, m_f.permissoes, c.noC)) return;
         telaProgresso(m_a.nome, L("Baixando… Esc cancela", "Downloading… Esc cancels", "Descargando… Esc cancela"));
         volatile loja::Erro erro = loja::Erro::Ok;
         loja::rodar([this, &erro] { erro = loja::baixarPacote(m_f); });
         const bool ok = aguardar([] { if (loja::total) progresso(loja::feito, loja::total); });
         loja::soltarConexao();  // o Instalador precisa da memória
-        if (ok && erro == loja::Erro::Ok) app_instalador::abrir(loja::disco(), loja::arquivoPacote());
+        if (ok && erro == loja::Erro::Ok) app_instalador::abrir(loja::disco(), loja::arquivoPacote(), novo ? &c : nullptr);
         else if (ok) avisarErro(m_a.nome, erro);
         loja::apagarPacote();
     }
 };
 
 // ==========================================================================================
-// A grade: 5 colunas x 2 linhas, no estilo da área de trabalho.
+// A grade: 5 colunas x 2 linhas, sobre um fundo liso do tema (protótipo de 2026-12-21).
 // ==========================================================================================
 constexpr int COLS = 5, LINS = 2, POR_TELA = COLS * LINS, LADO = 36;
-constexpr int CX[COLS] = {32, 78, 124, 170, 216}, CY[LINS] = {45, 91}, NOME_Y = 119;
+constexpr int CX[COLS] = {32, 78, 124, 170, 216}, CY[LINS] = {42, 84}, NOME_Y = 118;
+
+uint16_t corNome() { return escuro() ? 0xFFFF : 0x3186; }
 
 class Grade {
 public:
@@ -581,7 +606,7 @@ private:
                  e == Estado::Antigo  ? L(" · tem atualização", " · update available", " · hay actualización")
                  : e == Estado::EmDia ? L(" · instalado", " · installed", " · instalada")
                                       : "");
-        m_nome = texto::trocar(g_fundo, m_nome, Fonte::M12, b, 120, NOME_Y, 0xFFFF, Alinha::Centro);
+        m_nome = texto::trocar(g_fundo, m_nome, Fonte::M12, b, 120, NOME_Y, corNome(), Alinha::Centro);
     }
 
     void desenhar() {
@@ -594,7 +619,7 @@ private:
         if (g_n > POR_TELA) {
             char b[12];
             snprintf(b, sizeof(b), "%d/%d", m_foco / POR_TELA + 1, (g_n - 1) / POR_TELA + 1);
-            texto::desenhar(g_fundo, Fonte::R12, b, 235, NOME_Y, 0xFFFF, Alinha::Direita);
+            texto::desenhar(g_fundo, Fonte::R12, b, 235, NOME_Y, corNome(), Alinha::Direita);
         }
     }
 };
@@ -603,7 +628,7 @@ private:
 bool carregar() {
     fundo::restaurar(g_fundo, 0, 15, 240, 120);
     barra::desenhar();
-    texto::desenhar(g_fundo, Fonte::M12, L("Abrindo a Loja…", "Opening the Store…", "Abriendo la Tienda…"), 120, 66, 0xFFFF, Alinha::Centro);
+    texto::desenhar(g_fundo, Fonte::M12, L("Abrindo a Loja…", "Opening the Store…", "Abriendo la Tienda…"), 120, 66, corNome(), Alinha::Centro);
     volatile loja::Erro erro = loja::Erro::Ok;
     volatile bool valido = false;
     loja::rodar([&] {
@@ -621,9 +646,12 @@ bool carregar() {
 
 }  // namespace
 
-Saida executar(const Fundo& fundoArea, char* app, size_t tam) {
+Saida executar(char* app, size_t tam) {
     limparPedido();
-    g_fundo = fundoArea;
+    g_fundo = Fundo::cor(corFundo());
+    g_fundo.gradiente = true;
+    g_fundo.gradAltura = 23;
+    g_fundo.gradMax = 95;  // 37% na última linha
     g_abrir[0] = 0;
     g_n = 0;
     const String voltar = retomar("loja");
