@@ -49,6 +49,7 @@ void brilho(uint8_t valor) { M5Cardputer.Display.setBrightness(valor); }
 void volume(uint8_t porcento) { M5Cardputer.Speaker.setVolume(porcento * 255 / 100); }
 
 void bip() { M5Cardputer.Speaker.tone(2000, 60); }
+void tom(int hz, int ms) { M5Cardputer.Speaker.tone(hz, ms, 0, true); }
 
 int bateriaPorcento() { return M5.Power.getBatteryLevel(); }
 

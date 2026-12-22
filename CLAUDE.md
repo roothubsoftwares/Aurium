@@ -1255,7 +1255,7 @@ Fluxo do Instalador de Pacotes:
 
 Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvimento M5" (firmware), "Descrição do projeto" (especificação) e "M5Remote" (acesso remoto), do git e do código. **Atualizar esta seção a cada marco.**
 
-- **Versão:** 0.0.6 (`AURIUM_VERSAO` no `platformio.ini`), testada no Cardputer clássico (COM5). Cerca de 10.700 linhas de C++ em `firmware/src/` (`hal/`, `core/`, `ui/`, `app/`).
+- **Versão:** 0.0.7 (`AURIUM_VERSAO` no `platformio.ini`), testada no Cardputer clássico (COM5). Cerca de 10.700 linhas de C++ em `firmware/src/` (`hal/`, `core/`, `ui/`, `app/`).
 - **Repositório:** `roothubsoftwares/Aurium` no GitHub, privado (12.7). O programa do PC e o servidor do Aurium Remote ficam no repositório à parte `roothubsoftwares/AuriumRemote` (privado).
 - **Quem faz o quê:** a conversa "Descrição do projeto" define as regras neste arquivo, a "Desenvolvimento M5" implementa e testa no aparelho, e a "M5Remote" cuida do acesso remoto. As três editam este arquivo: reler antes de mudar.
 
@@ -1283,7 +1283,7 @@ Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvi
 - **Pop-up do sistema** com as 6 categorias, o **seletor** padrão, as **caixas de texto** e a regra das senhas.
 - **Configurações (seção 9):** os 13 itens existem, com tudo salvo na hora. Wi-Fi, Personalizar, Data e hora, Região e idioma, Acessibilidade, Som, Tela e bloqueio, Armazenamento (gráfico), Aurium Update, Sistema (inclusive Recuperação em passos) e Usuários (criar, trocar o tipo e excluir contas) funcionam.
 - **Contas:** várias contas, administrador e usuário, com senha opcional em hash na NVS.
-- **Motor de apps Lua:** sandbox, limite de **120 KB** por app (`LIMITE_KB` em `app/lua_app.h`, provisório), tela azul `:'(`, textos em `lang/` e a API `ui`, `sys`, `dados` e `json` (descrita em `docs/api-apps.md`). Apps de exemplo em `exemplos/` (`dado`, `teste_memoria`).
+- **Motor de apps Lua:** sandbox, limite de **120 KB** por app (`LIMITE_KB` em `app/lua_app.h`, provisório), tela azul `:'(`, textos em `lang/` e a API `ui`, `sys`, `dados` e `json` (descrita em `docs/api-apps.md`). Apps de exemplo em `exemplos/` (`dado`, `teste_memoria`). Para jogos (0.0.7): `ui.quadro`, `ui.pixels`, `sys.ritmo`, `sys.apertada` e `sys.tom`; o primeiro é o Raptor, no AuriumStore.
 - **Multitarefa:** suspensão em JSON, Visão de tarefas (Opt + Espaço), Alt + Tab, ajuda do app e do sistema (Opt + I).
 - **Desligar e Dormir** (sono profundo, acordando pelo G0).
 - **Idiomas:** português, inglês e espanhol embutidos e pacotes de idioma do SD (francês de teste).

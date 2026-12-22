@@ -21,7 +21,8 @@ const char* nomeModelo();
 M5GFX& tela();
 void brilho(uint8_t valor);  // 0 a 255
 void volume(uint8_t porcento);  // 0 a 100 (9.8)
-void bip();                     // um bip curto, para a pessoa ouvir o volume
+void bip();
+void tom(int hz, int ms);  // troca o som que estiver tocando                     // um bip curto, para a pessoa ouvir o volume
 
 // Bateria
 int bateriaPorcento();     // 0 a 100, ou -1 se não der para ler

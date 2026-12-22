@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <M5GFX.h>
 #include <SD.h>
 #include "../core/drives.h"
 #include "esp_task_wdt.h"
@@ -40,7 +41,7 @@ using texto::Fonte;
 // Área do app: a tela menos a barra superior.
 constexpr int TOPO = 15, LARGURA = 240, ALTURA = 120;
 constexpr uint32_t TEMPO_MAXIMO_MS = 5000;  // um callback não pode passar disso
-constexpr uint32_t TICK_MS = 100;
+constexpr uint32_t TICK_MS = 100, TICK_MIN_MS = 20;  // o app muda com sys.ritmo()
 
 // --- Estado do app aberto ------------------------------------------------------------------
 lua_State* L = nullptr;
@@ -52,6 +53,14 @@ char g_conta[24] = "";
 uint32_t g_inicioCb = 0;
 bool g_pedirFechar = false;
 bool g_redesenhar = false;
+uint32_t g_ritmo = TICK_MS;
+
+// ui.quadro(): as funções de desenho escrevem numa faixa da tela, em RAM, em vez de na tela.
+constexpr int FAIXA = 30;                // linhas por faixa (14,4 KB); sem RAM, metade
+LGFX_Sprite* g_faixa = nullptr;          // criada no primeiro quadro, some com o app
+bool g_noQuadro = false;
+bool g_naBarra = false, g_focoFechar = false;  // o foco está no Minimizar ou no Fechar da barra
+int g_faixaY = 0;                        // a primeira linha da faixa, na área do app
 bool g_digitando = false;  // ui.digitar(true): ; . , / escrevem em vez de serem setas
 
 bool escuro() { return config::conta().temaEscuro; }
@@ -201,8 +210,15 @@ uint16_t corArg(lua_State* l, int idx, uint16_t padrao) {
     return lua_isnoneornil(l, idx) ? padrao : (uint16_t)luaL_checkinteger(l, idx);
 }
 
+// Onde desenhar (a tela ou a faixa do quadro) e o que somar ao y do app.
+lgfx::LovyanGFX& alvo() {
+    if (g_noQuadro) return *g_faixa;
+    return hal::tela();
+}
+int dy() { return g_noQuadro ? -g_faixaY : TOPO; }
+
 int ui_limpar(lua_State* l) {
-    hal::tela().fillRect(0, TOPO, LARGURA, ALTURA, corArg(l, 1, corFundo()));
+    alvo().fillRect(0, dy(), LARGURA, ALTURA, corArg(l, 1, corFundo()));
     return 0;
 }
 
@@ -223,6 +239,15 @@ int ui_texto(lua_State* l) {
         else if (al && !strcmp(al, "direita")) a = Alinha::Direita;
         lua_pop(l, 1);
     }
+    if (g_noQuadro) {  // por cima do que já está no quadro, sem cor de fundo
+        const int w = texto::largura(fonteDe(tamanho), s);
+        g_faixa->setFont(texto::fonte(fonteDe(tamanho)));
+        g_faixa->setTextColor(cor);
+        g_faixa->setTextDatum(top_left);
+        g_faixa->drawString(s, a == Alinha::Centro ? x - w / 2 : a == Alinha::Direita ? x - w : x, y + dy());
+        lua_pushinteger(l, w);
+        return 1;
+    }
     texto::Caixa c = texto::desenhar(Fundo::cor(fundoCor), fonteDe(tamanho), s, x, y + TOPO, cor, a);
     lua_pushinteger(l, c.w);
     return 1;
@@ -239,34 +264,105 @@ int ui_altura_texto(lua_State* l) {
 }
 
 int ui_retangulo(lua_State* l) {
-    int x = luaL_checkinteger(l, 1), y = luaL_checkinteger(l, 2) + TOPO;
+    int x = luaL_checkinteger(l, 1), y = luaL_checkinteger(l, 2) + dy();
     int w = luaL_checkinteger(l, 3), h = luaL_checkinteger(l, 4);
     uint16_t c = corArg(l, 5, corTexto());
     int raio = luaL_optinteger(l, 7, 0);
-    auto& t = hal::tela();
+    auto& t = alvo();
     if (lua_toboolean(l, 6)) { if (raio) t.fillRoundRect(x, y, w, h, raio, c); else t.fillRect(x, y, w, h, c); }
     else { if (raio) t.drawRoundRect(x, y, w, h, raio, c); else t.drawRect(x, y, w, h, c); }
     return 0;
 }
 
 int ui_circulo(lua_State* l) {
-    int x = luaL_checkinteger(l, 1), y = luaL_checkinteger(l, 2) + TOPO, r = luaL_checkinteger(l, 3);
+    int x = luaL_checkinteger(l, 1), y = luaL_checkinteger(l, 2) + dy(), r = luaL_checkinteger(l, 3);
     uint16_t c = corArg(l, 4, corTexto());
-    if (lua_toboolean(l, 5)) hal::tela().fillCircle(x, y, r, c);
-    else hal::tela().drawCircle(x, y, r, c);
+    if (lua_toboolean(l, 5)) alvo().fillCircle(x, y, r, c);
+    else alvo().drawCircle(x, y, r, c);
     return 0;
 }
 
 int ui_linha(lua_State* l) {
-    hal::tela().drawLine(luaL_checkinteger(l, 1), luaL_checkinteger(l, 2) + TOPO, luaL_checkinteger(l, 3),
-                         luaL_checkinteger(l, 4) + TOPO, corArg(l, 5, corTexto()));
+    alvo().drawLine(luaL_checkinteger(l, 1), luaL_checkinteger(l, 2) + dy(), luaL_checkinteger(l, 3),
+                    luaL_checkinteger(l, 4) + dy(), corArg(l, 5, corTexto()));
     return 0;
 }
 
 int ui_triangulo(lua_State* l) {
-    hal::tela().fillTriangle(luaL_checkinteger(l, 1), luaL_checkinteger(l, 2) + TOPO, luaL_checkinteger(l, 3),
-                             luaL_checkinteger(l, 4) + TOPO, luaL_checkinteger(l, 5), luaL_checkinteger(l, 6) + TOPO,
-                             corArg(l, 7, corTexto()));
+    alvo().fillTriangle(luaL_checkinteger(l, 1), luaL_checkinteger(l, 2) + dy(), luaL_checkinteger(l, 3),
+                        luaL_checkinteger(l, 4) + dy(), luaL_checkinteger(l, 5), luaL_checkinteger(l, 6) + dy(),
+                        corArg(l, 7, corTexto()));
+    return 0;
+}
+
+// ui.pixels(x, y, largura, desenho, cores, [escala], [espelhado]): um desenho em pixels. Cada
+// caractere é um pixel, linha por linha; cores["R"] é a cor do "R", e o que não está em
+// 'cores' é transparente.
+int ui_pixels(lua_State* l) {
+    const int x = luaL_checkinteger(l, 1), y = luaL_checkinteger(l, 2) + dy();
+    const int larg = luaL_checkinteger(l, 3), e = constrain((int)luaL_optinteger(l, 6, 1), 1, 16);
+    size_t n;
+    const char* d = luaL_checklstring(l, 4, &n);
+    luaL_checktype(l, 5, LUA_TTABLE);
+    const bool esp = lua_toboolean(l, 7);
+    luaL_argcheck(l, larg > 0 && larg <= LARGURA, 3, "largura de 1 a 240");
+    auto& t = alvo();
+    const int fim = g_noQuadro ? g_faixa->height() : TOPO + ALTURA;
+    int ultimo = -1;       // a cor do último caractere, para não procurar de novo
+    bool tem = false;
+    uint16_t cor = 0;
+    for (int lin = 0; lin * larg < (int)n; lin++) {
+        const int yy = y + lin * e;
+        if (yy >= fim) break;
+        if (yy + e <= 0) continue;
+        const char* p = d + lin * larg;
+        const int cols = min(larg, (int)n - lin * larg);
+        for (int c = 0; c < cols;) {
+            const char ch = p[c];
+            int k = c + 1;
+            while (k < cols && p[k] == ch) k++;
+            if (ch != ultimo) {
+                lua_pushlstring(l, &ch, 1);
+                lua_rawget(l, 5);
+                tem = lua_isinteger(l, -1);
+                cor = tem ? lua_tointeger(l, -1) : 0;
+                lua_pop(l, 1);
+                ultimo = ch;
+            }
+            if (tem) t.fillRect(x + (esp ? larg - k : c) * e, yy, (k - c) * e, e, cor);
+            c = k;
+        }
+    }
+    return 0;
+}
+
+// ui.quadro(f): desenha a área toda sem piscar. f(y0, y1) é chamada uma vez por faixa da tela
+// (y0 a y1) e deve desenhar o quadro inteiro; o que cair fora da faixa é ignorado, e pode ser
+// pulado para ganhar tempo.
+int ui_quadro(lua_State* l) {
+    luaL_checktype(l, 1, LUA_TFUNCTION);
+    if (g_noQuadro) return luaL_error(l, "ui.quadro dentro de outro ui.quadro");
+    if (!g_faixa) {
+        LGFX_Sprite* s = new (std::nothrow) LGFX_Sprite(&hal::tela());
+        if (s) s->setColorDepth(16);
+        if (!s || (!s->createSprite(LARGURA, FAIXA) && !s->createSprite(LARGURA, FAIXA / 2))) {
+            delete s;
+            return luaL_error(l, "sem memoria para o ui.quadro");
+        }
+        g_faixa = s;
+    }
+    const int h = g_faixa->height();
+    for (int y = 0; y < ALTURA; y += h) {
+        lua_pushvalue(l, 1);
+        lua_pushinteger(l, y);
+        lua_pushinteger(l, y + h - 1);
+        g_faixaY = y;
+        g_noQuadro = true;
+        const int st = lua_pcall(l, 2, 0, 0);
+        g_noQuadro = false;
+        if (st != LUA_OK) return lua_error(l);
+        g_faixa->pushSprite(0, y + TOPO);
+    }
     return 0;
 }
 
@@ -289,6 +385,7 @@ int ui_cor(lua_State* l) {
 //          nao_vermelho=false} -> "sim"|"nao"|"cancelar"|"ok"
 int ui_popup(lua_State* l) {
     luaL_checktype(l, 1, LUA_TTABLE);
+    if (g_noQuadro) return luaL_error(l, "ui.popup dentro do ui.quadro");
     lua_getfield(l, 1, "categoria");
     const char* c = luaL_optstring(l, -1, "sucesso");
     popup::Categoria cat = !strcmp(c, "alerta") ? popup::Categoria::Alerta
@@ -354,6 +451,37 @@ int sys_data(lua_State* l) {
 int sys_idioma(lua_State* l) { lua_pushstring(l, config::codigo(idioma::atual())); return 1; }
 int sys_fechar(lua_State*) { g_pedirFechar = true; return 0; }
 int sys_bip(lua_State*) { hal::bip(); return 0; }
+
+// sys.tom(hz, ms): um som simples; o próximo troca o que estiver tocando.
+int sys_tom(lua_State* l) {
+    hal::tom(constrain((int)luaL_checknumber(l, 1), 40, 8000), constrain((int)luaL_checknumber(l, 2), 5, 1000));
+    return 0;
+}
+
+// sys.ritmo(ms): de quanto em quanto tempo o on_tick roda (20 a 1000).
+int sys_ritmo(lua_State* l) {
+    g_ritmo = constrain((int)luaL_checkinteger(l, 1), (int)TICK_MIN_MS, 1000);
+    return 0;
+}
+
+// sys.apertada("esquerda") -> a tecla está segurada agora? Os nomes de on_key ou um caractere.
+int sys_apertada(lua_State* l) {
+    static const struct { const char* nome; int8_t x, y; } NOMES[] = {
+        {"cima", 11, 2}, {"baixo", 11, 3}, {"esquerda", 10, 3}, {"direita", 12, 3}, {"enter", 13, 2},
+        {"espaco", 13, 3}, {"tab", 0, 1}, {"del", 13, 0}, {"esc", 0, 0}};
+    static const char* const LINHAS[4] = {"`1234567890-=", "\tqwertyuiop[]\\", "\t\tasdfghjkl;'", "\t\t\tzxcvbnm,./"};
+    const char* n = luaL_checkstring(l, 1);
+    int x = -1, y = -1;
+    for (const auto& k : NOMES) if (!strcmp(n, k.nome)) { x = k.x; y = k.y; }
+    if (x < 0 && n[0] > ' ' && !n[1])
+        for (int i = 0; i < 4; i++)
+            if (const char* p = strchr(LINHAS[i], tolower(n[0]))) { x = p - LINHAS[i]; y = i; }
+    if (x < 0) return luaL_error(l, "tecla desconhecida: %s", n);
+    constexpr int OPT_X = 1, OPT_Y = 3;  // Opt + tecla é do sistema
+    lua_pushboolean(l, !g_naBarra && !teclado::apertada(OPT_X, OPT_Y) && teclado::apertada(x, y));
+    return 1;
+}
+
 int sys_tema(lua_State* l) { lua_pushstring(l, escuro() ? "escuro" : "claro"); return 1; }
 
 // sys.memoria() -> usado, limite (bytes)
@@ -493,7 +621,7 @@ void montarAmbiente() {
         {"limpar", ui_limpar}, {"texto", ui_texto}, {"largura_texto", ui_largura_texto},
         {"altura_texto", ui_altura_texto}, {"retangulo", ui_retangulo}, {"circulo", ui_circulo},
         {"linha", ui_linha}, {"triangulo", ui_triangulo}, {"cor", ui_cor}, {"popup", ui_popup},
-        {"digitar", ui_digitar},
+        {"digitar", ui_digitar}, {"pixels", ui_pixels}, {"quadro", ui_quadro},
         {nullptr, nullptr}};
     luaL_newlib(L, UI);
     lua_pushinteger(L, LARGURA); lua_setfield(L, -2, "LARGURA");
@@ -511,6 +639,7 @@ void montarAmbiente() {
     static const luaL_Reg SYS[] = {
         {"millis", sys_millis}, {"hora", sys_hora}, {"data", sys_data}, {"idioma", sys_idioma},
         {"fechar", sys_fechar}, {"bip", sys_bip}, {"tema", sys_tema}, {"memoria", sys_memoria},
+        {"tom", sys_tom}, {"ritmo", sys_ritmo}, {"apertada", sys_apertada},
         {nullptr, nullptr}};
     registrarModulo("sys", SYS);
 
@@ -623,7 +752,7 @@ Tecla teclaDe(const teclado::Evento& ev) {
 
 // Todo app tem Minimizar e Fechar na barra (2026-12-21). ↑ e Tab levam até eles quando o
 // on_key() do app não devolve true ("usei esta tecla").
-bool g_naBarra = false, g_focoFechar = false;
+
 
 void focarBarra(bool sim) {
     g_naBarra = sim;
@@ -751,7 +880,8 @@ Saida executar(const char* id, int conta) {
     for (int i = 0; i < apps::quantidade(); i++)
         if (!strcmp(apps::app(i).id, id)) { strlcpy(g_nome, apps::nome(i), sizeof(g_nome)); assinado = apps::app(i).assinado; }
     g_usado = g_pico = 0;
-    g_pedirFechar = g_redesenhar = g_digitando = g_naBarra = g_focoFechar = false;
+    g_pedirFechar = g_redesenhar = g_digitando = g_naBarra = g_focoFechar = g_noQuadro = false;
+    g_ritmo = TICK_MS;
     memoria::imprimir("antes do app");
 
     // Apps não assinados só rodam no modo desenvolvedor (12.1 e 12.3).
@@ -804,6 +934,10 @@ Saida executar(const char* id, int conta) {
         strlcpy(g_erro, lua_tostring(L, -1) ? lua_tostring(L, -1) : "?", sizeof(g_erro));
         r = st == LUA_ERRMEM ? Res::Memoria : Res::Erro;
     }
+    // A RAM é curta: solta o que a carga deixou e faz o coletor começar um ciclo novo com +30%
+    // de uso (o normal do Lua é esperar dobrar).
+    lua_gc(L, LUA_GCINC, 130, 0, 0);
+    lua_gc(L, LUA_GCCOLLECT, 0);
     registrar("aberto: %u KB de %u KB", (unsigned)(g_usado / 1024), (unsigned)LIMITE_KB);
 
     barra::definirJanela(true);
@@ -884,7 +1018,7 @@ Saida executar(const char* id, int conta) {
                 focarBarra(true);
         }
         if (acabou) break;
-        if (r == Res::Ok && temTick && millis() - ultimoTick >= TICK_MS) {
+        if (r == Res::Ok && temTick && millis() - ultimoTick >= g_ritmo) {
             ultimoTick = millis();
             lua_pushinteger(L, (lua_Integer)(ultimoTick & 0x7FFFFFFF));
             r = chamar("on_tick", 1);
@@ -912,6 +1046,8 @@ Saida executar(const char* id, int conta) {
     hal::tela().clearClipRect();
     lua_close(L);
     L = nullptr;
+    delete g_faixa;
+    g_faixa = nullptr;
     Serial.printf("[app:%s] pico de memoria: %u KB (sobra %u bytes nao devolvidos)\n", g_id,
                   (unsigned)(g_pico / 1024), (unsigned)g_usado);
     memoria::imprimir("depois do app");

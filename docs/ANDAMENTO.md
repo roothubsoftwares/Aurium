@@ -69,6 +69,10 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - Cardputer acessando o PC: tela do PC em JPEG 240×135, mouse e teclado pelo teclado do M5, zoom de 1x a 8x.
 - O programa do PC e o servidor ficam no repositório separado **M5Remote** (privado); no Aurium fica só o lado do aparelho.
 
+- **Ajustes da Loja (21/12):** fundo do tema, nome do app na cor do texto, "Onde você quer instalar?" (C: ou D:) na Loja e no Instalador, Desinstalar embaixo do Abrir, e a tela do app em Configurações → Apps com as ações uma por linha. Visto por fotos da tela; Instalar e Desinstalar pelos botões ainda não foram testados com a conta aberta.
+- **API para jogos (0.0.7, 21/12):** `ui.quadro` (redesenha sem piscar, numa faixa de 30 linhas), `ui.pixels`, `sys.ritmo`, `sys.apertada` e `sys.tom`. O coletor de lixo do Lua ficou mais apertado (ciclo com +30%).
+- **Raptor (21/12):** jogo próprio, em `oficiais/raptor` do AuriumStore. Medido no clássico: 28 quadros por segundo, ~19 ms por quadro, 51 KB ao abrir e até 70 KB jogando; sobram pelo menos 73 KB no sistema.
+
 ## Medições que guiam as decisões
 
 | O quê | Resultado |

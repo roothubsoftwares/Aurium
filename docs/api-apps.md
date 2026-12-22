@@ -1,4 +1,4 @@
-# API dos apps em Lua (rascunho, Aurium OS 0.0.6)
+# API dos apps em Lua (rascunho, Aurium OS 0.0.7)
 
 Um app é uma pasta em `/apps/<app_id>/` no SD:
 
@@ -28,7 +28,7 @@ Funções globais que o app pode definir (todas opcionais):
 | `on_resume(estado)` | voltou da suspensão, com a tabela que `on_suspend` devolveu |
 | `on_draw()` | o sistema pede para redesenhar tudo (ao abrir, depois de um pop-up) |
 | `on_key(t)` | uma tecla: `t.tecla` é `"char"`, `"enter"`, `"del"`, `"esc"`, `"tab"`, `"espaco"`, `"cima"`, `"baixo"`, `"esquerda"`, `"direita"` ou `"opcoes"`; `t.char` traz o caractere; `t.shift`, `t.ctrl`, `t.alt`. Devolva `true` se usou ↑ ou Tab (veja abaixo) |
-| `on_tick(ms)` | a cada ~100 ms |
+| `on_tick(ms)` | a cada ~100 ms, ou no ritmo de `sys.ritmo(ms)` |
 | `on_suspend()` | o app vai ser suspenso (Opt + H, Opt + Espaço, Alt + Tab, bloqueio): devolve uma tabela com o estado (vira JSON em `/tmp/<app_id>/state.json`) e, se quiser, uma linha de resumo para o cartão da Visão de tarefas: `return estado, "Editando notas.txt"` |
 | `on_close()` | Opt + Q: o app vai ser fechado de verdade (o estado é apagado) |
 
@@ -53,6 +53,8 @@ Funções globais que o app pode definir (todas opcionais):
 | `ui.largura_texto(texto, [tamanho])`, `ui.altura_texto([tamanho])` | medidas |
 | `ui.retangulo(x, y, w, h, cor, [cheio], [raio])` | retângulo (com cantos arredondados se `raio`) |
 | `ui.circulo(x, y, r, cor, [cheio])`, `ui.linha(x0, y0, x1, y1, cor)`, `ui.triangulo(x0, y0, x1, y1, x2, y2, cor)` | primitivas |
+| `ui.pixels(x, y, largura, desenho, cores, [escala], [espelhado])` | desenho em pixels: `desenho` é um texto com um caractere por pixel, linha por linha, e `cores` diz a cor de cada caractere (`{R = ui.cor("#FF0000")}`); o que não está em `cores` é transparente (desde a 0.0.7) |
+| `ui.quadro(f)` | redesenha a área toda sem piscar, para jogos e animações. O sistema chama `f(y0, y1)` uma vez por faixa da tela; `f` desenha o quadro inteiro, e pode pular o que não toca as linhas `y0` a `y1`. Dentro dela, `ui.texto` não pinta fundo e `ui.popup` não vale (desde a 0.0.7) |
 | `ui.cor(r, g, b)` ou `ui.cor("#RRGGBB")` | cor em RGB565 |
 | `ui.popup{categoria, titulo, mensagem}` | pop-up do sistema (seção 5); devolve `"sim"`, `"nao"`, `"cancelar"` ou `"ok"`; depois dele o sistema chama `on_draw()` |
 | `ui.LARGURA`, `ui.ALTURA`, `ui.cores` | `ui.cores.fundo`, `texto`, `secundario`, `destaque`, `branco`, `preto` (do tema da conta) |
@@ -61,7 +63,11 @@ Funções globais que o app pode definir (todas opcionais):
 
 `sys.millis()`, `sys.hora()` → hora, minuto, acertada · `sys.data()` → `{dia, mes, ano, dia_semana}` ou `nil`
 se a hora não foi acertada · `sys.idioma()` → `"pt"`/`"en"`/`"es"` · `sys.tema()` → `"claro"`/`"escuro"` ·
-`sys.memoria()` → usado, limite (bytes) · `sys.bip()` · `sys.fechar()` · `print(...)` vai para a serial.
+`sys.memoria()` → usado, limite (bytes) · `sys.bip()` · `sys.tom(hz, ms)` · `sys.fechar()` · `print(...)` vai para a serial.
+
+Para jogos (desde a 0.0.7): `sys.ritmo(ms)` muda o intervalo do `on_tick` (20 a 1000 ms) e
+`sys.apertada(tecla)` diz se uma tecla está segurada agora (os nomes de `on_key`, como `"esquerda"` e
+`"espaco"`, ou um caractere, como `"a"`). Um app que usa essas funções declara `"aurium_min": "0.0.7"`.
 
 ## `dados` (arquivos do app, só em `/data/<app_id>/` da conta)
 
