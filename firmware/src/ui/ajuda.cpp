@@ -1,5 +1,7 @@
 #include "ajuda.h"
 
+#include "../hal/teclado.h"
+
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <SD.h>
@@ -154,7 +156,19 @@ void cortarTitulo(char* s, int max) {
     strlcpy(s, tmp, 80);
 }
 
-bool mostrar(Origem o, const char* titulo, teclado::Evento* pendente) {
+// Setas com ou sem o Fn: aqui não se digita nada.
+Tecla seta(const teclado::Evento& ev) {
+    if (ev.tecla != Tecla::Caractere) return ev.tecla;
+    switch (ev.c) {
+        case ';': case ':': return Tecla::Cima;
+        case '.': case '>': return Tecla::Baixo;
+        case ',': case '<': return Tecla::Esquerda;
+        case '/': case '?': return Tecla::Direita;
+    }
+    return ev.tecla;
+}
+
+void mostrar(Origem o, const char* titulo) {
     Visor v;
     v.o = o;
     const bool escuro = config::conta().temaEscuro;
@@ -174,7 +188,6 @@ bool mostrar(Origem o, const char* titulo, teclado::Evento* pendente) {
     texto::desenhar(Fundo::cor(v.fundo), Fonte::R18, tit, TEXTO_X, TITULO_Y, v.cor);
     if (v.inicio) desenharTexto(v);
 
-    bool temPendente = false;
     const int ultimoTopo = max(0, v.n - VISIVEIS);
     for (bool aberto = v.inicio != nullptr; aberto;) {
         sistema::tick();
@@ -183,16 +196,17 @@ bool mostrar(Origem o, const char* titulo, teclado::Evento* pendente) {
         teclado::Evento ev;
         while (aberto && teclado::proximo(ev)) {
             if (ev.tipo == Tipo::Atalho) {
+                if (ev.c != 'i') continue;
                 aberto = false;
-                if (ev.c != 'i' && pendente) { *pendente = ev; temPendente = true; }
                 break;
             }
             if (ev.tipo != Tipo::Tecla) continue;
             int novo = v.topo;
-            if (ev.tecla == Tecla::Baixo) novo++;
-            else if (ev.tecla == Tecla::Cima) novo--;
-            else if (ev.tecla == Tecla::Direita || ev.tecla == Tecla::Espaco) novo += VISIVEIS - 1;
-            else if (ev.tecla == Tecla::Esquerda) novo -= VISIVEIS - 1;
+            const Tecla t = seta(ev);
+            if (t == Tecla::Baixo) novo++;
+            else if (t == Tecla::Cima) novo--;
+            else if (t == Tecla::Direita || ev.tecla == Tecla::Espaco) novo += VISIVEIS - 1;
+            else if (t == Tecla::Esquerda) novo -= VISIVEIS - 1;
             else if (ev.ehEsc() || ev.tecla == Tecla::Del) { aberto = false; break; }
             novo = constrain(novo, 0, ultimoTopo);
             if (novo != v.topo) { v.topo = novo; desenharTexto(v); }
@@ -201,7 +215,6 @@ bool mostrar(Origem o, const char* titulo, teclado::Evento* pendente) {
     }
     free(v.inicio);
     if (v.o.f) v.o.f.close();
-    return temPendente;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -252,17 +265,23 @@ String ficha(const char* appId, const char* nome) {
 String textoSistema() {
     struct A { const char* teclas; const char* pt; const char* en; const char* es; };
     static const A ATALHOS[] = {
-        {"Opt + H", "Área de trabalho", "Desktop", "Escritorio"},
-        {"Opt + Espaço", "Visão de tarefas", "Task view", "Vista de tareas"},
+        {"Opt", "Lançador", "Launcher", "Lanzador"},
         {"Alt + Tab", "Trocar de app", "Switch apps", "Cambiar de app"},
-        {"Opt + Q", "Fechar o app", "Close the app", "Cerrar la app"},
-        {"Opt + S", "Configurações", "Settings", "Ajustes"},
-        {"Opt + I", "Esta ajuda", "This help", "Esta ayuda"},
+        {"Opt + Tab", "Visão de tarefas", "Task view", "Vista de tareas"},
+        {"Opt + .", "Minimizar o app", "Minimize the app", "Minimizar la app"},
         {"Opt + L", "Bloquear a tela", "Lock the screen", "Bloquear la pantalla"},
-        {"Opt + Del", "Gerenciador de tarefas (em breve)", "Task manager (soon)", "Administrador de tareas (pronto)"},
+        {"Opt + S", "Configurações", "Settings", "Ajustes"},
+        {"Opt + V", "Volume", "Volume", "Volumen"},
+        {"Opt + W", "Wi-Fi", "Wi-Fi", "Wi-Fi"},
+        {"Opt + B", "Bluetooth", "Bluetooth", "Bluetooth"},
         {"Opt + T", "Terminal", "Terminal", "Terminal"},
-        {"Opt + E", "Arquivos (em breve)", "Files (soon)", "Archivos (pronto)"},
+        {"Opt + I", "Esta ajuda", "This help", "Esta ayuda"},
+        {"Opt + Espaço", "Print da tela", "Screenshot", "Captura de pantalla"},
+        {"Opt + Del", "Gerenciador de tarefas (em breve)", "Task manager (soon)", "Administrador de tareas (pronto)"},
         {"Opt + N", "Notificações (em breve)", "Notifications (soon)", "Notificaciones (pronto)"},
+        {"Ctrl + C, X, V", "Copiar, recortar, colar", "Copy, cut, paste", "Copiar, cortar, pegar"},
+        {"Ctrl + Z, Y", "Desfazer, refazer", "Undo, redo", "Deshacer, rehacer"},
+        {"Ctrl + A", "Selecionar tudo", "Select all", "Seleccionar todo"},
     };
     String s = txt("Atalhos do sistema\n", "System shortcuts\n", "Atajos del sistema\n");
     for (const A& a : ATALHOS) {
@@ -271,25 +290,31 @@ String textoSistema() {
     s += '\n';
     s += txt("Navegação\n"
              "Fn: um toque trava, outro destrava. Com o Fn: ; sobe, . desce, , esquerda e / direita.\n"
-             "Enter abre. Segurar o Enter ou tocar no Opt abre as opções do item. Esc ou Del volta.\n"
-             "Na área de trabalho, o toque no Opt abre a lista de todos os apps.\n"
+             "Enter abre. Segurar o Enter abre as opções do item. Esc ou Del volta.\n"
+             "Numa caixa de texto, minimizar pede o Fn: Opt + Fn + .\n"
+             "Tab passa pelos itens da tela e pela barra de cima.\n"
+             "Os prints ficam em Documentos, na pasta prints.\n"
              "Shift com o Fn segurado liga o Caps Lock (Aa na barra).",
              "Navigation\n"
              "Fn: one tap locks it, another unlocks it. With Fn: ; up, . down, , left and / right.\n"
-             "Enter opens. Holding Enter or tapping Opt opens the item's options. Esc or Del goes back.\n"
-             "On the desktop, tapping Opt opens the list of all apps.\n"
+             "Enter opens. Holding Enter opens the item's options. Esc or Del goes back.\n"
+             "In a text box, minimizing needs Fn: Opt + Fn + .\n"
+             "Tab goes through the items on the screen and the top bar.\n"
+             "Screenshots are in Documents, in the prints folder.\n"
              "Shift while holding Fn turns on Caps Lock (Aa on the bar).",
              "Navegación\n"
              "Fn: un toque lo bloquea, otro lo desbloquea. Con Fn: ; arriba, . abajo, , izquierda y / derecha.\n"
-             "Enter abre. Mantener Enter o tocar Opt abre las opciones del elemento. Esc o Del vuelve.\n"
-             "En el escritorio, tocar Opt abre la lista de todas las apps.\n"
+             "Enter abre. Mantener Enter abre las opciones del elemento. Esc o Del vuelve.\n"
+             "En un cuadro de texto, minimizar pide Fn: Opt + Fn + .\n"
+             "Tab pasa por los elementos de la pantalla y la barra de arriba.\n"
+             "Las capturas están en Documentos, en la carpeta prints.\n"
              "Shift con Fn pulsado activa el Bloq Mayús (Aa en la barra).");
     return s;
 }
 
 }  // namespace
 
-bool doApp(const char* appId, const char* nome, teclado::Evento* pendente) {
+void doApp(const char* appId, const char* nome) {
     Origem o;
     char c[64];
     for (const char* cod : {config::codigo(idioma::atual()), "en"}) {
@@ -299,20 +324,21 @@ bool doApp(const char* appId, const char* nome, teclado::Evento* pendente) {
     }
     if (o.f) {
         o.tam = o.f.size();
-        return mostrar(o, nome, pendente);
+        mostrar(o, nome);
+        return;
     }
     const String s = ficha(appId, nome);
     o.mem = s.c_str();
     o.tam = s.length();
-    return mostrar(o, nome, pendente);
+    mostrar(o, nome);
 }
 
-bool doSistema(teclado::Evento* pendente) {
+void doSistema() {
     const String s = textoSistema();
     Origem o;
     o.mem = s.c_str();
     o.tam = s.length();
-    return mostrar(o, txt("Ajuda do sistema", "System help", "Ayuda del sistema"), pendente);
+    mostrar(o, txt("Ajuda do sistema", "System help", "Ayuda del sistema"));
 }
 
 }  // namespace ajuda

@@ -16,6 +16,8 @@
 #include "icone_alfa.h"
 #include "popup.h"
 #include "seletor.h"
+#include "navegar.h"
+#include "../core/registro.h"
 #include "texto.h"
 
 namespace tela_energia {
@@ -56,6 +58,7 @@ const char* rotulo(Escolha e) {
         case Escolha::Desligar: return idioma::tr(idioma::T::Desligar);
         case Escolha::Reiniciar: return idioma::tr(idioma::T::Reiniciar);
         case Escolha::Bloquear: return idioma::tr(idioma::T::Bloquear);
+        case Escolha::TrocarConta: return idioma::tr(idioma::T::TrocarConta);
         default: return idioma::tr(idioma::T::Dormir);
     }
 }
@@ -110,6 +113,8 @@ void telaFinal(idioma::T mensagem) {
 
 void prepararParaDesligar() {
     bateria::salvar();
+    navegar::liberar(false);
+    registro::gravar();
     if (hal::sdMontado()) SD.end();
     Serial.println("[energia] SD fechado");
 }
@@ -118,22 +123,24 @@ void prepararParaDesligar() {
 
 namespace {
 
-Escolha painel(bool escuro, bool comBloquear, int px, int py, int pw, bool escurecerResto) {
+Escolha painel(bool escuro, bool comBloquear, bool comTrocar, int px, int py, int pw, bool escurecerResto) {
     auto& t = hal::tela();
     const uint16_t fundo = escuro ? 0x3186 : cor::BRANCO;
     const uint16_t corTexto = escuro ? 0xE73C : 0x3186;
     if (escurecerResto) escurecer(0, 0, px, t.height());
     t.fillRect(px, py, pw, t.height() - py, fundo);
     const int textoX = px + (TEXTO_X - PAINEL_X), iconeX = px + (ICONE_X - PAINEL_X), y0 = py + ITEM_Y0;
-    static const uint8_t* const ICONES[4] = {en_desligar, en_reiniciar, en_dormir, en_bloquear};
-    const Escolha itens[4] = {Escolha::Desligar, Escolha::Reiniciar, Escolha::Dormir, Escolha::Bloquear};
-    const int n = comBloquear ? 4 : 3;
+    const uint8_t* icones[5] = {en_desligar, en_reiniciar, en_dormir};
+    Escolha itens[5] = {Escolha::Desligar, Escolha::Reiniciar, Escolha::Dormir};
+    int n = 3;
+    if (comBloquear) { icones[n] = en_bloquear; itens[n++] = Escolha::Bloquear; }
+    if (comTrocar) { icones[n] = en_conta; itens[n++] = Escolha::TrocarConta; }
     const Fundo f = Fundo::cor(fundo);
     int foco = 0;
     auto desenhar = [&](int i, bool emFoco) {
         const int y = y0 + i * PASSO;
         t.fillRect(iconeX - seletor::RECUO, y, px + pw - iconeX + seletor::RECUO, PASSO - 1, fundo);
-        icone_alfa::mascara(ICONES[i], 10, 10, iconeX, y + 1, corTexto, fundo);
+        icone_alfa::mascara(icones[i], 10, 10, iconeX, y + 1, corTexto, fundo);
         texto::desenhar(f, emFoco ? Fonte::M12 : Fonte::R12, rotulo(itens[i]), textoX, y, corTexto);
         seletor::desenhar(iconeX, y, Fonte::R12, emFoco, fundo);
     };
@@ -141,6 +148,7 @@ Escolha painel(bool escuro, bool comBloquear, int px, int py, int pw, bool escur
     Serial.println("[energia] menu");
     for (;;) {
         sistema::tick();
+        if (navegar::pendente()) return Escolha::Nenhuma;
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
             if (ev.tipo != teclado::Tipo::Tecla) continue;
@@ -163,9 +171,15 @@ Escolha painel(bool escuro, bool comBloquear, int px, int py, int pw, bool escur
 
 }  // namespace
 
-Escolha menu(bool escuro, bool comBloquear) { return painel(escuro, comBloquear, PAINEL_X, 0, 240 - PAINEL_X, true); }
+Escolha menu(bool escuro, bool comBloquear, bool comTrocar) {
+    // "Trocar de conta" é mais largo que o painel de antes: ele cresce para a esquerda.
+    int w = 240 - PAINEL_X;
+    const int preciso = TEXTO_X - PAINEL_X + texto::largura(Fonte::M12, rotulo(Escolha::TrocarConta)) + 6;
+    if (comTrocar && preciso > w) w = preciso;
+    return painel(escuro, comBloquear, comTrocar, 240 - w, 0, w, true);
+}
 
-Escolha menuEsquerda(bool escuro, bool comBloquear) { return painel(escuro, comBloquear, 0, 15, 120, false); }
+Escolha menuEsquerda(bool escuro, bool comBloquear) { return painel(escuro, comBloquear, true, 0, 15, 120, false); }
 
 void escurecerArea(int x, int y, int w, int h) { escurecer(x, y, w, h); }
 
@@ -180,7 +194,7 @@ void fecharProgramas(const char* conta) {
 }
 
 void executar(Escolha e, const char* conta) {
-    if (e == Escolha::Nenhuma || e == Escolha::Bloquear) return;
+    if (e == Escolha::Nenhuma || e == Escolha::Bloquear || e == Escolha::TrocarConta) return;
     const bool aberta = conta && *conta;
     if (aberta && (e == Escolha::Desligar || e == Escolha::Reiniciar)) {
         if (popup::mostrar(popup::Categoria::Alerta, rotulo(e), idioma::tr(idioma::T::ProgramasFechados)) !=
@@ -197,6 +211,7 @@ void executar(Escolha e, const char* conta) {
 
 void desligar() {
     Serial.println("[energia] desligar");
+    registro::evento("Desligou pelo menu");
     prepararParaDesligar();
     telaFinal(idioma::T::PodeDesligar);
     for (;;) {
@@ -209,6 +224,7 @@ void desligar() {
 
 void reiniciar() {
     Serial.println("[energia] reiniciar");
+    registro::evento("Reiniciou pelo menu");
     prepararParaDesligar();
     Serial.flush();
     delay(50);
@@ -218,6 +234,7 @@ void reiniciar() {
 
 void dormir() {
     Serial.println("[energia] dormir");
+    registro::evento("Dormiu pelo menu");
     prepararParaDesligar();
     telaFinal(idioma::T::PodeLigarG0);
     for (uint32_t t0 = millis(); millis() - t0 < 3000;) {

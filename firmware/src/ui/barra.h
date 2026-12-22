@@ -1,14 +1,14 @@
 #pragma once
 // Barra superior (CLAUDE.md, seção 5; layout novo de 2026-12-19): faixa de 240x15 na cor da
 // barra (padrão #008EB5) com, da esquerda para a direita, o botão do Launcher, os apps
-// abertos, o Fn e o Aa, a caixa de status (notificação, atualização, Wi-Fi), a bateria
+// abertos, o Fn e o Aa, a caixa de status (notificação, atualização, volume, Wi-Fi), a bateria
 // e a hora. Os itens que recebem foco (área de trabalho, Tab) ganham um contorno de 1 px.
 
 #include <stdint.h>
 
 namespace barra {
 
-enum class Item : uint8_t { Nenhum, Launcher, App, Notificacao, Atualizacao, Wifi, Minimizar, Fechar };
+enum class Item : uint8_t { Nenhum, Launcher, App, Notificacao, Atualizacao, Volume, Wifi, Minimizar, Fechar };
 
 struct Foco {
     Item item = Item::Nenhum;
@@ -23,13 +23,16 @@ void atualizar();
 
 // Foco da área de trabalho na barra (Nenhum = sem contorno). Redesenha.
 void definirFoco(Foco f);
+Foco foco();
 
 // Janela de pastas (2026-12-20): Minimizar e Fechar no fim da barra, depois da hora (a
 // bateria e a hora vão 32 px para a esquerda). O foco neles vem por definirFoco.
 void definirJanela(bool sim);
+bool emJanela();
 
 // O app que está na tela agora (com a bolinha embaixo), ou nullptr na área de trabalho.
 void definirAppNaTela(const char* id);
+const char* appNaTela();  // "" na área de trabalho
 
 // Apps abertos mostrados na barra (o da tela e os suspensos), na ordem da barra.
 int quantidadeAbertos();
@@ -41,6 +44,7 @@ void definirNotificacao(bool sim);
 void definirAtualizacao(bool sim);
 
 // Itens visíveis da caixa de status, da esquerda para a direita. Devolve quantos.
+constexpr int MAX_STATUS = 4;
 int itensStatus(Item* out, int max);
 
 }  // namespace barra

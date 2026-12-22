@@ -8,7 +8,9 @@ namespace tela_login {
 // Precisa de pelo menos uma conta.
 int executar();
 
-enum class Desbloqueio { Entrou, Voltou, TrocarPerfil };
+// TrocarPerfil: pelo Sair, com os programas fechados. TrocarConta: pelo painel de energia, com eles
+// guardados (voltam quando a conta entrar de novo).
+enum class Desbloqueio { Entrou, Voltou, TrocarPerfil, TrocarConta };
 
 // Tela de senha do desbloqueio (pós-login, seção 5, item 3): mesma tela de senha, com a
 // seta de voltar para o bloqueio e o texto "Trocar de perfil [Opt + Esc]".

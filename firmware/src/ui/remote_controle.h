@@ -19,7 +19,7 @@ void digitar(const teclado::Evento& ev);        // um evento do teclado vira a t
 
 enum class Fim {
     Acabou,     // a sessão terminou (daqui, do PC ou da rede)
-    Minimizar,  // Opt + H: a sessão continua
+    Minimizar,  // um atalho ou a barra pediram outra tela: a sessão continua
     Bloquear,   // Opt + L ou tempo sem uso (a sessão foi encerrada)
 };
 

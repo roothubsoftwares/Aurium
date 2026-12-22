@@ -15,6 +15,7 @@
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
 #include "barra.h"
+#include "../core/registro.h"
 #include "fundo.h"
 #include "janela.h"
 #include "popup.h"
@@ -346,6 +347,7 @@ bool desinstalar(const char* id, const char* nome) {
         if (SD.exists(p)) arquivos::apagarRecursivo(p);
     }
     config::tirarDaArea(id);
+    registro::evento("Desinstalou %s%s", nome, dados ? " com os dados" : "");
     Serial.printf("[apps] %s desinstalado (%s)%s\n", id, ok ? "ok" : "com falha", dados ? " com os dados" : "");
     apps::recarregar();
     popup::mostrar(ok ? popup::Categoria::Sucesso : popup::Categoria::Erro, L("Desinstalar", "Uninstall", "Desinstalar"),
@@ -384,6 +386,8 @@ bool abrir(fs::FS& fs, const char* arquivo, const Combinado* c) {
     telaProgresso(nome, L("Instalando… não desligue o aparelho.", "Installing… don't turn off the device.",
                           "Instalando… no apagues el equipo."));
     r = aup::instalar(fs, arquivo, a, noC, progresso);
+    registro::evento("%s %s %s: %s", a.instalado ? "Atualizou" : "Instalou", nome, a.versao, aup::texto(r));
+    registro::gravar();
     if (r != aup::Resultado::Ok) { avisarErro(nome, r, a); return false; }
     if (a.instalado) esquecerEstado(a.id);
     popup::mostrar(popup::Categoria::Sucesso, nome,

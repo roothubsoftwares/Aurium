@@ -15,6 +15,8 @@
 #include "cores.h"
 #include "fundo.h"
 #include "icone.h"
+#include "navegar.h"
+#include "../core/registro.h"
 #include "texto.h"
 
 namespace tela_tarefas {
@@ -133,8 +135,8 @@ void desenharCartao(const Estado& e, int slot) {
 void desenharRodape(const Estado& e) {
     fundo::restaurar(e.fundo, 0, RODAPE_Y, 240, 135 - RODAPE_Y);
     const char* dica = e.rapida ? txt("Solte o Alt para abrir", "Release Alt to open", "Suelta Alt para abrir")
-                                : txt("Enter abre · Opt+Q fecha · Esc volta", "Enter opens · Opt+Q closes · Esc back",
-                                      "Enter abre · Opt+Q cierra · Esc vuelve");
+                                : txt("Enter abre · Del fecha · Esc volta", "Enter opens · Del closes · Esc back",
+                                      "Enter abre · Del cierra · Esc vuelve");
     texto::desenhar(e.fundo, Fonte::R12, dica, 120, RODAPE_Y, cor::BRANCO, Alinha::Centro);
 }
 
@@ -179,9 +181,17 @@ void moverFoco(Estado& e, int novo) {
     borda(e, xCartao(novo - e.primeiro), CARTAO_Y, CARTAO_W, CARTAO_H, true);
 }
 
+// Sem caixa de texto: as setas valem com ou sem o Fn.
+Tecla seta(const teclado::Evento& ev) {
+    if (ev.tecla != Tecla::Caractere) return ev.tecla;
+    return ev.c == ',' || ev.c == '<' ? Tecla::Esquerda : ev.c == '/' || ev.c == '?' ? Tecla::Direita : ev.tecla;
+}
+
 }  // namespace
 
 Acao executar(int conta, bool rapida, bool deUmApp, char* idEscolhido, size_t tam) {
+    navegar::naVisaoDeTarefas(true);
+    struct Fim { ~Fim() { navegar::naVisaoDeTarefas(false); } } fim;
     Estado e;
     strlcpy(e.conta, contas::conta(conta).id, sizeof(e.conta));
     e.indiceConta = conta;
@@ -210,26 +220,27 @@ Acao executar(int conta, bool rapida, bool deUmApp, char* idEscolhido, size_t ta
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
             if (ev.tipo == Tipo::Atalho) {
-                if (ev.c == 'l') { sistema::pedirBloqueio(); continue; }  // abre por cima (sistema::tick)
-                if (ev.c == 'h') return Acao::AreaDeTrabalho;
-                if (ev.tecla == Tecla::Espaco) return Acao::Voltar;
-                if (ev.c == 'q' && e.n > 0) {
-                    lua_app::fecharSuspenso(e.lista[e.foco].id, e.indiceConta);
-                    recarregar(e);
-                    if (e.primeiro > 0 && e.primeiro + VISIVEIS > e.n) e.primeiro = e.n > VISIVEIS ? e.n - VISIVEIS : 0;
-                    desenharCartoes(e);
-                }
+                if (ev.tecla == Tecla::Tab) return Acao::Voltar;  // Opt + Tab de novo fecha
                 continue;
             }
             if (ev.tipo != Tipo::Tecla) continue;
-            if (ev.tecla == Tecla::Tab) {
+            const Tecla t = seta(ev);
+            if (t == Tecla::Tab) {
                 moverFoco(e, e.foco + (ev.shift ? -1 : 1));
-            } else if (ev.tecla == Tecla::Direita) {
+            } else if (t == Tecla::Direita) {
                 moverFoco(e, e.foco + 1);
-            } else if (ev.tecla == Tecla::Esquerda) {
+            } else if (t == Tecla::Esquerda) {
                 moverFoco(e, e.foco - 1);
             } else if (ev.tecla == Tecla::Enter && e.n > 0) {
                 return abrir(e.foco);
+            } else if (ev.tecla == Tecla::Del && e.n > 0 && !e.rapida) {  // Del fecha o app em foco
+                registro::evento("Fechou %s pela Visão de tarefas", e.lista[e.foco].id);
+                lua_app::fecharSuspenso(e.lista[e.foco].id, e.indiceConta);
+                recarregar(e);
+                if (e.primeiro > 0 && e.primeiro + VISIVEIS > e.n) e.primeiro = e.n > VISIVEIS ? e.n - VISIVEIS : 0;
+                fundo::restaurar(e.fundo, 0, 15, 240, RODAPE_Y - 15);
+                barra::desenhar();
+                desenharCartoes(e);
             } else if (ev.ehEsc() || ev.tecla == Tecla::Del) {
                 return Acao::Voltar;
             }

@@ -18,11 +18,9 @@ namespace lua_app {
 
 enum class Saida {
     Fechou,
-    Suspendeu,    // Opt + H
-    Bloquear,     // Opt + L ou tempo sem uso
+    Suspendeu,    // o Minimizar da barra
+    Bloquear,     // tem de sair: bloqueio, ou um atalho que leva a outra tela (ui/navegar.h)
     Erro,
-    Tarefas,      // Opt + Espaço: suspenso, abrir a Visão de tarefas
-    TrocaRapida,  // Alt + Tab: suspenso, troca rápida
 };
 
 constexpr unsigned LIMITE_KB = 120;  // provisório (seção 6): fixar quando o núcleo for medido

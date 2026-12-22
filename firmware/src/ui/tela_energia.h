@@ -8,17 +8,18 @@
 
 namespace tela_energia {
 
-enum class Escolha { Nenhuma, Desligar, Reiniciar, Dormir, Bloquear };
+enum class Escolha { Nenhuma, Desligar, Reiniciar, Dormir, Bloquear, TrocarConta };
 
 // O painel lateral. Nenhuma = fechou com Esc (quem chamou redesenha a tela). comBloquear:
 // com a conta aberta (área de trabalho), o painel tem também Bloquear, no fim.
-Escolha menu(bool temaEscuro, bool comBloquear = false);
+// comTrocar: também Trocar de conta (2026-12-22), o último; só não aparece onde já se escolhe a conta.
+Escolha menu(bool temaEscuro, bool comBloquear = false, bool comTrocar = true);
 // O mesmo painel no lugar do menu do Launcher (x 0 a 119, abaixo da barra), sem escurecer
 // de novo o resto (o menu do Launcher já escureceu).
 Escolha menuEsquerda(bool temaEscuro, bool comBloquear);
 
 // Faz o que foi escolhido. contaAberta: o id da conta em uso (nullptr antes do login).
-// Só volta se a pessoa cancelou o aviso ou escolheu Bloquear (quem chamou cuida disso).
+// Só volta se a pessoa cancelou o aviso ou escolheu Bloquear ou TrocarConta (quem chamou cuida disso).
 void executar(Escolha e, const char* contaAberta);
 
 // Escurece 40% um pedaço da tela (lendo os pixels de volta pela SPI).

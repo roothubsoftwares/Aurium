@@ -25,7 +25,6 @@ enum class T : unsigned char {
     LanNotificacoes,
     LanBrilho,
     LanVolume,
-    LanWifiBt,
     LanConfiguracoes,
     EmBreve,
     Ok,

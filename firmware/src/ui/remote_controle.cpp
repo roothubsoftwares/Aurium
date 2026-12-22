@@ -10,6 +10,7 @@
 #include "../hal/hal.h"
 #include "barra.h"
 #include "popup.h"
+#include "navegar.h"
 #include "seletor.h"
 #include "texto.h"
 
@@ -194,18 +195,18 @@ void desenharQuadro(const Cores& c, const Quadro& q) {
 }
 
 const char* textoAjuda() {
-    return L("Opt (toque): troca entre teclado e mouse.\n"
+    return L("Opt + M: troca entre teclado e mouse.\n"
              "Teclado: as teclas digitam no PC. Trave o Fn (um toque) para usar as setas e o Esc.\n"
              "Mouse: ; . , / movem o ponteiro (duas juntas = diagonal). A ou Enter = botão esquerdo, D = botão direito, E = botão da rodinha; segurar a tecla segura o botão. W e S rolam. Espaço = duplo clique. G prende o botão esquerdo, para arrastar.\n"
-             "Opt + H minimiza sem desconectar. Opt + Q encerra.",
-             "Opt (tap): switches between keyboard and mouse.\n"
+             "Opt + Fn + . minimiza sem desconectar (no mouse, sem o Fn). Opt + X encerra.",
+             "Opt + M: switches between keyboard and mouse.\n"
              "Keyboard: keys type on the PC. Lock Fn (one tap) to use the arrows and Esc.\n"
              "Mouse: ; . , / move the pointer (two together = diagonal). A or Enter = left button, D = right button, E = wheel button; holding the key holds the button. W and S scroll. Space = double click. G locks the left button, for dragging.\n"
-             "Opt + H minimizes and stays connected. Opt + Q ends.",
-             "Opt (toque): cambia entre teclado y ratón.\n"
+             "Opt + Fn + . minimizes and stays connected (in mouse mode, without Fn). Opt + X ends.",
+             "Opt + M: cambia entre teclado y ratón.\n"
              "Teclado: las teclas escriben en el PC. Fija el Fn (un toque) para usar las flechas y Esc.\n"
              "Ratón: ; . , / mueven el puntero (dos juntas = diagonal). A o Enter = botón izquierdo, D = botón derecho, E = botón de la rueda; mantener la tecla mantiene el botón. W y S desplazan. Espacio = doble clic. G fija el botón izquierdo, para arrastrar.\n"
-             "Opt + H minimiza sin desconectar. Opt + Q termina.");
+             "Opt + Fn + . minimiza sin desconectar (en ratón, sin Fn). Opt + X termina.");
 }
 
 // --- Mouse -------------------------------------------------------------------------------
@@ -364,7 +365,9 @@ Fim executar() {
     while (m5remote::estado() == m5remote::Estado::Vendo) {
         sistema::tick();
         barra::atualizar();
+        if (navegar::pendente()) { soltarTudo(); return Fim::Minimizar; }  // a sessão continua
         if (sistema::bloqueioPendente()) { fim = Fim::Bloquear; m5remote::encerrarSessao(); break; }
+        if (q.teclado) teclado::marcarDigitacao();  // as letras vão para o PC
         const uint32_t agora = millis(), us = micros();
         const float dt = fminf((us - ultima) / 1e6f, 0.1f);
         ultima = us;
@@ -392,18 +395,14 @@ Fim executar() {
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
             if (ev.tipo == Tipo::Atalho) {
-                if (ev.c == 'q') m5remote::encerrarSessao();
-                else if (ev.c == 'l') { fim = Fim::Bloquear; m5remote::encerrarSessao(); }
-                else if (ev.c == 'h') { soltarTudo(); return Fim::Minimizar; }
+                if (ev.c == 'x') m5remote::encerrarSessao();
                 else if (ev.c == 'i') {
                     soltarTudo();
                     popup::mostrar(popup::Categoria::Info, L("Teclado e mouse", "Keyboard and mouse", "Teclado y ratón"), textoAjuda());
                     dicaAte = millis();
                     desenharTudo();
                 }
-                continue;
-            }
-            if (ev.tipo == Tipo::ToqueOpt) {
+                if (ev.c != 'm') continue;
                 soltarTudo();
                 const bool tec = !q.teclado;
                 q = Quadro{};

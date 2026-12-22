@@ -120,6 +120,7 @@ MASCARAS = [
     ("pop_fechar", "close_small.svg", (14, 14)),
     ("ic_download", "Icon/download.svg", (11, 11)),  # barra: atualização disponível
     ("ic_wifi", "Icon/wifiBar.svg", (11, 11)),
+    ("ic_volume", "volume.svg", (11, 11)),
     # janela de pastas (2026-12-19): o desenho fica com ~10 px no quadro
     ("jan_minimizar", "minimize.svg", (20, 20)),
     ("jan_fechar", "close_small.svg", (20, 20)),
@@ -152,6 +153,7 @@ MASCARAS = [
     # painel de energia (2026-12-20)
     ("en_desligar", "power.svg", (10, 10)), ("en_reiniciar", "refresh.svg", (10, 10)),
     ("en_dormir", "bedtime.svg", (10, 10)), ("en_bloquear", "lock.svg", (10, 10)),
+    ("en_conta", "account_circle.svg", (10, 10)),
     # menu ⋮ das pastas e da Lixeira (2026-12-20)
     ("mn_colar", "menu/content_paste.svg", (10, 10)), ("mn_nova_pasta", "create_new_folder.svg", (10, 10)),
     ("mn_selecionar", "select.svg", (10, 10)), ("mn_desselecionar", "menu/deselect.svg", (10, 10)),

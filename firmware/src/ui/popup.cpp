@@ -11,6 +11,7 @@
 #include "cores.h"
 #include "texto.h"
 #include "seletor.h"
+#include "../core/registro.h"
 
 namespace popup {
 
@@ -288,10 +289,16 @@ int g_abertos = 0;  // pop-ups na tela agora (um aviso do sistema não abre por 
 
 bool aberto() { return g_abertos > 0; }
 
+void registrar(const char* titulo, Escolha e) {
+    static const char* const NOMES[] = {"Sim", "Não", "Cancelar", "Ok"};
+    registro::evento("Aviso \"%s\": %s", titulo, NOMES[(int)e]);
+}
+
 Escolha mostrar(Categoria cat, const char* titulo, const char* mensagem, bool naoVermelho) {
     g_abertos++;
     const Escolha e = mostrarInterno(cat, titulo, mensagem, naoVermelho, 0);
     g_abertos--;
+    registrar(titulo, e);
     return e;
 }
 
@@ -299,6 +306,7 @@ Escolha mostrarComEspera(const char* titulo, const char* mensagem, int segundos)
     g_abertos++;
     const Escolha e = mostrarInterno(Categoria::Alerta, titulo, mensagem, false, segundos);
     g_abertos--;
+    registrar(titulo, e);
     return e;
 }
 

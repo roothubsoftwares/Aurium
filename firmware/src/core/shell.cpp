@@ -16,6 +16,7 @@
 #include "../ui/tela_setup.h"
 #include "../ui/popup.h"
 #include "../ui/barra.h"
+#include "registro.h"
 
 namespace shell {
 
@@ -91,6 +92,32 @@ void cmdCriarConta(Print& out, char* arg) {
 }
 
 }  // namespace
+
+// Apaga um caminho recursivamente SÓ no cartão (SD.*), mesmo em pastas cujo nome também
+// existe no C: (config, system, usuarios); o drives::de roteia esses para o C:, então aqui
+// não dá para usar o apagarRecursivo comum.
+static bool apagarNoCartao(const char* caminho) {
+    File d = SD.open(caminho);
+    if (!d) return false;
+    if (!d.isDirectory()) { d.close(); return SD.remove(caminho); }
+    bool ok = true;
+    for (;;) {
+        String filhos[24];
+        int n = 0;
+        d.rewindDirectory();
+        for (File f = d.openNextFile(); f && n < 24; f = d.openNextFile()) {
+            String nm = f.name();
+            const int sl = nm.lastIndexOf('/');
+            filhos[n++] = String(caminho) + "/" + (sl >= 0 ? nm.substring(sl + 1) : nm);
+            f.close();
+        }
+        if (n == 0) break;
+        for (int i = 0; i < n; i++) ok &= apagarNoCartao(filhos[i].c_str());
+        if (!ok) break;
+    }
+    d.close();
+    return SD.rmdir(caminho) && ok;
+}
 
 bool executar(char* linha, Print& out, Origem origem) {
     while (*linha == ' ') linha++;
@@ -219,6 +246,33 @@ bool executar(char* linha, Print& out, Origem origem) {
         out.flush();
         delay(200);
         ESP.restart();
+    } else if (!strcmp(linha, "sd-limpar")) {
+        // PROVISÓRIO (dev): zera o cartão SD (só o cartão, nunca o C:), mantendo a conta e o
+        // Wi-Fi (NVS). O aparelho recria as pastas do sistema no próximo boot. Exige "sim".
+        if (!arg || strcmp(arg, "sim")) {
+            out.println("uso: sd-limpar sim  (apaga TUDO do cartao; conta e Wi-Fi ficam no aparelho)");
+            return true;
+        }
+        if (!hal::sdMontado()) { out.println("sd-limpar: cartao nao montado"); return true; }
+        String nomes[48];
+        int n = 0;
+        File raiz = SD.open("/");
+        for (File f = raiz.openNextFile(); f && n < 48; f = raiz.openNextFile()) {
+            String nm = f.name();
+            const int sl = nm.lastIndexOf('/');
+            nomes[n++] = String("/") + (sl >= 0 ? nm.substring(sl + 1) : nm);
+            f.close();
+        }
+        raiz.close();
+        int ok = 0, falha = 0;
+        for (int i = 0; i < n; i++) {
+            if (nomes[i] == "/System Volume Information") continue;  // do Windows: não dá para apagar
+            out.printf("apagando %s\n", nomes[i].c_str());
+            out.flush();
+            if (apagarNoCartao(nomes[i].c_str())) ok++;
+            else falha++;
+        }
+        out.printf("sd-limpar: %d apagado(s), %d falha(s)\n", ok, falha);
     } else if (!strcmp(linha, "sistema")) {
         // "sistema" (estado), "sistema instalar <arquivo>" e "sistema anterior" (core/ota.h).
         if (!arg || !strcmp(arg, "estado")) {
@@ -236,6 +290,10 @@ bool executar(char* linha, Print& out, Origem origem) {
         } else {
             out.println("uso: sistema [estado|instalar <arquivo>|anterior]");
         }
+    } else if (!strcmp(linha, "registro")) {
+        // "registro [linhas]": o registro de uso, do mais novo para o mais antigo.
+        const int k = arg ? atoi(arg) : 0;
+        if (registro::listar(out, k > 0 ? k : 20) < 0) out.println("registro: sem o C: ou sem memoria");
     } else if (!strcmp(linha, "aup")) {
         // Teste de desenvolvimento: "aup conferir|instalar <arquivo do cartão> [c]" (core/aup.h),
         // sem a tela do Instalador.

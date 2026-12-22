@@ -15,6 +15,7 @@
 #include "cores.h"
 #include "fundo.h"
 #include "icone_alfa.h"
+#include "navegar.h"
 #include "../recursos/gerado/recursos.h"
 #include "tela_login.h"
 #include "texto.h"
@@ -242,7 +243,8 @@ bool noLugar() {
     if (conta < 0) return true;
     g_fechou = false;
     aviso_bateria::pausar(true);  // nenhum aviso por cima do bloqueio e da senha
-    struct Retomar { ~Retomar() { aviso_bateria::pausar(false); } } retomar;
+    navegar::pausar(true);        // nem atalhos do sistema
+    struct Retomar { ~Retomar() { aviso_bateria::pausar(false); navegar::pausar(false); } } retomar;
     const uint32_t t0 = millis();
     const bool guardou = guardarTela();
     const bool naRam = !guardou && guardarTelaRam();
@@ -284,12 +286,6 @@ Saida executar(int conta) {
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
             const bool temSenha = contas::conta(conta).temSenha;
-            // Opt + Esc direto aqui: só para contas sem senha (as com senha usam o texto
-            // "Trocar de perfil" da tela de senha).
-            if (ev.tipo == teclado::Tipo::Atalho && ev.tecla == Tecla::Esc) {
-                if (!temSenha && contas::quantidade() > 1) return Saida::TrocarPerfil;
-                continue;
-            }
             if (!abre(ev)) continue;
             // O bloco da hora sobe; sem RAM para isso, fade pela luz da tela.
             const bool fade = !subirBloco(e.fundo);
@@ -297,6 +293,7 @@ Saida executar(int conta) {
             if (!temSenha) { g_acender = fade; return Saida::Desbloqueou; }
             switch (tela_login::senhaDesbloqueio(conta, fade)) {
                 case tela_login::Desbloqueio::Entrou: return Saida::Desbloqueou;
+                case tela_login::Desbloqueio::TrocarConta: g_fechou = false; return Saida::TrocarPerfil;
                 case tela_login::Desbloqueio::TrocarPerfil: g_fechou = true; return Saida::TrocarPerfil;
                 case tela_login::Desbloqueio::Voltou:
                     desenharTudo(e, conta);

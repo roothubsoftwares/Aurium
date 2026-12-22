@@ -31,6 +31,8 @@
 #include "icones_apps.h"
 #include "popup.h"
 #include "seletor.h"
+#include "navegar.h"
+#include "../core/registro.h"
 #include "texto.h"
 #include "../recursos/gerado/recursos.h"
 
@@ -99,18 +101,13 @@ bool esperar(teclado::Evento& ev, const std::function<void()>& enquanto = nullpt
         sistema::tick();
         if (sistema::bloqueioPendente()) {
             g_sair = true;
-            g_saida = Saida::Bloquear;
+            g_saida = navegar::pendente() ? Saida::Minimizar : Saida::Bloquear;
             return false;
         }
         barra::atualizar();
         if (enquanto) enquanto();
+        if (g_digitando) teclado::marcarDigitacao();
         while (teclado::proximo(ev)) {
-            if (ev.tipo == teclado::Tipo::Atalho) {
-                if (ev.c == 'l') sistema::pedirBloqueio();
-                if (ev.c == 'h') { g_sair = true; g_saida = Saida::Minimizar; return false; }
-                if (ev.c == 'q') { g_sair = true; g_saida = Saida::Fechar; return false; }
-                continue;
-            }
             if (ev.tipo == teclado::Tipo::Tecla) { setasSemFn(ev); return true; }
         }
     }
@@ -172,6 +169,14 @@ void titulo(const char* t) {
         else if (g_nTrilha < TRILHA_MAX) strlcpy(g_trilha[g_nTrilha++], t, sizeof(g_trilha[0]));
     }
     desenharCaminho();
+    // O registro de uso: a tela em que a pessoa entrou (titulo() roda de novo a cada redesenho).
+    static char ultima[TRILHA_MAX * 40];
+    char c[sizeof(ultima)] = "";
+    for (int i = 0; i < g_nTrilha; i++) { if (i) strlcat(c, "/", sizeof(c)); strlcat(c, g_trilha[i], sizeof(c)); }
+    if (strcmp(c, ultima)) {
+        strlcpy(ultima, c, sizeof(ultima));
+        if (c[0]) registro::evento("Abriu Configurações/%s", c);
+    }
 }
 
 // Texto cortado com "…" para caber em 'largura'.
@@ -443,6 +448,7 @@ int lista(const char* tit, Rolagem& r, bool principal = false,
             const int n = vizinho(r.foco, 1);
             if (n != r.foco) { r.foco = n; desenharLinhas(r, principal); }
         } else if (t == Tecla::Enter && selecionavel(r.foco)) {
+            registro::evento("Escolheu %s", g_l[r.foco].rotulo);
             return r.foco;
         }
     }
@@ -2761,6 +2767,42 @@ void recuperacao(const char* tit) {
     ESP.restart();
 }
 
+// Registro de uso (core/registro.h): uma planilha para abrir no PC, nos Documentos da conta. Tem
+// o que todas as contas fizeram: só administrador.
+void salvarRegistro(const char* tit) {
+    namespace cam = app_pastas::caminhos;
+    char pasta[120], c[180], nome[48];
+    cam::documentos(pasta, sizeof(pasta));
+    if (relogio::acertado()) {
+        const time_t agora = time(nullptr);
+        struct tm m;
+        localtime_r(&agora, &m);
+        strftime(nome, sizeof(nome), "registro-%Y%m%d-%H%M%S.csv", &m);
+    } else {
+        for (int i = 1; i < 1000; i++) {
+            snprintf(nome, sizeof(nome), "registro-%d.csv", i);
+            snprintf(c, sizeof(c), "%s/%s", pasta, nome);
+            if (!cam::existe(c)) break;
+        }
+    }
+    snprintf(c, sizeof(c), "%s/%s", pasta, nome);
+    // Em UTF-16 ele ocupa o dobro: no C: tem que sobrar espaço para o sistema.
+    const bool cabe = hal::sdMontado() || drives::cTotal() - drives::cUsado() > 400 * 1024;
+    File f = cabe ? cam::abrir(c, FILE_WRITE) : File();
+    const int n = f ? registro::exportar(f) : -1;
+    if (f) f.close();
+    if (n < 0 && cabe) cam::apagarTudo(c);
+    char msg[220];
+    if (n >= 0)
+        snprintf(msg, sizeof(msg), L("%d linhas salvas em Documentos, no arquivo %s. Ele abre no Excel.",
+                                     "%d lines saved in Documents, in the file %s. It opens in Excel.",
+                                     "%d líneas guardadas en Documentos, en el archivo %s. Se abre en Excel."), n, nome);
+    else
+        strlcpy(msg, L("Não foi possível salvar. Veja se há espaço no disco.", "Could not save. Check the free space.",
+                       "No se pudo guardar. Revisa el espacio libre."), sizeof(msg));
+    popup::mostrar(n >= 0 ? popup::Categoria::Sucesso : popup::Categoria::Erro, tit, msg);
+}
+
 void itemSistema(const char* tit) {
     Rolagem r;
     config::Aparelho& a = config::aparelho();
@@ -2769,10 +2811,12 @@ void itemSistema(const char* tit) {
         const char* sAur = L("Sobre o Aurium", "About Aurium", "Acerca de Aurium");
         const char* dev = L("Modo desenvolvedor", "Developer mode", "Modo desarrollador");
         const char* rec = L("Recuperação", "Recovery", "Recuperación");
+        const char* reg = L("Salvar registro de uso", "Save activity log", "Guardar registro de uso");
         novaLista();
         add(sDisp);
         add(sAur);
         if (eu().admin) {  // só administrador (9.13)
+            add(reg);
             add(dev, "", a.modoDesenvolvedor);
             add(rec);
         }
@@ -2780,8 +2824,9 @@ void itemSistema(const char* tit) {
         if (e < 0) return;
         if (e == 0) sobreDispositivo(sDisp);
         else if (e == 1) sobreAurium(sAur);
-        else if (e == 2) alternarDesenvolvedor();
-        else if (e == 3) recuperacao(rec);
+        else if (e == 2) salvarRegistro(reg);
+        else if (e == 3) alternarDesenvolvedor();
+        else if (e == 4) recuperacao(rec);
         if (g_sair) return;
     }
 }
@@ -2946,7 +2991,7 @@ const char* nomeItem(int i) {
         case DATA: return L("Data e hora", "Date and time", "Fecha y hora");
         case IDIOMA: return L("Região e idioma", "Region and language", "Región e idioma");
         case ACESS: return L("Acessibilidade", "Accessibility", "Accesibilidad");
-        case SOM: return L("Som", "Sound", "Sonido");
+        case SOM: return L("Volume", "Volume", "Volumen");
         case TELA: return L("Tela e bloqueio", "Display and lock", "Pantalla y bloqueo");
         case ARMAZ: return L("Armazenamento", "Storage", "Almacenamiento");
         case UPDATE: return "Aurium Update";
@@ -2964,7 +3009,7 @@ const uint8_t* iconeItem(int i) {
 
 }  // namespace
 
-static_assert(WIFI == ITEM_WIFI && UPDATE == ITEM_UPDATE, "itens de abertura direta");
+static_assert(WIFI == ITEM_WIFI && SOM == ITEM_VOLUME && TELA == ITEM_TELA && UPDATE == ITEM_UPDATE && BT == ITEM_BLUETOOTH, "itens de abertura direta");
 
 // Minimizar (seção 7): /usuarios/<conta>/tmp/configuracoes/state.json guarda o item em que
 // a janela estava (-1: o menu principal). Os abertos só listam apps com esse arquivo.
@@ -3057,7 +3102,7 @@ Saida executar(int& conta, int direto) {
         snprintf(resumo, sizeof(resumo), L("Em %s", "In %s", "En %s"),
                  ultimo >= 0 ? nomeItem(ultimo) : L("Configurações", "Settings", "Ajustes"));
         tarefas::registrar(config::idConta(), "configuracoes", resumo);
-    } else if (g_saida == Saida::Fechar) {
+    } else if (g_saida == Saida::Fechar && direto < 0) {  // aberta direto (Volume): não mexe na janela minimizada
         apagarMinimizado();
     }
     conta = g_conta;

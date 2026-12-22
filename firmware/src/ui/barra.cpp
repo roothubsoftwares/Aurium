@@ -6,6 +6,7 @@
 #include <M5GFX.h>
 #include "../core/apps.h"
 #include "../core/config.h"
+#include "../core/registro.h"
 #include "../core/relogio.h"
 #include "../core/tarefas.h"
 #include "../core/wifi.h"
@@ -212,13 +213,17 @@ void desenharEstado(const Estado& e) {
     }
     x = bx - ESPACO - 1;
 
-    // Caixa de status (da direita para a esquerda: Wi-Fi, download, bolinha verde).
+    // Caixa de status (da direita para a esquerda: Wi-Fi, volume, download, bolinha verde).
     if (e.wifi) {
         x -= 11;
         icone_alfa::mascara(s, ic_wifi, 11, 11, x, ICONE_Y, corT, fundo);
         if (e.foco.item == Item::Wifi) contorno(s, x, ICONE_Y, 11, 11, corT);
         x -= ESPACO;
     }
+    x -= 11;  // o volume aparece sempre (2026-12-22)
+    icone_alfa::mascara(s, ic_volume, 11, 11, x, ICONE_Y, corT, fundo);
+    if (e.foco.item == Item::Volume) contorno(s, x, ICONE_Y, 11, 11, corT);
+    x -= ESPACO;
     if (e.atualizacao) {
         x -= 11;
         icone_alfa::mascara(s, ic_download, 11, 11, x, ICONE_Y, corT, fundo);
@@ -262,7 +267,25 @@ void definirJanela(bool sim) {
     atualizar();
 }
 
+Foco foco() { return g_foco; }
+bool emJanela() { return g_janela; }
+const char* appNaTela() { return g_naTela; }
+
 void definirAppNaTela(const char* id) {
+    // O registro de uso: o app que abriu e como ele saiu (minimizado fica nos abertos).
+    if (id && strcmp(id, g_naTela)) {
+        const int i = apps::procurar(id);
+        registro::lugar(i >= 0 ? apps::nome(i) : id);
+        registro::evento("Abriu %s", i >= 0 ? apps::nome(i) : id);
+    } else if (!id && g_naTela[0]) {
+        const int i = apps::procurar(g_naTela);
+        bool minimizado = false;
+        tarefas::Tarefa t[MAX_ABERTOS];
+        const int n = tarefas::listar(config::idConta(), t, MAX_ABERTOS);
+        for (int k = 0; k < n; k++) minimizado |= !strcmp(t[k].id, g_naTela);
+        registro::evento("%s %s", minimizado ? "Minimizou" : "Fechou", i >= 0 ? apps::nome(i) : g_naTela);
+        registro::lugar("Área de trabalho");
+    }
     strlcpy(g_naTela, id ? id : "", sizeof(g_naTela));
     bateria::definirApp(id);
 }
@@ -277,6 +300,7 @@ int itensStatus(Item* out, int max) {
     int n = 0;
     if (g_notif && n < max) out[n++] = Item::Notificacao;
     if (g_atualizacao && n < max) out[n++] = Item::Atualizacao;
+    if (n < max) out[n++] = Item::Volume;
     if (wifi::estado() == wifi::Estado::Conectado && n < max) out[n++] = Item::Wifi;
     return n;
 }

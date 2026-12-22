@@ -1,23 +1,18 @@
 #include "aviso_bateria.h"
 
 #include <Arduino.h>
-#include <SD.h>
 #include "../core/bateria.h"
 #include "../core/config.h"
-#include "../core/drives.h"
 #include "../core/idioma.h"
 #include "../core/m5remote.h"
 #include "../core/sistema.h"
 #include "../hal/hal.h"
 #include "popup.h"
+#include "tela_guardada.h"
 
 namespace aviso_bateria {
 
 namespace {
-
-constexpr int FAIXA = 8;
-constexpr const char* ARQ_SD = "/tmp/.tela_aviso.raw";
-constexpr const char* ARQ_C = "/.tela_aviso.raw";
 
 bool g_liberado = false;
 int g_pausado = 0;
@@ -32,55 +27,6 @@ const char* L(const char* pt, const char* en, const char* es) {
         case idioma::Lingua::Es: return es;
         default: return en;
     }
-}
-
-// Onde guardar a tela: o cartão, ou o C: sem ele.
-fs::FS* disco(const char*& caminho) {
-    if (hal::sdMontado()) { caminho = ARQ_SD; return &SD; }
-    if (drives::cMontado()) { caminho = ARQ_C; return &drives::c(); }
-    return nullptr;
-}
-
-bool guardar() {
-    const char* p;
-    fs::FS* fs = disco(p);
-    if (!fs) return false;
-    auto& t = hal::tela();
-    const int W = t.width(), H = t.height();
-    uint16_t* buf = (uint16_t*)malloc(W * FAIXA * 2);
-    if (!buf) return false;
-    if (fs == &SD) SD.mkdir("/tmp");
-    File f = fs->open(p, FILE_WRITE);
-    bool ok = (bool)f;
-    for (int y = 0; ok && y < H; y += FAIXA) {
-        const int h = H - y < FAIXA ? H - y : FAIXA;
-        t.readRect(0, y, W, h, buf);
-        ok = f.write((const uint8_t*)buf, W * h * 2) == (size_t)(W * h * 2);
-    }
-    if (f) f.close();
-    free(buf);
-    if (!ok) fs->remove(p);
-    return ok;
-}
-
-void restaurar() {
-    const char* p;
-    fs::FS* fs = disco(p);
-    if (!fs) return;
-    auto& t = hal::tela();
-    const int W = t.width(), H = t.height();
-    uint16_t* buf = (uint16_t*)malloc(W * FAIXA * 2);
-    File f = fs->open(p, FILE_READ);
-    if (buf && f) {
-        for (int y = 0; y < H; y += FAIXA) {
-            const int h = H - y < FAIXA ? H - y : FAIXA;
-            if (f.read((uint8_t*)buf, W * h * 2) != W * h * 2) break;
-            t.pushImage(0, y, W, h, (const lgfx::swap565_t*)buf);
-        }
-    }
-    if (f) f.close();
-    free(buf);
-    fs->remove(p);
 }
 
 bool podeMostrar() {
@@ -101,9 +47,9 @@ void mostrar(int limite) {
             "The battery is at 80%. To keep your battery healthy, unplug the charger.",
             "La batería está al 80%. Para cuidar de la batería, desconecta el cargador.");
     Serial.printf("[bateria] aviso de %d%%\n", limite);
-    const bool guardou = guardar();
+    const bool guardou = tela_guardada::guardar("aviso");
     popup::mostrar(popup::Categoria::Info, titulo, msg);
-    if (guardou) restaurar();
+    if (guardou) tela_guardada::restaurar("aviso");
     else Serial.println("[bateria] tela nao guardada (sem espaco ou RAM)");
     g_mostrando = false;
 }

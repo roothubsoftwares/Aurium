@@ -24,7 +24,10 @@
 #include "hal/teclado.h"
 #include "ui/cores.h"
 #include "ui/fundo.h"
+#include "ui/navegar.h"
+#include "ui/campo.h"
 #include "ui/tela_area.h"
+#include "core/registro.h"
 #include "ui/tela_bloqueio.h"
 #include "ui/tela_boot.h"
 #include "ui/tela_energia.h"
@@ -35,20 +38,11 @@
 namespace {
 int g_motivo = 0;
 
-// Guarda no SD a versão e o motivo de cada boot: um travamento ou reinício deixa rastro
-// mesmo quando a serial não responde.
-void registrarBoot() {
-    if (!hal::sdMontado()) return;
-    File f = SD.open("/logs/sistema.log", FILE_APPEND);
-    if (!f) return;
-    f.printf("boot %s motivo=%d\n", AURIUM_VERSAO, g_motivo);
-    f.close();
-}
 }  // namespace
 
 // 10 KB em vez dos 8 KB do Arduino: as telas se chamam umas às outras (área de trabalho, pastas,
 // Instalador, pop-up), e com 8 KB sobrava pouco mais de 1 KB (medido em 2026-12-21).
-SET_LOOP_TASK_STACK_SIZE(10 * 1024);
+SET_LOOP_TASK_STACK_SIZE(12 * 1024);
 
 void setup() {
     // Espera curta pelo PC. NUNCA 0: no HWCDC do framework (Arduino 2.0.17) o contador de
@@ -97,10 +91,10 @@ void setup() {
     arquivos::limparTmp();
     aup::recuperar();  // uma instalação de app que a falta de energia interrompeu
     tela_boot::animar();
-    if (sd) registrarBoot();
-    tela_boot::animar();
     idioma::carregarInstalados();  // idiomas de pacote (/system/lang/), antes do idioma salvo
     config::carregar();  // idioma e fuso do aparelho
+    registro::iniciar(g_motivo);  // o registro de uso e de travamentos (C:), já com o fuso
+    navegar::iniciar();           // atalhos do sistema
     bateria::iniciar();  // o registro da bateria (C:), antes do primeiro tick
     // Já durante a tela de carregamento (2026-12-19): se o Wi-Fi ficou ligado, começa a
     // conectar na rede salva ao alcance (9.2), e a procura de atualização (9.11) espera a
@@ -148,6 +142,9 @@ void loop() {
     for (;;) {
         config::entrarNaConta(contas::conta(conta).id);
         Serial.printf("[sistema] entrou: %s\n", contas::conta(conta).id);
+        registro::usuario(contas::conta(conta).nome);
+        registro::lugar("Área de trabalho");
+        registro::evento("Entrou na conta");
         ota::confirmar();  // chegou numa conta: a versão nova deu certo
         memoria::imprimir("login");
         sistema::limparBloqueio();
@@ -168,6 +165,10 @@ void loop() {
             // Sem apps abertos ainda, não há o que avisar ("Tudo o que estiver aberto será
             // salvo" vem com a suspensão de apps, seção 7). Vai para a escolha de conta.
             Serial.println("[sistema] trocar de conta");
+            registro::evento("Saiu da conta");
+            campo::copiar("");  // o texto copiado é da conta
+            registro::usuario("");
+            registro::lugar("Escolha de conta");
             config::entrarNaConta(nullptr);  // a escolha de conta usa o idioma do aparelho
             conta = tela_login::executar();
         }

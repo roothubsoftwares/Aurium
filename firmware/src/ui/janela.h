@@ -24,7 +24,7 @@ uint16_t corVerde();     // e do de Sucesso
 void cortar(texto::Fonte f, const char* in, char* out, size_t tam, int largura);
 void escrever(texto::Fonte f, const char* s, int x, int y, uint16_t cor, int largura);
 
-// Como a pessoa pediu para sair da janela (barra, Opt + H, Opt + Q).
+// Como a pessoa pediu para sair da janela pelos botões da barra (os atalhos: ui/navegar.h).
 enum class Pedido { Nenhum, Minimizar, Fechar };
 Pedido pedido();
 void limparPedido();

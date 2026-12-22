@@ -444,10 +444,7 @@ private:
                 sistema::tick();
                 if (sistema::bloqueioPendente()) return;
                 while (k == Tecla::Nenhuma && teclado::proximo(ev)) {
-                    if (ev.tipo == teclado::Tipo::Atalho) {
-                        if (ev.c == 'l') sistema::pedirBloqueio();
-                        fim = true;
-                    } else if (ev.tipo == teclado::Tipo::Tecla) {
+                    if (ev.tipo == teclado::Tipo::Tecla) {
                         k = seta(ev);
                         fim = k == Tecla::Nenhuma;
                     }

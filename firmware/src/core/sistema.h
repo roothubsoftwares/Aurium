@@ -21,8 +21,11 @@ bool telaApagada();
 
 // true quando a conta aberta deve ser bloqueada (a tela apagou). A tela de área de
 // trabalho consulta isto e volta; a tela de bloqueio chama limparBloqueio().
+// Também é true quando a tela tem de sair por outro motivo: um atalho ou a barra pediram
+// outra tela (ui/navegar.h). Quem abriu a tela (a área de trabalho) sabe a diferença.
 bool bloqueioPendente();
 void limparBloqueio();
+void definirSaida(bool sim);
 
 // Bloqueio no lugar (2026-12-20): com a conta aberta, o tick() abre a tela de bloqueio por
 // cima da tela atual e, ao desbloquear, devolve a tela como estava. 'fn' roda o bloqueio e

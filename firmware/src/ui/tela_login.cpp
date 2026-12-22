@@ -223,8 +223,10 @@ bool tentarEntrar(Estado& e) {
 }
 
 // O botão ⏻: o painel de energia. Só volta se a pessoa desistiu (aí redesenha a tela).
-void abrirEnergia(Estado& e) {
-    const tela_energia::Escolha esc = tela_energia::menu(e.escuro);
+// Verdadeiro: escolheu Trocar de conta (a tela de escolha não mostra esse item).
+bool abrirEnergia(Estado& e) {
+    const tela_energia::Escolha esc = tela_energia::menu(e.escuro, false, e.modo == Modo::Senha);
+    if (esc == tela_energia::Escolha::TrocarConta) { limparSenha(e); return true; }
     tela_energia::executar(esc, e.desbloqueio ? contas::conta(e.conta).id : nullptr);
     if (e.modo == Modo::Escolha) {
         desenharEscolha(e);
@@ -233,10 +235,11 @@ void abrirEnergia(Estado& e) {
         mudarFoco(e, Foco::Energia);
         desenharCampo(e);
     }
+    return false;
 }
 
 // O que a tela de senha faz com uma tecla.
-enum class Acao { Nada, Entrou, Voltar, Sair };
+enum class Acao { Nada, Entrou, Voltar, Sair, TrocarConta };
 
 Acao tratarSenha(Estado& e, const teclado::Evento& ev) {
     if (ev.ehEsc()) {
@@ -273,11 +276,11 @@ Acao tratarSenha(Estado& e, const teclado::Evento& ev) {
     if (ev.tecla == Tecla::Enter) {
         switch (e.foco) {
             case Foco::Sair: limparSenha(e); return Acao::Sair;
-            case Foco::Energia: abrirEnergia(e); return Acao::Nada;
+            case Foco::Energia: return abrirEnergia(e) ? Acao::TrocarConta : Acao::Nada;
             default: return tentarEntrar(e) ? Acao::Entrou : Acao::Nada;
         }
     }
-    const bool digita = ev.tecla == Tecla::Caractere || ev.tecla == Tecla::Espaco;
+    const bool digita = (ev.tecla == Tecla::Caractere && !ev.ctrl) || ev.tecla == Tecla::Espaco;
     if (e.foco != Foco::Campo && (digita || ev.tecla == Tecla::Del)) mudarFoco(e, Foco::Campo);
     if (ev.tecla == Tecla::Del) {
         if (e.tam > 0) e.senha[--e.tam] = 0;
@@ -296,6 +299,7 @@ Acao tratarSenha(Estado& e, const teclado::Evento& ev) {
 }
 
 void piscarCursor(Estado& e) {
+    teclado::marcarDigitacao();
     if (e.revelando && millis() - e.revelouEm >= 2000) {
         e.revelando = false;
         desenharCampo(e);
@@ -357,12 +361,12 @@ int executar() {
                 } else if (t == Tecla::Enter) {
                     if (e.foco == Foco::Energia) abrirEnergia(e);
                     else if (!contas::conta(e.conta).temSenha) return e.conta;
-                    else desenharSenha(e);
+                    else { desenharSenha(e); teclado::marcarDigitacao(); }
                 }
             } else {
                 Acao a = tratarSenha(e, ev);
                 if (a == Acao::Entrou) return e.conta;
-                if (a == Acao::Voltar || a == Acao::Sair) {
+                if (a == Acao::Voltar || a == Acao::Sair || a == Acao::TrocarConta) {
                     e.foco = Foco::Conta;
                     desenharEscolha(e);
                 }
@@ -377,6 +381,7 @@ Desbloqueio senhaDesbloqueio(int conta, bool comFade) {
     e.conta = conta;
     e.desbloqueio = true;
     desenharSenha(e);
+    teclado::marcarDigitacao();
     if (comFade) sistema::esmaecer(true);
     sistema::limparBloqueio();
     for (;;) {
@@ -388,15 +393,11 @@ Desbloqueio senhaDesbloqueio(int conta, bool comFade) {
         }
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
-            if (ev.tipo == teclado::Tipo::Atalho && ev.tecla == Tecla::Esc) {  // Opt + Esc = Sair
-                limparSenha(e);
-                if (confirmarSair(e)) return Desbloqueio::TrocarPerfil;
-                continue;
-            }
             if (ev.tipo != teclado::Tipo::Tecla) continue;
             Acao a = tratarSenha(e, ev);
             if (a == Acao::Entrou) return Desbloqueio::Entrou;
             if (a == Acao::Voltar) return Desbloqueio::Voltou;
+            if (a == Acao::TrocarConta) return Desbloqueio::TrocarConta;
             if (a == Acao::Sair && confirmarSair(e)) return Desbloqueio::TrocarPerfil;
         }
         piscarCursor(e);

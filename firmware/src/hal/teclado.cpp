@@ -76,6 +76,7 @@ Evento eventoDe(int k, bool repeticao) {
     ev.ctrl = g_agora[K_CTRL];
     ev.alt = g_agora[K_ALT];
     ev.repeticao = repeticao;
+    ev.fn = g_fnFixado || g_agora[K_FN];
     const bool comFn = g_fnFixado || g_agora[K_FN];
     const bool optSeguro = g_agora[K_OPT];
 
@@ -218,11 +219,35 @@ void atualizar() {
     }
 }
 
+namespace {
+Filtro (*g_filtro)(Evento&) = nullptr;
+bool (*g_parado)() = nullptr;
+uint32_t g_digitouEm = 0;
+bool g_digitou = false;
+constexpr uint32_t DIGITANDO_MS = 1000;
+}  // namespace
+
+void definirFiltro(Filtro (*filtro)(Evento&), bool (*parado)()) {
+    g_filtro = filtro;
+    g_parado = parado;
+}
+
+void marcarDigitacao() { g_digitouEm = millis(); g_digitou = true; }
+bool digitando() {
+    if (g_digitou && millis() - g_digitouEm > DIGITANDO_MS) g_digitou = false;
+    return g_digitou;
+}
+
 bool proximo(Evento& ev) {
-    if (g_ini == g_fim) return false;
-    ev = g_fila[g_ini];
-    g_ini = (g_ini + 1) % FILA;
-    return true;
+    while (g_ini != g_fim) {
+        if (g_parado && g_parado()) return false;
+        ev = g_fila[g_ini];
+        g_ini = (g_ini + 1) % FILA;
+        const Filtro f = g_filtro ? g_filtro(ev) : Filtro::Passar;
+        if (f == Filtro::Passar) return true;
+        if (f == Filtro::Parar) return false;
+    }
+    return false;
 }
 
 uint32_t ultimaAtividade() { return g_ultimaAtividade; }
@@ -251,6 +276,29 @@ void remota(int x, int y, bool apertada) {
 void soltarRemotas() {
     for (int k = 0; k < TOTAL; k++)
         if (g_remota[k]) { if (g_remotaVista[k]) g_remota[k] = false; else g_soltarRemota[k] = true; }
+}
+
+bool simular(const char* s) {
+    static const struct { const char* nome; int k; } NOMES[] = {
+        {"opt", K_OPT}, {"fn", K_FN}, {"shift", K_SHIFT}, {"ctrl", K_CTRL}, {"alt", K_ALT}, {"esc", id(0, 0)},
+        {"del", id(13, 0)}, {"tab", id(0, 1)}, {"enter", id(13, 2)}, {"espaco", id(13, 3)}};
+    int ks[5], n = 0;
+    while (*s) {
+        const char* f = strchr(s + 1, '+');
+        const size_t t = f ? f - s : strlen(s);
+        int k = -1;
+        for (const auto& x : NOMES)
+            if (strlen(x.nome) == t && !strncmp(s, x.nome, t)) k = x.k;
+        for (int i = 0; k < 0 && t == 1 && i < TOTAL; i++)
+            if (!ehModificador(i) && caractereDe(i, false) == *s) k = i;
+        if (k < 0 || n == 5) return false;
+        ks[n++] = k;
+        s += t;
+        if (*s == '+') s++;
+    }
+    for (int i = 0; i < n; i++) remota(ks[i] % COLUNAS, ks[i] / COLUNAS, true);
+    for (int i = 0; i < n; i++) remota(ks[i] % COLUNAS, ks[i] / COLUNAS, false);
+    return n > 0;
 }
 
 bool fnFixado() { return g_fnFixado; }

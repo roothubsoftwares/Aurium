@@ -7,6 +7,7 @@
 #include "ota.h"
 #include "esp_task_wdt.h"
 #include "../hal/hal.h"
+#include "../hal/teclado.h"
 #include <Preferences.h>
 #include "arquivos.h"
 #include "config.h"
@@ -194,7 +195,8 @@ void executar(char* linha) {
         return;
     }
     const bool soSerial = !strcmp(cmd, "arq-abrir") || !strcmp(cmd, "arq-b64") || !strcmp(cmd, "arq-fechar") ||
-                          !strcmp(cmd, "arq-bin") || !strcmp(cmd, "rm") || !strcmp(cmd, "remote");
+                          !strcmp(cmd, "arq-bin") || !strcmp(cmd, "rm") || !strcmp(cmd, "remote") || !strcmp(cmd, "tecla") || !strcmp(cmd, "arq-ler") ||
+                          !strcmp(cmd, "travar");
     if (soSerial && !config::aparelho().modoDesenvolvedor) {
         Serial.printf("%s: so com o modo desenvolvedor ligado (Configuracoes > Sistema)\n", cmd);
         return;
@@ -215,6 +217,33 @@ void executar(char* linha) {
             m5remote::definirServidor(h, modo && !strcmp(modo, "ws"));
         }
         m5remote::imprimirEstado();
+        return;
+    }
+    if (!strcmp(cmd, "tecla")) {  // teste: "tecla opt+v" (hal/teclado.h)
+        Serial.println(arg && teclado::simular(arg) ? "ok" : "uso: tecla <opt+v|fn+;|enter|...>");
+        return;
+    }
+    if (!strcmp(cmd, "travar")) {  // teste do registro de uso: um erro de memória ou um laço sem fim
+        Serial.println("travando de propósito");
+        delay(50);
+        if (arg && !strcmp(arg, "laco")) for (;;) {}
+        *(volatile int*)4 = 1;
+    }
+    if (!strcmp(cmd, "arq-ler")) {  // teste: um print da tela em base64 (só da pasta prints)
+        if (!arg || !strstr(arg, "/prints/") || strstr(arg, "..")) { Serial.println("erro: so da pasta prints"); return; }
+        File f = drives::de(arg).open(arg, FILE_READ);
+        if (!f) { Serial.println("erro: nao abriu"); return; }
+        uint8_t b[96], t[132];
+        size_t n, k;
+        Serial.printf("arq %u\n", (unsigned)f.size());
+        while ((n = f.read(b, sizeof(b))) > 0) {
+            mbedtls_base64_encode(t, sizeof(t), &k, b, n);
+            Serial.printf(":%s\n", (char*)t);
+            esp_task_wdt_reset();
+            delay(1);
+        }
+        f.close();
+        Serial.println("fim");
         return;
     }
     if (soSerial) { cmdArquivo(cmd, arg); return; }

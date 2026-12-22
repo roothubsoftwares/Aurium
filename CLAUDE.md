@@ -47,7 +47,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
   | **Launcher** | `img/Icon/launcher11.png` (11×11) em x 3, y 2 | Enter abre a grade de todos os apps |
   | **Apps abertos** | a partir de x = 20, 6 px entre eles; ícones pequenos de `img/Icon/` (`...9.png`, 9 a 13 px), centrados na altura | o app que está na tela tem uma **bolinha de 2×2** embaixo (y = 12). App sem ícone pequeno: quadrado 9×9 na cor dele |
   | Fn, Aa | Roboto 12, à esquerda da caixa de status | só quando ativos |
-  | **Caixa de status** | da esquerda para a direita: bolinha verde, download, Wi-Fi; 4 px entre eles | só os ativos (abaixo) |
+  | **Caixa de status** | da esquerda para a direita: bolinha verde, download, volume, Wi-Fi; 4 px entre eles | só os ativos (abaixo); o volume, sempre |
   | **Bateria** | corpo 24×11 em y = 2 com pino 2×5 à direita; contorno e carga na cor da faixa; dentro, branco | 0 a 20% `#FF3B3B`, até 50% `#FFC107`, acima `#39FF02` |
   | Porcentagem | **dentro** da bateria, Roboto Medium 8, preta | 9.3: desligada, só o desenho |
   | **Hora** | Roboto Medium 12, termina em x = 236, centrada na altura | segue 9.5 (24 h / 12 h, rede ou manual) |
@@ -55,6 +55,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 - **Caixa de status:**
   - **Bolinha verde** `#99FF00` (5×5): aparece quando chega uma notificação; some quando as notificações são lidas ou limpas.
   - **Download** (`img/Icon/download.svg`, 11×11): só com atualização do sistema (9.11). Enter abre o **Aurium Update**. Substitui a bolinha amarela de antes.
+  - **Volume** (`img/volume.svg`, 11×11; 2026-12-22): sempre aparece, à esquerda do Wi-Fi. Enter abre a tela **Volume** das Configurações.
   - **Wi-Fi** (`img/Icon/wifiBar.svg`, 11×11): só com o Wi-Fi conectado. Enter abre a tela **Wi-Fi** das Configurações.
   - Os SVGs viram máscaras de cobertura e são pintados na cor do texto da barra.
 - **Foco:** o Launcher, os apps abertos e os itens da caixa de status **não usam o seletor ▶**: o item em foco ganha um **contorno de 1 px** na cor do texto da barra.
@@ -73,26 +74,34 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
   - **Exceção:** no setup, fora das caixas de texto, as setas, o Esc e o Del funcionam sem o Fn (seção 10, "Layout das telas do setup"). Na tela de bloqueio pós-login, `;` (ou `:`) funciona como ▲ mesmo sem o Fn (seção 5).
 - **Caps Lock**: alterna maiúsculas/minúsculas; com ele ligado a barra mostra **Aa**.
 - **Enter**: clique. **Segurar Enter (~0,6 s)** ou tecla **Opt**: "botão direito" (menu de opções do item). **Esc / Backspace**: voltar ou fechar menu. **Alt+Tab**: trocar de app.
-- **Atalhos do sistema** (decididos em 2026-12-17; duas teclas, porque as teclas são pequenas):
+- **Atalhos do sistema** (refeitos em 2026-12-22; **valem por cima de qualquer atalho antigo citado neste documento**: Opt + H, Opt + Q, Opt + E e Opt + Esc **saíram**, e o Opt + Espaço mudou de função). Código: `firmware/src/ui/navegar.cpp`, um filtro só para o sistema inteiro.
 
   | Atalho | Ação |
   |---|---|
-  | **Opt + H** | **Área de trabalho** (launcher). O app aberto é **suspenso** (estado em JSON, seção 7), não fechado, e continua na Visão de tarefas |
-  | **Opt + Espaço** | **Visão de tarefas**: mostra todos os apps abertos (suspensos), como o Win + Tab do Windows (ver abaixo) |
-  | **Opt + Q** | **Fecha o app atual** (de verdade, não suspende). Com dados não salvos, pergunta "Deseja salvar? Sim / Não" (seção 7) |
-  | **Opt + ← (Del)** | Gerenciador de tarefas |
+  | **Alt + Tab** | Alterna entre as janelas abertas |
+  | **Opt** (toque) | Abre o **Lançador** (o menu da barra), em qualquer app |
+  | **Opt + ▼** (`.`) | **Minimiza** o app. Numa caixa de texto, só com o Fn (Opt + Fn + `.`) |
+  | **Opt + Tab** | **Visão de tarefas** |
+  | **Opt + L** | Bloqueia a tela |
+  | **Opt + S** | Configurações |
+  | **Opt + I** | Ajuda |
+  | **Opt + Del** (ou ←) | Gerenciador de tarefas ("Em breve"). Numa caixa de texto, só o Del |
+  | **Opt + Espaço** | **Print da tela**: `prints/print-<data>-<hora>.bmp` nos Documentos da conta; a luz pisca |
   | **Opt + T** | Terminal |
-  | **Opt + S** | Configurações (S de "Sistema") |
-  | **Opt + E** | App **Arquivos** (como o Win + E do Windows, que abre o Explorer) |
-  | **Opt + I** | **Ajuda do app atual**: manual de como o app funciona (ver abaixo) |
-  | **Opt + N** | Lista de notificações |
-  | **Opt + L** | Bloquear a tela |
-  | **Opt + Esc** | **Trocar de perfil**, na tela de bloqueio pós-login e na tela de senha do desbloqueio (seção 5) |
+  | **Opt + N** | Notificações ("Em breve") |
+  | **Opt + V**, **Opt + W**, **Opt + B** | Volume, Wi-Fi, Bluetooth |
+  | **Ctrl + C, X, V** | Copiar, recortar, colar (caixas de texto, pastas, Terminal) |
+  | **Ctrl + Z, Y** | Desfazer, refazer |
+  | **Ctrl + A** | Selecionar tudo |
 
-  - **Opt + ←** é o Opt junto com a tecla **← / Del** (a de apagar, no canto superior direito), não a seta ← do Fn. Funciona igual em qualquer tela, inclusive nas de texto: o Opt não faz nada durante a digitação, então não há conflito. Del sozinho continua apagando ou voltando.
-  - Letras valem em maiúscula ou minúscula (Caps Lock ligado ou não).
-  - **Opt sozinho continua sendo o "botão direito"**, que só dispara ao **soltar** o Opt sem ter apertado outra tecla junto, como a tecla Windows no PC. Se outra tecla foi apertada, vale o atalho. **Exceção:** na área de trabalho, o toque no Opt abre a lista de todos os apps (ver "Área de trabalho").
-  - **Opt + qualquer tecla é reservado ao sistema**: os apps não recebem essas combinações. Assim um app travado não impede abrir o gerenciador para encerrá-lo, e sobra espaço para atalhos novos do sistema. A documentação da API deve dizer isso.
+  - Nenhum vale na tela de bloqueio nem no login. Com um pop-up aberto, só o Opt + L e o print.
+  - O Volume, o Wi-Fi e o Bluetooth abertos por atalho voltam para o app de origem ao fechar.
+  - **Ctrl:** o texto copiado é um só para todo o sistema (até 127 bytes) e some ao sair da conta. **De uma senha não se copia nem se recorta.** Nas pastas, o Ctrl + Z desfaz até 8 operações enquanto a janela não for fechada; o que foi criado vai para a Lixeira, e "Excluir definitivo" não tem volta. No Terminal, o Ctrl + C sem seleção cancela a linha.
+  - Letras valem em maiúscula ou minúscula.
+  - O "botão direito" (menu de opções do item) agora é só **segurar o Enter**.
+  - **Opt + qualquer tecla é reservado ao sistema**: os apps não recebem.
+  - No Aurium Remote, **Opt + M** troca mouse e teclado e **Opt + X** encerra o acesso.
+- **Barra superior dentro dos apps** (2026-12-22): ← / → e Tab andam pela barra inteira, como uma fila só (Lançador → apps abertos → Volume, Wi-Fi → Minimizar → Fechar), e o Enter abre o item.
 - **Ajuda (Opt + I)** (decidido em 2026-12-17):
   - **Quem mostra é o sistema**, num visor de ajuda próprio, igual para todos os apps. O app não precisa programar nada, só trazer o texto.
   - O texto vem no pacote, em `ajuda/<idioma>.txt` (ver 12.2). Segue o idioma do app, cai para o inglês se faltar (9.6).
@@ -104,13 +113,13 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
   - **Leitura aos poucos:** ao abrir, o sistema passa pelo arquivo uma vez e guarda só onde cada linha começa (4 bytes por linha, até 1.500 linhas); cada tela relê do SD só as 6 linhas que aparecem.
   - O manual usa só os caracteres da fonte do aparelho: setas como `←` não existem na Roboto gravada (ASCII e Latin-1, mais • … −).
   - A ajuda do sistema lista também os atalhos que ainda não existem, marcados "(em breve)".
-- **Visão de tarefas (Opt + Espaço)**, inspirada no Win + Tab, mas com layout próprio para 240×135 (aprovado em 2026-12-17):
+- **Visão de tarefas (Opt + Tab)**, inspirada no Win + Tab, mas com layout próprio para 240×135 (aprovado em 2026-12-17):
   - **Sem miniatura da tela dos apps:** não há framebuffer (seção 6), então o sistema não tem uma "foto" da tela de cada app. Cada app aparece como um **cartão** com:
     - o **ícone**;
     - o **nome**;
     - **uma linha de resumo** que o próprio app devolve no `on_suspend()` (ex.: "Editando notas.txt", "Rádio: Jovem Pan").
   - Cartões em fila horizontal, o mais recente primeiro. As setas movem o foco (borda de seleção, 9.7).
-  - **Enter** abre o app escolhido; **Opt + Q** fecha o app selecionado, com a pergunta de salvar quando preciso; **Esc / Del** volta.
+  - **Enter** abre o app escolhido; **Del** fecha o app selecionado; **Esc** volta.
   - Serviços em segundo plano (ex.: música tocando) aparecem numa linha no rodapé, sem cartão.
   - **Alt+Tab** continua como **troca rápida**: segura o Alt e cada Tab passa para o próximo app; ao soltar o Alt, abre o escolhido. A Visão de tarefas fica aberta até a pessoa escolher.
   - Testar no aparelho se o teclado lê bem as combinações com Opt. (Testado em 2026-12-18: Opt + Espaço e Alt + Tab funcionam.)
@@ -175,7 +184,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 > - **Ao ligar e depois do "Sair"** aparece sempre a **escolha de conta**, mesmo com uma conta só. Foto **redonda de 38×38** (os desenhos de `ui/avatar`, recortados no círculo com a borda suave) com centro em (120, 57); nome em Roboto Medium 12, centralizado, topo em y = 83; setas pequenas (triângulos de 4×7 em x 11 e 225, y = 67) **só com outras contas**. Enter escolhe (conta sem senha entra direto). Sem caixa de texto, as setas valem com ou sem o Fn.
 > - **Tela de senha** (no boot e no desbloqueio): foto em (120, 41), nome com o topo em y = 68, caixa x 70, y 89, **100×18**, fundo branco e **borda de 1 px na cor de destaque da conta**; **Ok** (Roboto Medium 12, x = 179, topo em y = 91) à direita; **Sair** (Roboto Medium 12, x = 7, topo em y = 118) embaixo à esquerda. **Tab:** caixa → Ok → Sair → ⏻. As setas com o Fn também andam. Esc volta (no boot, para a escolha; no desbloqueio, para a tela de bloqueio).
 > - **Sair** no desbloqueio (também **Opt + Esc**): pop-up de Alerta "Todos os programas serão fechados e o que não foi salvo será perdido." Sim fecha os apps da conta (apaga o `/usuarios/<conta>/tmp`) e abre a escolha de conta. No boot, volta direto para a escolha.
-> - **Botão ⏻** (`img/power.svg`, 12×12, x 221, y 118) nas duas telas e na grade de apps: abre o **painel de energia** à direita (x 136 a 239, a tela de trás escurecida 40%), com **Desligar, Reiniciar e Dormir** (e **Bloquear** no fim, com a conta aberta). Cada item tem um ícone de 10 px em x = 150 (`power`, `refresh`, `bedtime` e `lock` de `img/`, na cor do texto) e o texto em Roboto 12 (o em foco em Roboto Medium 12) em x = 164, topos em y 6, 25, 44 e 63, com o seletor padrão antes do ícone; fundo branco (tema escuro: `#333333`). O "Trocar de conta" do menu de energia antigo saiu (agora é o Sair).
+> - **Botão ⏻** (`img/power.svg`, 12×12, x 221, y 118) nas duas telas e na grade de apps: abre o **painel de energia** à direita (x 136 a 239, a tela de trás escurecida 40%), com **Desligar, Reiniciar e Dormir** (e **Bloquear** no fim, com a conta aberta). Cada item tem um ícone de 10 px em x = 150 (`power`, `refresh`, `bedtime` e `lock` de `img/`, na cor do texto) e o texto em Roboto 12 (o em foco em Roboto Medium 12) em x = 164, topos em y 6, 25, 44 e 63, com o seletor padrão antes do ícone; fundo branco (tema escuro: `#333333`). **Trocar de conta** (`account_circle.svg`, 2026-12-22) é o último item, no menu do Launcher, na grade e na tela de senha: vai para a escolha de conta **sem fechar os programas** (o Sair fecha), que voltam quando a conta entrar de novo. Só não aparece na própria escolha de conta. O painel da direita cresce para a esquerda para o texto caber.
 >   - Com uma conta aberta, **Desligar e Reiniciar** mostram o mesmo aviso do Sair antes. Sem conta aberta (antes do login), vão direto.
 >   - **Desligar:** fade-out da tela atual (12 passos, ~0,5 s) até o fundo `#333333`, e aparecem o letreiro **"aurium"** (Poppins Medium 20, 72×16, centralizado, y = 59) e **"Você já pode desligar esse equipamento"** (Roboto 12, centralizado, topo em y = 116), os dois em `#999999`. Fica nessa tela até a chave física.
 >   - **Dormir:** a mesma tela, com "Para ligar de novo, aperte o botão G0", por 3 s, e o sono profundo.
@@ -271,6 +280,7 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
     - **Senha certa:** abre a área de trabalho, com os apps suspensos como estavam.
     - **Senha errada:** mostra o **pop-up de erro** "Senha incorreta" (seção 5, "Pop-up do sistema") e aplica a espera crescente (9.9).
     - **Nada digitado até a tela apagar** (tempo de 9.9): volta para esta tela de bloqueio. A seta de voltar e o Esc também voltam para cá.
+- **O Opt + Esc saiu em 2026-12-22**: a troca de conta é por **Trocar de conta** no painel de energia ou pelo **Sair** da tela de senha. O texto abaixo é o histórico.
 - **Trocar de perfil: Opt + Esc** (decidido em 2026-12-18). Esc é a tecla `esc` / `` ` `` do canto superior esquerdo.
   - Na **tela de senha do desbloqueio**, embaixo do campo, aparece o texto **"Trocar de perfil [Opt + Esc]"** ("Switch profile", "Cambiar de perfil"): Roboto 12, branco, sem fundo, alinhado à esquerda com o campo (x = 38), topo em y = 110. Fica à esquerda do "Entrar", sem encostar nele.
   - **Antes de trocar, o sistema avisa** (decidido em 2026-12-18): "Tudo o que estiver aberto será salvo." **Enter** continua; **Esc** cancela e fica onde estava. O aviso é um pop-up de alerta (seção 5, "Pop-up do sistema"). Se a conta não tem nenhum app aberto, o aviso não aparece.
@@ -280,7 +290,7 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
   - Esse texto só existe no desbloqueio. Na tela de senha do boot, a seta de voltar e o Esc já levam à escolha de conta.
 
 ### Área de trabalho (dashboard) (layout novo de 2026-12-19, aprovado no aparelho)
-Abre depois do login e com **Opt + H**. Tem **três faixas**: a barra superior (15 px, acima), a **área dos ícones** (100 px, y 15 a 114) e a **faixa do nome** (20 px, y 115 a 134).
+Abre depois do login e ao minimizar um app. Tem **três faixas**: a barra superior (15 px, acima), a **área dos ícones** (100 px, y 15 a 114) e a **faixa do nome** (20 px, y 115 a 134).
 
 - **Wallpaper:** o padrão, `img/dashboard.png` (madeira com "aurium", desde 2026-12-19), convertido pela CLI para `/system/wallpapers/dashboard.raw` (RGB565, 240×135; a imagem original tem 239×135 e é esticada 1 px na conversão).
   - É o **wallpaper embutido no firmware** (seção 10) e o padrão de toda **conta nova**. Se a conta escolheu outro fundo (9.3), a área de trabalho usa o dela.
@@ -296,7 +306,7 @@ Abre depois do login e com **Opt + H**. Tem **três faixas**: a barra superior (
   - **Tab** passa pelos grupos: ícones → **Launcher** → **apps abertos** → **caixa de status** → ícones. Grupos vazios são pulados. **▲ na linha de cima** dos ícones vai para o **Launcher** (2026-12-20). Na barra, **← / →** andam por ela inteira como uma fila só (Launcher → apps abertos → caixa de status), passando de um grupo para o outro; **Enter** abre (Launcher: grade de todos os apps; app aberto: volta para ele, maximizado; download e Wi-Fi: as telas acima); **Esc**, **Del** ou **↓** voltam aos ícones.
   - **Segurar Enter (~0,6 s)** abre o menu de opções do app [ainda não existe].
   - O carrossel de 3 ícones de 2026-12-17 saiu.
-- **Menu do Launcher** (protótipo de 2026-12-20, aprovado no aparelho): **Enter no Launcher da barra** abre um painel à esquerda (x 0 a 119, abaixo da barra; fundo branco, tema escuro `#333333`), com o resto da área escurecido 40%. Itens com ícone de 12 px (Material Symbols preenchidos de `img/launcher/`, x = 14) e texto em Roboto 12 (o em foco em Roboto Medium 12, x = 30): **Apps** (a lista de todos os apps no mesmo painel, em ordem alfabética: ícone de **20 px** em x 16, reduzido dos de 36 px de `img/Icon/`, e o nome em Roboto 12 em x = 46, **4 por tela** com 24 px entre elas e o ▼ em x 60, y 120; Enter abre o app, Esc volta ao menu; apps sem desenho ainda usam o quadrado provisório de 24 px), **Notificações** ("Em breve" por enquanto), **Brilho** (abre Tela e bloqueio), **Volume** (a barra de volume), **Wi-Fi/Bluetooth** (a tela Wi-Fi) e **Configurações**. **5 por tela** (topos em y 22, 39, 56, 73 e 89), rolando; um **▼** (6×5, x 57, y 111) avisa que há mais embaixo e vira ▲ no fim. O **⏻** (12×12, x 104, y 119) troca o painel pelo **de energia, no mesmo lugar** (Desligar, Reiniciar, Dormir, Bloquear); Esc nele volta ao menu. ↑ / ↓ (ou Tab) andam, → vai ao ⏻, Enter escolhe, Esc, Del ou ← fecham. O toque no Opt continua abrindo direto a grade.
+- **Menu do Launcher** (protótipo de 2026-12-20, aprovado no aparelho): **Enter no Launcher da barra** abre um painel à esquerda (x 0 a 119, abaixo da barra; fundo branco, tema escuro `#333333`), com o resto da área escurecido 40%. Itens com ícone de 12 px (Material Symbols preenchidos de `img/launcher/`, x = 14) e texto em Roboto 12 (o em foco em Roboto Medium 12, x = 30): **Apps** (a lista de todos os apps no mesmo painel, em ordem alfabética: ícone de **20 px** em x 16, reduzido dos de 36 px de `img/Icon/`, e o nome em Roboto 12 em x = 46, **4 por tela** com 24 px entre elas e o ▼ em x 60, y 120; Enter abre o app, Esc volta ao menu; apps sem desenho ainda usam o quadrado provisório de 24 px), **Notificações** ("Em breve" por enquanto), **Brilho** (abre Tela e bloqueio), **Volume** (a barra de volume) e **Configurações** (o Wi-Fi/Bluetooth saiu em 2026-12-22: o Wi-Fi abre pela barra e pelas Configurações). Os 5 cabem na tela (topos em y 22, 39, 56, 73 e 89); com mais, a lista rola e um **▼** (6×5, x 57, y 111) avisa. O **⏻** (12×12, x 104, y 119) troca o painel pelo **de energia, no mesmo lugar** (Desligar, Reiniciar, Dormir, Bloquear, Trocar de conta); Esc nele volta ao menu. ↑ / ↓ (ou Tab) andam, → vai ao ⏻, Enter escolhe, Esc, Del ou ← fecham. O toque no Opt continua abrindo direto a grade.
 - **Launcher = todos os apps** (decidido em 2026-12-17): abre a lista com **todos os apps instalados**. Na área de trabalho ela abre com:
   - **Enter no Launcher** da barra (ou no "+", para adicionar);
   - **um toque no Opt** (apertar e soltar sem outra tecla).
@@ -458,7 +468,7 @@ Objetivo: o aparelho não pode ser invadido pela rede nem servir de ponte para a
 - **Respostas de servidores têm tamanho limitado:** linhas de cabeçalho de até 256 bytes, até 48 linhas, corpo com o máximo do item (`pacotes.cpp`) ou 256 bytes (ip-api). Um servidor ou alguém no meio do caminho não consegue encher a RAM.
 - **Downloads:** HTTPS só com a raiz ISRG Root X1, hostname conferido pelo TLS, SHA-256 gravado no firmware, sem seguir redirecionamentos. O **ip-api** é HTTP sem TLS: a resposta é só uma sugestão, e o fuso tem que estar na tabela do firmware (caracteres e deslocamento conferidos).
 - **NTP** não é autenticado: alguém na rede pode atrasar ou adiantar a hora. Nada de segurança depende da hora por enquanto (licenças e certificados com validade terão de levar isso em conta).
-- **Shell pela USB:** quem está do outro lado do cabo pode ser qualquer PC, ou um programa malicioso nele. **Fora do modo desenvolvedor**, só `help`, `ver`, `free`, `uptime`, `df` e `reboot`. Arquivos, contas, `fabrica`, `previa`, `popup`, `barra`, `data` e `m5remote` exigem o modo desenvolvedor, que só um administrador liga no próprio aparelho. O `conta-testar` (que conferia senhas pela serial e permitia tentar sem limite) **saiu**.
+- **Shell pela USB:** quem está do outro lado do cabo pode ser qualquer PC, ou um programa malicioso nele. **Fora do modo desenvolvedor**, só `help`, `ver`, `free`, `uptime`, `df` e `reboot`. Arquivos, contas, `fabrica`, `previa`, `popup`, `barra`, `data`, `registro`, `tecla`, `arq-ler`, `travar` e `m5remote` exigem o modo desenvolvedor, que só um administrador liga no próprio aparelho. O `conta-testar` (que conferia senhas pela serial e permitia tentar sem limite) **saiu**.
 - **O aparelho não ataca o PC pela USB:** o firmware usa só a serial CDC (`ARDUINO_USB_MODE=1`), sem teclado HID nem pendrive. Quando vierem o cofre de senhas e o deck de atalhos (USB HID, seção 13), o HID só pode ser ligado por uma ação da pessoa no aparelho.
 - **Apps em Lua** não têm rede, arquivos (`io`, `os`), `require`, `debug`, `load`, `dofile`, `loadfile` nem `string.dump`.
 - **Limites honestos:**
@@ -581,7 +591,7 @@ Protótipos de 2026-12-18. Tudo é navegado com o marcador de triângulo, como n
     - **Cor sólida:** 18 cores (6 × 3, quadrados de 12 px, o seletor antes da cor em foco). **Escolher** abre **Escolha a cor** (aprovada): prévia de 110×65, caixa do código `#RRGGBB`, barra de matiz e barra da cor até o preto, e o botão Escolher.
     - Preferência `fundo_area` / `fundo_bloqueio`: -1 padrão, 0 a 0xFFFF cor sólida, -10 - i o wallpaper i do sistema, -100 a imagem própria (`fundo::daConta`).
   - **Cores** (protótipo de 2026-12-21): Tema escuro (ícone `contrast.svg`, chave), **Cor em destaque** com as 18 cores (6 × 3, as mesmas da Cor sólida; a que vale tem contorno na cor do texto) e **Escolher** (abre Escolha a cor). A cor vale na hora para a barra e para tudo o que usa a cor padrão; a antiga "Cor da barra superior" saiu.
-  - **Brilho e Som** (protótipo de 2026-12-21): uma linha só com o ícone, o nome e a barra à direita (x 103, 122×4, cheia na cor de destaque, o resto `#A1A1A1`) e a porcentagem em Roboto Medium 12 centrada embaixo dela (topo em y = 46). ◀ / ▶ mudam 10%.
+  - **Brilho e Volume** (o item se chamava Som até 2026-12-22; protótipo de 2026-12-21): uma linha só com o ícone, o nome e a barra à direita (x 103, 122×4, cheia na cor de destaque, o resto `#A1A1A1`) e a porcentagem em Roboto Medium 12 centrada embaixo dela (topo em y = 46). ◀ / ▶ mudam 10%.
   - **Modo desenvolvedor** (2026-12-21): só aparece para administrador. Ligar abre um Alerta ("Isso pode danificar o sistema. Ao continuar, você concorda com os riscos.") com **Cancelar · Ok**; o Ok fica cinza e não vale por **10 s**, com o contador "Aguarde N s para continuar" embaixo do texto (`popup::mostrarComEspera`). Cancelar, Esc ou × não ligam. Desligar não pergunta.
   - **Apps** (protótipo de 2026-12-21, aprovado no aparelho; antes "Aplicativos"): ícone de 20 px em x 16 e o nome em Roboto 12 em x 46, 4 por tela com 24 px entre elas, o seletor antes do ícone.
   - **Aplicativos** (2026-12-21): a linha Armazenamento diz em que disco o app está ("(C:)" ou "(D:)"); Enter nela (administrador, com os dois discos) move o app para o outro disco.
@@ -621,7 +631,7 @@ Protótipos de 2026-12-18. Tudo é navegado com o marcador de triângulo, como n
 | **Data e hora** | Hora automática (chave). Com ela desligada: Acertar data e hora (tela com data e hora; o passo 5b do setup pede só a hora). Fuso horário (escolha, a lista do setup). Formato 24 h (chave; desligada = 12 h) |
 | **Região e idioma** | a própria lista de idiomas (escolha). Ao escolher, as Configurações já se redesenham no idioma novo |
 | **Acessibilidade** | Tamanho do texto (escolha: pequeno, médio, grande), Borda de seleção grossa (chave) |
-| **Som** | abre direto a barra de volume |
+| **Volume** | abre direto a barra de volume |
 | **Tela e bloqueio** | Brilho (barra; mínimo de 10%, para a tela não sumir), Apagar a tela (escolha), Bloquear após (escolha), Criar senha ou Alterar senha e Remover senha (passos) |
 | **Armazenamento** | tela própria com o gráfico (abaixo), Gerenciador de tarefas (abre o app, seção 8), Armazenamento USB (tela) |
 | **Aurium Update** | ver 9.11 |
@@ -739,7 +749,7 @@ Menu principal, nesta ordem:
 - **Tamanho do texto** (ex.: pequeno, médio, grande).
 - **Efeitos visuais de seleção**: o padrão é uma **borda fina** em volta do item selecionado (cor a definir; precisa ter contraste nos temas claro e escuro, então branca no escuro e escura no claro). Com o efeito de acessibilidade ligado, a borda fica **mais grossa**.
 
-### 9.8 Som
+### 9.8 Volume (antes Som)
 - **Volume** do alto-falante.
 
 ### 9.9 Tela e bloqueio
@@ -785,6 +795,11 @@ Menu principal, nesta ordem:
   - **O sistema só avisa, não corta a carga.** No Cardputer clássico o carregador da placa funciona sozinho e não tem ligação com o ESP32-S3: o firmware só lê a tensão. [ABERTO: confirmar no esquema do Cardputer-Adv se o carregador dele pode ser controlado; se puder, oferecer "Parar de carregar em 80%".]
   - A porcentagem vem da tensão e, carregando, a tensão fica mais alta que a carga real: usar uma tabela própria para "carregando", senão o aviso de 80% sai cedo. [ABERTO: como o clássico detecta que está carregando (tensão subindo ou leitura do USB); medir.]
 - **Sobre o Aurium**: versão do sistema, data do build, RAM livre, licença.
+- **Salvar registro de uso** (2026-12-22; só administrador; `core/registro.cpp`): grava `registro-<data>-<hora>.csv` nos Documentos, que abre direto no Excel (UTF-16 com TAB), do mais novo para o mais antigo: data, hora, usuário, onde, o que aconteceu, RAM livre e tempo ligado.
+  - Existe em **todos os aparelhos** e fica no **C:** (`/logs/reg-<n>.tsv`, 4 partes, no máximo 1/16 da memória interna, ~96 KB); cheio, apaga a parte mais antiga.
+  - Registra apps, telas, pastas e operações, avisos e respostas, bloqueio, Wi-Fi, instalações e as teclas de comando (setas, Esc, Del, OK, Tab e combinações: "FN ↑", "; ↑"). **Nunca o que é digitado**: letras, senhas e a linha do Terminal ficam de fora.
+  - Para os travamentos: o motivo de cada reinício, a tarefa e o endereço do erro com o firmware exato, as últimas teclas (numa RAM que sobrevive ao reset), as voltas lentas do sistema (1,5 s ou mais) e a memória baixa. Para traduzir os endereços, guardar o `firmware.elf` de cada versão gravada, fora do git.
+  - [ABERTO: um jeito de enviar o registro.]
 - **Modo desenvolvedor** (ver 12.3). Só aparece para **administrador** (9.13).
 - **Recuperação** (restaurar padrões de fábrica):
   - Só **administrador**.
@@ -1048,7 +1063,7 @@ Regras comuns:
   - Prompt `<conta>@<aparelho>:<pasta>$ `: conta e nome do aparelho de verdade (espaços viram "-"), em verde `#8AE234` negrito; a pasta em `#0FCBFF` negrito; o resto nas cores do terminal do Ubuntu.
   - Caminhos: `~` = Documentos da conta; `/c` (C:) e `/d` (D:), também como `C:\` e `D:/`. Valem as regras de visibilidade e escrita da janela de pastas (`app_pastas::caminhos`); raízes, `/usuarios`, pastas das contas e as raízes dos Documentos não podem ser apagadas nem movidas.
   - Os comandos do shell da serial ficam em `core/shell.cpp` e servem os dois lados; os que só fazem sentido na serial (`arq-*`, `remote`) ficam em `shell_serial.cpp`.
-  - Teclas: Enter executa, Tab completa, Fn + ← / → movem o cursor, **Fn + ▲ / ▼** andam pelo histórico (16 comandos) e, passando do mais antigo, sobem ao **_** e ao **X** da barra; **Fn + →** com a linha vazia vai direto ao **_** (← / → trocam, Enter aperta, ▼, Esc ou digitar voltam); Shift ou Ctrl + Fn + ▲ / ▼ rolam a tela; Ctrl + C, L, A, E, U; Opt + H minimiza (pasta e histórico em `/tmp/terminal/state.json` da conta), Opt + Q fecha, Opt + I mostra a ajuda.
+  - Teclas: Enter executa, Tab completa, Fn + ← / → movem o cursor, **Fn + ▲ / ▼** andam pelo histórico (16 comandos) e, passando do mais antigo, sobem ao **_** e ao **X** da barra; **Fn + →** com a linha vazia vai direto ao **_** (← / → trocam, Enter aperta, ▼, Esc ou digitar voltam); Shift ou Ctrl + Fn + ▲ / ▼ rolam a tela; Ctrl + A, C, X, V, Z, Y (seção 5), L, E e U; minimizar guarda a pasta e o histórico em `/tmp/terminal/state.json` da conta; Opt + I mostra a ajuda.
   - Ainda "em breve": `sudo`, `wifi`, `bt`, `ping`, `uninstall`, `lua`, scripts.
 
 ### App Arquivos
@@ -1104,7 +1119,7 @@ Regras comuns:
 - **Lixeira** (protótipo de 2026-12-20, aprovada no aparelho): a mesma janela, com "Lixeira" no lugar do caminho e "Lixeira vazia" sem itens. Fica em `/usuarios/<conta>/lixeira/` (cada conta tem a sua; o administrador que exclui algo de outra conta manda para a própria), e cada item tem ao lado um arquivo oculto `.<nome>.orig` com a pasta de onde veio. O ícone da área de trabalho e da barra fica **cheio** (`TrashFull`) quando há algo dentro.
   - Não se entra nas pastas da Lixeira: **Enter** (ou um toque no Opt) num item abre o menu curto **Excluir definitivo, Restaurar, Mover**; o **⋮** abre o completo **Excluir definitivo, Selecionar, Selecionar tudo, Restaurar, Mover**. Com a Lixeira vazia, todos ficam apagados.
   - **Excluir definitivo** apaga de vez (pop-up de Decisão "Não dá para desfazer", Não em vermelho). **Restaurar** devolve à pasta de origem (nome repetido vira "nome (2)"); se ela não existe mais, vai para os Documentos, com um aviso. **Mover** guarda o item, e o **Colar** é feito nos Arquivos (a área de transferência continua depois de fechar a janela, só para a mesma conta).
-- [ABERTO: busca, abrir arquivos (os apps que abrem cada tipo ainda não existem; hoje um pop-up avisa), Opt + Espaço e Alt + Tab de dentro da janela.]
+- [ABERTO: busca, abrir arquivos (os apps que abrem cada tipo ainda não existem; hoje um pop-up avisa), ]
 
 ### App Loja (2026-12-21; layout aprovado, com os ajustes pedidos no mesmo dia)
 - Código: `core/loja.*` (catálogo, downloads) e `ui/app_loja.*` (telas); o que é comum às janelas simples ficou em `ui/janela.*`.

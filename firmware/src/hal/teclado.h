@@ -41,6 +41,7 @@ struct Evento {
     bool shift = false;
     bool ctrl = false;
     bool alt = false;
+    bool fn = false;     // com o Fn (fixado ou segurado)
     bool repeticao = false;
 
     // A tecla esc/` vale como Esc nas telas de navegação mesmo sem o Fn.
@@ -54,6 +55,17 @@ void atualizar();
 
 // Tira o próximo evento da fila. Devolve false se não houver.
 bool proximo(Evento& ev);
+
+// Todo evento passa antes pelo filtro (ui/navegar): os atalhos do sistema, a barra e o
+// registro de uso. Passar = a tela recebe o evento; Engolir = a tela não vê; Parar = a tela
+// não recebe mais nada nesta volta (ela vai sair); o evento já foi usado.
+enum class Filtro : uint8_t { Passar, Engolir, Parar };
+void definirFiltro(Filtro (*filtro)(Evento& ev), bool (*parado)());
+
+// Uma caixa de texto está em foco: ; . , / são letras, não setas. Quem desenha o cursor
+// chama marcarDigitacao() a cada volta; vale por pouco tempo, então ninguém precisa desligar.
+void marcarDigitacao();
+bool digitando();
 
 // millis() da última vez em que alguma tecla foi apertada, segurada ou solta.
 uint32_t ultimaAtividade();
@@ -77,7 +89,9 @@ bool altApertado();
 // funcionam iguais. x = coluna (0 a 13), y = linha (0 a 3). Uma tecla apertada e solta
 // antes de uma varredura ainda é vista uma vez.
 void remota(int x, int y, bool apertada);
-void soltarRemotas();  // o PC desconectou: solta tudo
+void soltarRemotas();
+// Aperta e solta uma combinação pelo nome (teste, shell da serial): "opt+v", "fn+;", "enter".
+bool simular(const char* combinacao);  // o PC desconectou: solta tudo
 
 // Nome curto do evento, para o log da serial.
 const char* nomeTecla(Tecla t);

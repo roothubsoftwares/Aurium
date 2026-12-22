@@ -2,6 +2,9 @@
 #include "app_instalador.h"
 
 #include <Arduino.h>
+#include <memory>
+#include <new>
+#include <vector>
 #include <ArduinoJson.h>
 #include <SD.h>
 #include <sys/stat.h>
@@ -18,6 +21,7 @@
 #include "../hal/teclado.h"
 #include "../recursos/gerado/recursos.h"
 #include "barra.h"
+#include "../core/registro.h"
 #include "campo.h"
 #include "icone_alfa.h"
 #include "popup.h"
@@ -497,6 +501,9 @@ void irPara(Estado& e, const char* caminho, const char* focoNome) {
     e.topo = 0;
     rolarAteFoco(e);
     Serial.printf("[pastas] %s\n", e.caminho[0] ? e.caminho : "(meu m5)");
+    static char ultima[sizeof(e.caminho)] = "";
+    if (strcmp(ultima, e.caminho)) registro::evento("Abriu a pasta %s", e.caminho[0] ? e.caminho : "Meu M5");
+    strlcpy(ultima, e.caminho, sizeof(ultima));
 }
 
 // Volta uma pasta. Falso se já está no aparelho (o começo de tudo).
@@ -659,20 +666,7 @@ bool pedirNome(const char* titulo, const char* inicial, char* out, size_t tam) {
                 strlcpy(out, c.buf, tam);
                 return true;
             }
-            if (ev.tecla == Tecla::Del) {  // apaga um caractere inteiro (UTF-8)
-                while (c.tam > 0 && ((uint8_t)c.buf[c.tam - 1] & 0xC0) == 0x80) c.buf[--c.tam] = 0;
-                if (c.tam > 0) c.buf[--c.tam] = 0;
-                campo::desenharConteudo(c);
-                continue;
-            }
-            if (ev.tecla == Tecla::Caractere || ev.tecla == Tecla::Espaco) {
-                if (c.tam >= c.max) continue;
-                c.buf[c.tam++] = ev.tecla == Tecla::Espaco ? ' ' : ev.c;
-                c.buf[c.tam] = 0;
-                c.cursor = true;
-                c.piscou = millis();
-                campo::desenharConteudo(c);
-            }
+            campo::editar(c, ev);
         }
         delay(10);
     }
@@ -723,9 +717,12 @@ bool copiarTudo(const char* de, const char* para, uint8_t* buf, size_t tb, int n
         const char* n = f.name();
         const char* barra = strrchr(n, '/');
         if (barra) n = barra + 1;
-        char a[224], b[224];
-        juntar(a, sizeof(a), de, n);
-        juntar(b, sizeof(b), para, n);
+        // Fora da pilha: isto se repete a cada pasta dentro de pasta.
+        std::unique_ptr<char[]> nomes(new (std::nothrow) char[2 * 224]);
+        if (!nomes) { f.close(); ok = false; break; }
+        char *a = nomes.get(), *b = a + 224;
+        juntar(a, 224, de, n);
+        juntar(b, 224, para, n);
         f.close();
         ok = copiarTudo(a, b, buf, tb, nivel + 1);
     }
@@ -748,6 +745,112 @@ bool moverJ(const char* de, const char* para) {
     return ok;
 }
 
+void sairSelecao(Estado& e) {
+    e.selecionando = false;
+    for (int i = 0; i < g_n; i++) g_itens[i].marcado = false;
+}
+
+// --- Desfazer (Ctrl + Z) e refazer (Ctrl + Y) -----------------------------------------------
+// Tudo vira um "mover": colar movendo, renomear, mandar para a Lixeira e restaurar já são; o que
+// foi criado (cópia, pasta nova) é desfeito indo para a Lixeira, nunca apagado de vez. Só
+// "Excluir definitivo" não tem volta.
+struct Passo { String de, para; };  // de vazio: foi criado ("para" não existia)
+struct Mudanca { std::vector<Passo> passos; };
+std::vector<Mudanca> g_diario;
+size_t g_feitas = 0;  // as primeiras g_feitas estão feitas; as outras, desfeitas
+char g_diarioConta[24] = "";
+constexpr size_t DIARIO_MAX = 8, DIARIO_BYTES = 10 * 1024;
+
+void limparDiario() {
+    g_diario.clear();
+    g_diario.shrink_to_fit();
+    g_feitas = 0;
+}
+
+void anotar(Mudanca&& m) {
+    if (m.passos.empty()) return;
+    if (strcmp(g_diarioConta, config::idConta())) limparDiario();
+    strlcpy(g_diarioConta, config::idConta(), sizeof(g_diarioConta));
+    g_diario.resize(g_feitas);
+    g_diario.push_back(std::move(m));
+    auto bytes = [] {
+        size_t b = 0;
+        for (const Mudanca& x : g_diario)
+            for (const Passo& p : x.passos) b += p.de.length() + p.para.length() + 2 * sizeof(String) + 16;
+        return b;
+    };
+    while (!g_diario.empty() && (g_diario.size() > DIARIO_MAX || bytes() > DIARIO_BYTES)) g_diario.erase(g_diario.begin());
+    g_feitas = g_diario.size();
+}
+
+void separarCaminho(const char* c, char* pasta, size_t tam, char* nome, size_t tn) {
+    strlcpy(pasta, c, tam);
+    char* b = strrchr(pasta, '/');
+    strlcpy(nome, b ? b + 1 : c, tn);
+    if (b) b[b == pasta ? 1 : 0] = 0;
+}
+
+// Move e cuida do arquivo que guarda de onde veio cada item da Lixeira.
+bool moverComOrigem(const char* de, const char* para) {
+    if (!moverJ(de, para)) return false;
+    char pd[224], pp[224], nd[64], np[64], orig[224];
+    separarCaminho(de, pd, sizeof(pd), nd, sizeof(nd));
+    separarCaminho(para, pp, sizeof(pp), np, sizeof(np));
+    if (ehLixeira(pd)) { arquivoOrigem(nd, orig, sizeof(orig)); removerJ(orig); }
+    if (ehLixeira(pp)) {
+        arquivoOrigem(np, orig, sizeof(orig));
+        File f = SD.open(orig, FILE_WRITE);
+        if (f) { f.print(pd); f.close(); }
+    }
+    return true;
+}
+
+// Um recado curto no lugar do caminho.
+void recado(Estado& e, const char* s) {
+    hal::tela().fillRect(0, CAMINHO_Y, SEP_BUSCAR_X, LINHA_Y - CAMINHO_Y, corFundo());
+    texto::desenhar(Fundo::cor(corFundo()), Fonte::R12, s, CAMINHO_X, CAMINHO_Y + 1, corTexto());
+    delay(700);
+    desenharCaminho(e);
+}
+
+void desfazer(Estado& e, bool refazer) {
+    const bool minha = !strcmp(g_diarioConta, config::idConta());
+    if (!minha || (refazer ? g_feitas >= g_diario.size() : !g_feitas)) {
+        recado(e, refazer ? L("Nada para refazer", "Nothing to redo", "Nada que rehacer")
+                          : L("Nada para desfazer", "Nothing to undo", "Nada que deshacer"));
+        return;
+    }
+    Mudanca& m = g_diario[refazer ? g_feitas : g_feitas - 1];
+    int falhas = 0;
+    char foco[64] = "", pasta[224];
+    for (size_t k = 0; k < m.passos.size(); k++) {
+        Passo& p = m.passos[refazer ? k : m.passos.size() - 1 - k];
+        if (!refazer && !p.de.length()) {  // foi criado: vai para a Lixeira
+            char l[64], n[64], livre[64], c[224];
+            pastaLixeira(l, sizeof(l));
+            if (!hal::sdMontado()) { falhas++; continue; }
+            if (!SD.exists(l)) SD.mkdir(l);
+            separarCaminho(p.para.c_str(), pasta, sizeof(pasta), n, sizeof(n));
+            nomeLivre(l, n, livre, sizeof(livre));
+            juntar(c, sizeof(c), l, livre);
+            p.de = c;
+        }
+        const char* a = refazer ? p.de.c_str() : p.para.c_str();
+        const char* b = refazer ? p.para.c_str() : p.de.c_str();
+        if (!existeJ(a) || existeJ(b) || !moverComOrigem(a, b)) { falhas++; continue; }
+        separarCaminho(b, pasta, sizeof(pasta), foco, sizeof(foco));
+    }
+    if (refazer) g_feitas++; else g_feitas--;
+    registro::evento("%s nos Arquivos (%u item(ns))", refazer ? "Refez" : "Desfez", (unsigned)m.passos.size());
+    // A pasta aberta pode ter sido a que saiu.
+    char onde[sizeof(e.caminho)];
+    strlcpy(onde, e.caminho[0] && !e.lixeira && !existeJ(e.caminho) ? e.base : e.caminho, sizeof(onde));
+    sairSelecao(e);
+    irPara(e, onde, foco);
+    if (falhas) erro(L("Alguns itens não puderam voltar.", "Some items could not be reverted.",
+                       "Algunos elementos no pudieron volver."));
+}
+
 // Área de transferência de Copiar e Mover: a pasta de origem e os nomes (só com a janela aberta).
 struct Clip {
     char conta[24] = "";
@@ -761,11 +864,6 @@ void limparClip() {
     free(g_clip.nomes);
     g_clip.nomes = nullptr;
     g_clip.n = 0;
-}
-
-void sairSelecao(Estado& e) {
-    e.selecionando = false;
-    for (int i = 0; i < g_n; i++) g_itens[i].marcado = false;
 }
 
 void guardar(Estado& e, bool mover, bool avisar = true) {
@@ -800,6 +898,7 @@ void colar(Estado& e) {
                                                                      : L("Copiando…", "Copying…", "Copiando…"),
                     CAMINHO_X, CAMINHO_Y + 1, corTexto());
     int falhas = 0;
+    Mudanca m;
     char primeiro[64] = "";
     for (int k = 0; k < g_clip.n; k++) {
         char de[224], para[224], nome[64];
@@ -818,8 +917,12 @@ void colar(Estado& e) {
             removerJ(orig);
         }
         if (!primeiro[0]) strlcpy(primeiro, nome, sizeof(primeiro));
+        m.passos.push_back({g_clip.mover ? String(de) : String(), String(para)});
     }
     free(buf);
+    registro::evento("%s %u item(ns) para %s (falhas: %d)", g_clip.mover ? "Moveu" : "Copiou", (unsigned)m.passos.size(),
+                     e.caminho, falhas);
+    anotar(std::move(m));
     if (g_clip.mover) limparClip();  // movido: a origem não existe mais
     irPara(e, e.caminho, primeiro[0] ? primeiro : nullptr);
     if (falhas) erro(L("Alguns itens não puderam ser colados.", "Some items could not be pasted.",
@@ -834,6 +937,10 @@ void novaPasta(Estado& e) {
     if (!nomeValido(nome)) { erro(L("Esse nome não pode ser usado.", "That name can't be used.", "Ese nombre no se puede usar.")); return; }
     if (existeJ(c)) { erro(L("Já existe um item com esse nome.", "An item with that name already exists.", "Ya existe un elemento con ese nombre.")); return; }
     if (!criarPastaJ(c)) { erro(L("Não foi possível criar a pasta.", "Couldn't create the folder.", "No se pudo crear la carpeta.")); return; }
+    registro::evento("Criou a pasta %s", c);
+    Mudanca m;
+    m.passos.push_back({String(), String(c)});
+    anotar(std::move(m));
     irPara(e, e.caminho, nome);
 }
 
@@ -854,6 +961,10 @@ void renomear(Estado& e) {
     juntar(para, sizeof(para), e.caminho, nome);
     if (strcasecmp(nome, it.nome) && existeJ(para)) { erro(L("Já existe um item com esse nome.", "An item with that name already exists.", "Ya existe un elemento con ese nombre.")); return; }
     if (!fsDe(de).rename(real(de), real(para))) { erro(L("Não foi possível renomear.", "Couldn't rename.", "No se pudo renombrar.")); return; }
+    registro::evento("Renomeou %s para %s", de, nome);
+    Mudanca m;
+    m.passos.push_back({String(de), String(para)});
+    anotar(std::move(m));
     sairSelecao(e);
     irPara(e, e.caminho, nome);
 }
@@ -882,6 +993,7 @@ void excluir(Estado& e) {
         }
     }
     const int foco = e.foco;
+    registro::evento("Excluiu de vez %d item(ns) de %s", n - falhas, e.caminho);
     sairSelecao(e);
     irPara(e, e.caminho, nullptr);
     e.foco = foco < g_n ? foco : (g_n ? g_n - 1 : 0);
@@ -903,17 +1015,18 @@ void paraLixeira(Estado& e) {
     }
     if (!SD.exists(l)) SD.mkdir(l);
     int falhas = 0;
+    Mudanca m;
     for (int k = 0; k < n; k++) {
         const Item& it = g_itens[idx[k]];
-        char de[224], para[224], nome[64], orig[224];
+        char de[224], para[224], nome[64];
         juntar(de, sizeof(de), e.caminho, it.nome);
         nomeLivre(l, it.nome, nome, sizeof(nome));
         juntar(para, sizeof(para), l, nome);
-        if (!moverJ(de, para)) { falhas++; continue; }
-        arquivoOrigem(nome, orig, sizeof(orig));
-        File f = SD.open(orig, FILE_WRITE);
-        if (f) { f.print(e.caminho); f.close(); }
+        if (!moverComOrigem(de, para)) { falhas++; continue; }
+        m.passos.push_back({String(de), String(para)});
     }
+    registro::evento("Mandou %d item(ns) de %s para a Lixeira", n - falhas, e.caminho);
+    anotar(std::move(m));
     const int foco = e.foco;
     sairSelecao(e);
     irPara(e, e.caminho, nullptr);
@@ -931,6 +1044,7 @@ void restaurarItens(Estado& e) {
     if (!n) return;
     int falhas = 0;
     bool paraDocs = false;
+    Mudanca m;
     for (int k = 0; k < n; k++) {
         const Item& it = g_itens[idx[k]];
         char orig[224], pasta[160] = "", de[224], para[224], nome[64];
@@ -951,9 +1065,11 @@ void restaurarItens(Estado& e) {
         juntar(de, sizeof(de), e.caminho, it.nome);
         nomeLivre(pasta, it.nome, nome, sizeof(nome));
         juntar(para, sizeof(para), pasta, nome);
-        if (!moverJ(de, para)) { falhas++; continue; }
-        removerJ(orig);
+        if (!moverComOrigem(de, para)) { falhas++; continue; }
+        m.passos.push_back({String(de), String(para)});
     }
+    registro::evento("Restaurou %d item(ns) da Lixeira", n - falhas);
+    anotar(std::move(m));
     sairSelecao(e);
     irPara(e, e.caminho, nullptr);
     if (falhas) erro(L("Alguns itens não puderam ser restaurados.", "Some items could not be restored.",
@@ -1177,7 +1293,6 @@ Acao menu(Estado& e, bool curto) {
         barra::atualizar();
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
-            if (ev.tipo == Tipo::Atalho || ev.tipo == Tipo::ToqueOpt) return Acao::Nenhuma;
             if (ev.tipo != Tipo::Tecla) continue;
             const Tecla s = seta(ev);
             if (ev.ehEsc() || ev.tecla == Tecla::Del || s == Tecla::Esquerda) return Acao::Nenhuma;
@@ -1201,8 +1316,7 @@ Acao menu(Estado& e, bool curto) {
     }
 }
 
-void executarMenu(Estado& e, bool curto = false) {
-    const Acao a = menu(e, curto);
+void executarAcao(Estado& e, Acao a) {
     switch (a) {
         case Acao::Colar: colar(e); break;
         case Acao::NovaPasta: novaPasta(e); break;
@@ -1236,6 +1350,35 @@ void executarMenu(Estado& e, bool curto = false) {
         default: break;
     }
     desenharTudo(e);
+}
+
+void executarMenu(Estado& e, bool curto = false) { executarAcao(e, menu(e, curto)); }
+
+// Ctrl + A, C, X, V, Z e Y na lista: o mesmo que no menu, com um recado curto no caminho.
+void comCtrl(Estado& e, char k) {
+    const Acao a = k == 'a' ? Acao::SelecionarTudo : k == 'c' ? Acao::Copiar : k == 'x' ? Acao::Recortar
+                 : k == 'v' ? Acao::Colar : Acao::Nenhuma;
+    if (k == 'z' || k == 'y') {
+        desfazer(e, k == 'y');
+        desenharTudo(e);
+        return;
+    }
+    if (a == Acao::Nenhuma) return;
+    if (a == Acao::Colar && (e.lixeira || !g_clip.n || strcmp(g_clip.conta, config::idConta()))) {
+        recado(e, L("Nada para colar", "Nothing to paste", "Nada que pegar"));
+        return;
+    }
+    if (!acaoAtiva(a, e)) { recado(e, L("Aqui não dá", "Not available here", "Aquí no se puede")); return; }
+    int idx[MAX_ITENS];
+    const int n = alvos(e, idx);
+    if (a == Acao::Copiar) { guardar(e, false, false); desenharTudo(e); }
+    else executarAcao(e, a);
+    if (a == Acao::Copiar || a == Acao::Recortar) {
+        char s[40];
+        snprintf(s, sizeof(s), a == Acao::Copiar ? L("Copiado: %d item(ns)", "Copied: %d item(s)", "Copiado: %d elemento(s)")
+                                                 : L("Recortado: %d item(ns)", "Cut: %d item(s)", "Cortado: %d elemento(s)"), n);
+        recado(e, s);
+    }
 }
 
 // --- Minimizar: estado em JSON (seção 7) ------------------------------------------------
@@ -1288,7 +1431,7 @@ void apagarEstado(const char* app) {
 
 // O caminho salvo vem do SD, que pode ter sido mexido em outro computador: só vale se
 // cada pasta dele for uma que esta conta vê.
-bool caminhoValido(const char* c) {
+bool caminhoValido(const char* c, bool soPasta = true) {
     if (!c[0]) return true;
     if (c[0] != '/' || strstr(c, "/..") || strstr(c, "//")) return false;
     if (strcmp(c, "/") && strcmp(c, "/.c")) {
@@ -1309,7 +1452,7 @@ bool caminhoValido(const char* c) {
         }
     }
     File d = abrir(c);
-    const bool ok = d && d.isDirectory();
+    const bool ok = d && (!soPasta || d.isDirectory());
     if (d) d.close();
     return ok;
 }
@@ -1422,11 +1565,6 @@ bool escolherImagem(char* destino, size_t tam) {
         barra::atualizar();
         teclado::Evento ev;
         while (!sair && teclado::proximo(ev)) {
-            if (ev.tipo == Tipo::Atalho) {
-                if (ev.c == 'l') sistema::pedirBloqueio();
-                else if (ev.c == 'h' || ev.c == 'q') sair = true;
-                continue;
-            }
             if (ev.tipo != Tipo::Tecla) continue;
             Estado antes = e;
             const bool botaoAntes = botao;
@@ -1522,18 +1660,13 @@ Saida executar(Inicio inicio) {
         barra::atualizar();
         teclado::Evento ev;
         while (!sair && teclado::proximo(ev)) {
-            if (ev.tipo == Tipo::Atalho) {
-                if (ev.c == 'l') sistema::pedirBloqueio();  // abre por cima da janela (sistema::tick)
-                else if (ev.c == 'h') { saida = Saida::Minimizar; sair = true; }
-                else if (ev.c == 'q') { saida = Saida::Fechar; sair = true; }
-                continue;
-            }
-            if (ev.tipo == Tipo::MenuOpcoes || ev.tipo == Tipo::ToqueOpt) {  // "botão direito": o menu ⋮
+            if (ev.tipo == Tipo::MenuOpcoes) {  // "botão direito": o menu ⋮
                 marcar(e, false);
                 executarMenu(e, e.lixeira && !e.selecionando && e.zona == Zona::Lista);
                 continue;
             }
             if (ev.tipo != Tipo::Tecla) continue;
+            if (ev.ctrl && ev.tecla == Tecla::Caractere) { comCtrl(e, tolower(ev.c)); continue; }
 
             Estado antes = e;  // para apagar o foco antigo e saber se o lugar mudou
             const Tecla t = seta(ev);
@@ -1621,6 +1754,7 @@ Saida executar(Inicio inicio) {
     // Minimizar guarda a janela; o bloqueio também (ele não fecha nada, seção 5). Fechar a
     // descarta (o estado antigo já saiu ao abrir).
     if (saida != Saida::Fechar) salvarEstado(e, app);
+    else limparDiario();
     barra::definirFoco({});
     barra::definirJanela(false);
     // A área de transferência fica (Mover da Lixeira e Colar nos Arquivos).
@@ -1634,7 +1768,7 @@ Saida executar(Inicio inicio) {
 namespace caminhos {
 void documentos(char* out, size_t tam) { pastaDocumentos(out, tam); }
 bool visivel(const char* pasta, const char* nome) { return app_pastas::visivel(pasta, nome); }
-bool caminhoVisivel(const char* caminho) { return caminhoValido(caminho); }
+bool caminhoVisivel(const char* caminho) { return caminhoValido(caminho, false); }
 bool podeMudar(const char* caminho) { return podeEscrever(caminho); }
 bool montado(const char* caminho) { return montadoJ(caminho); }
 bool existe(const char* caminho) { return existeJ(caminho); }

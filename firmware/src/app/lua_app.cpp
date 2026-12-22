@@ -791,7 +791,7 @@ void empurrarTecla(const teclado::Evento& ev) {
         case Tecla::Direita: nome = "direita"; break;
         default: break;
     }
-    if (ev.tipo == teclado::Tipo::ToqueOpt || ev.tipo == teclado::Tipo::MenuOpcoes) nome = "opcoes";
+    if (ev.tipo == teclado::Tipo::MenuOpcoes) nome = "opcoes";
     else if (ev.ehEsc()) nome = "esc";
     lua_pushstring(L, nome); lua_setfield(L, -2, "tecla");
     if (ev.tecla == Tecla::Caractere && !ev.ehEsc()) {
@@ -974,37 +974,16 @@ Saida executar(const char* id, int conta) {
         sistema::tick();
         barra::atualizar();
         if (sistema::bloqueioPendente()) { suspender(); saida = Saida::Bloquear; break; }
+        if (g_digitando) teclado::marcarDigitacao();
         teclado::Evento ev;
         bool acabou = false;
         while (!acabou && r == Res::Ok && teclado::proximo(ev)) {
-            // Opt + I: ajuda do app, por cima dele, sem suspender (seção 5).
-            if (ev.tipo == teclado::Tipo::Atalho && ev.c == 'i') {
-                teclado::Evento outro;
-                const bool tem = ajuda::doApp(g_id, g_nome, &outro);
-                g_inicioCb = millis();
-                telaInicial();
-                g_redesenhar = true;
-                if (!tem) continue;
-                ev = outro;  // fechou o visor com outro atalho (ex.: Opt + H): trata agora
-            }
-            if (g_naBarra && ev.tipo != teclado::Tipo::Atalho && !ev.alt) {
+            // Os atalhos do sistema (Opt + tecla, Alt + Tab) param antes daqui: ui/navegar.
+            if (ev.tipo == teclado::Tipo::Atalho || ev.tipo == teclado::Tipo::ToqueOpt) continue;
+            if (g_naBarra) {
                 const char c = ev.tipo == teclado::Tipo::Tecla ? teclaNaBarra(ev) : 0;
-                if (!c) continue;
-                ev = {};  // o botão faz o mesmo que o atalho
-                ev.tipo = teclado::Tipo::Atalho;
-                ev.c = c;
-            }
-            if (ev.tipo == teclado::Tipo::Atalho) {
-                // Opt + tecla é do sistema: o app não recebe (seção 5).
-                if (ev.c == 'h') { suspender(); saida = Saida::Suspendeu; acabou = true; }
-                else if (ev.c == 'q') { fechar(); saida = Saida::Fechou; acabou = true; }
-                else if (ev.c == 'l') sistema::pedirBloqueio();  // abre por cima do app (sistema::tick)
-                else if (ev.tecla == Tecla::Espaco) { suspender(); saida = Saida::Tarefas; acabou = true; }
-                continue;
-            }
-            // Alt + Tab também é do sistema: troca rápida de app.
-            if (ev.tipo == teclado::Tipo::Tecla && ev.tecla == Tecla::Tab && ev.alt) {
-                suspender(); saida = Saida::TrocaRapida; acabou = true;
+                if (c == 'h') { suspender(); saida = Saida::Suspendeu; acabou = true; }
+                else if (c == 'q') { fechar(); saida = Saida::Fechou; acabou = true; }
                 continue;
             }
             empurrarTecla(ev);

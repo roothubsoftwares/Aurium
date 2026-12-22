@@ -84,12 +84,6 @@ bool esperar(Tecla& k, const Ocioso& ocioso) {
         barra::atualizar();
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
-            if (ev.tipo == Tipo::Atalho) {
-                if (ev.c == 'l') sistema::pedirBloqueio();
-                if (ev.c == 'h') { g_pedido = Pedido::Minimizar; return false; }
-                if (ev.c == 'q') { g_pedido = Pedido::Fechar; return false; }
-                continue;
-            }
             if (ev.tipo != Tipo::Tecla) continue;
             k = seta(ev);
             if (k != Tecla::Nenhuma) return true;

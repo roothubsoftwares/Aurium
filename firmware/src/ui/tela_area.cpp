@@ -19,6 +19,7 @@
 #include "app_terminal.h"
 #include "app_remote.h"
 #include "barra.h"
+#include "navegar.h"
 #include "cores.h"
 #include "fundo.h"
 #include "icone.h"
@@ -193,12 +194,13 @@ const char* nomeStatus(barra::Item it) {
     switch (it) {
         case barra::Item::Notificacao: return L3("Notificações", "Notifications", "Notificaciones");
         case barra::Item::Atualizacao: return L3("Atualização do sistema", "System update", "Actualización del sistema");
+        case barra::Item::Volume: return L3("Volume", "Volume", "Volumen");
         case barra::Item::Wifi: return "Wi-Fi";
         default: return "";
     }
 }
 
-int nStatus(barra::Item* it) { return barra::itensStatus(it, 3); }
+int nStatus(barra::Item* it) { return barra::itensStatus(it, barra::MAX_STATUS); }
 
 // Nome do item em foco, na faixa de baixo.
 void desenharNomeArea(Estado& e) {
@@ -216,7 +218,7 @@ void desenharNomeArea(Estado& e) {
             break;
         }
         case Grupo::Status: {
-            barra::Item it[3];
+            barra::Item it[barra::MAX_STATUS];
             const int k = nStatus(it);
             if (e.idxStatus < k) {
                 t = nomeStatus(it[e.idxStatus]);
@@ -238,7 +240,7 @@ void focoBarra(const Estado& e) {
         case Grupo::Launcher: f.item = barra::Item::Launcher; break;
         case Grupo::Abertos: f.item = barra::Item::App; f.indice = e.idxAberto; break;
         case Grupo::Status: {
-            barra::Item it[3];
+            barra::Item it[barra::MAX_STATUS];
             const int k = nStatus(it);
             if (e.idxStatus < k) f.item = it[e.idxStatus];
             break;
@@ -294,7 +296,7 @@ void irGrupo(Estado& e, Grupo g) {
 
 // Tab: ícones → Launcher → apps abertos → caixa de status → ícones (pula os grupos vazios).
 void proximoGrupo(Estado& e) {
-    barra::Item it[3];
+    barra::Item it[barra::MAX_STATUS];
     Grupo g = e.grupo;
     for (int i = 0; i < 4; i++) {
         g = g == Grupo::Icones ? Grupo::Launcher : g == Grupo::Launcher ? Grupo::Abertos
@@ -486,22 +488,31 @@ void adicionarNaArea(Estado& e, int app) {
     irPara(e, Modo::Area);
 }
 
-bool g_bloquear = false;  // as Configurações pediram para bloquear (Opt + L ou tempo sem uso)
+bool g_trocar = false;    // Trocar de conta, no painel de energia
+bool g_bloquear = false;  // a tela saiu para bloquear (Opt + L ou tempo sem uso)
 
-void abrirConfiguracoes(Estado& e, int direto = -1) {
+// Uma tela terminou. `bloqueou`: saiu por sistema::bloqueioPendente(). Se foi por um atalho ou
+// pela barra (ui/navegar), o laço de executar() abre o destino. true = redesenhar a área.
+bool voltou(bool bloqueou) {
+    g_bloquear = bloqueou && !navegar::pendente();
+    return !g_bloquear && !navegar::pendente();
+}
+
+configuracoes::Saida abrirConfiguracoes(Estado& e, int direto = -1) {
     barra::definirFoco({});
     barra::definirAppNaTela("configuracoes");
-    g_bloquear = configuracoes::executar(e.conta, direto) == configuracoes::Saida::Bloquear;
+    const configuracoes::Saida s = configuracoes::executar(e.conta, direto);
+    const bool redesenhar = voltou(s == configuracoes::Saida::Bloquear);
     barra::definirAppNaTela(nullptr);
     apps::recarregar();  // o modo desenvolvedor pode ter mudado
     if (e.foco >= apps::quantidade()) e.foco = 0;
     // O fundo, o tema, a borda e o idioma podem ter mudado.
     e.fundo = fundo::daConta(config::conta().fundoArea, false, config::idConta());
     e.fundo.gradiente = true;
-    if (!g_bloquear) desenharTudo(e);
+    if (redesenhar) desenharTudo(e);
+    return s;
 }
 
-// Roda um app em Lua e segue as trocas que ele pedir: Opt + Espaço (Visão de tarefas) e
 void abrirPastas(Estado& e, app_pastas::Inicio inicio);
 void abrirTerminal(Estado& e);
 void abrirInstalador(Estado& e);
@@ -528,47 +539,31 @@ bool abrirNativo(Estado& e, const char* id) {
     return true;
 }
 
-// Alt + Tab (troca rápida) suspendem o app e podem abrir outro. Volta para a área de
-// trabalho quando o app fecha ou é suspenso com Opt + H.
-void rodarLua(Estado& e, const char* primeiro) {
-    char atual[24];
-    strlcpy(atual, primeiro, sizeof(atual));
+void rodarLua(Estado& e, const char* app) {
+    char id[24];
+    strlcpy(id, app, sizeof(id));
     barra::definirFoco({});
-    for (;;) {
-        barra::definirAppNaTela(atual);
-        const lua_app::Saida s = lua_app::executar(atual, e.conta);
-        barra::definirAppNaTela(nullptr);
-        if (s == lua_app::Saida::Bloquear) { g_bloquear = true; return; }
-        if (s != lua_app::Saida::Tarefas && s != lua_app::Saida::TrocaRapida) break;
-        char escolhido[24] = "";
-        const auto a = tela_tarefas::executar(e.conta, s == lua_app::Saida::TrocaRapida, true, escolhido,
-                                              sizeof(escolhido));
-        if (a == tela_tarefas::Acao::Bloquear) { g_bloquear = true; return; }
-        if (a == tela_tarefas::Acao::AreaDeTrabalho) break;
-        if (a == tela_tarefas::Acao::Abrir) {
-            if (abrirNativo(e, escolhido)) return;
-            strlcpy(atual, escolhido, sizeof(atual));
-            continue;
-        }
-        // Voltar: de volta ao app de origem, se ele não foi fechado na Visão de tarefas.
-        if (!lua_app::suspenso(atual, e.conta)) break;
-    }
+    barra::definirAppNaTela(id);
+    const bool redesenhar = voltou(lua_app::executar(id, e.conta) == lua_app::Saida::Bloquear);
+    barra::definirAppNaTela(nullptr);
     e.modo = Modo::Area;
     e.grupo = Grupo::Icones;
-    desenharTudo(e);
+    if (redesenhar) desenharTudo(e);
 }
 
-// Visão de tarefas ou troca rápida chamada da própria área de trabalho.
-void abrirTarefas(Estado& e, bool rapida) {
+void abrirId(Estado& e, const char* id) {
+    if (id[0] && !abrirNativo(e, id)) rodarLua(e, id);
+}
+
+// Visão de tarefas ou troca rápida. `origem`: o app que estava na tela ("" = nenhum); voltar
+// (Esc) leva de novo a ele, se não foi fechado ali.
+void abrirTarefas(Estado& e, bool rapida, const char* origem) {
     barra::definirFoco({});
     char escolhido[24] = "";
-    const auto a = tela_tarefas::executar(e.conta, rapida, false, escolhido, sizeof(escolhido));
-    if (a == tela_tarefas::Acao::Bloquear) { g_bloquear = true; return; }
-    if (a == tela_tarefas::Acao::Abrir) {
-        if (!abrirNativo(e, escolhido)) rodarLua(e, escolhido);
-        return;
-    }
-    if (a == tela_tarefas::Acao::AreaDeTrabalho) e.modo = Modo::Area;
+    const auto a = tela_tarefas::executar(e.conta, rapida, origem[0], escolhido, sizeof(escolhido));
+    if (!voltou(a == tela_tarefas::Acao::Bloquear)) return;
+    if (a == tela_tarefas::Acao::Abrir) { abrirId(e, escolhido); return; }
+    if (origem[0] && lua_app::suspenso(origem, e.conta)) { abrirId(e, origem); return; }
     desenharTudo(e);
 }
 
@@ -576,9 +571,9 @@ void abrirTarefas(Estado& e, bool rapida) {
 void abrirTerminal(Estado& e) {
     barra::definirFoco({});
     barra::definirAppNaTela("terminal");
-    g_bloquear = app_terminal::executar() == app_terminal::Saida::Bloquear;
+    const bool redesenhar = voltou(app_terminal::executar() == app_terminal::Saida::Bloquear);
     barra::definirAppNaTela(nullptr);
-    if (!g_bloquear) desenharTudo(e);
+    if (redesenhar) desenharTudo(e);
 }
 
 // Aurium Remote: ele se minimiza sozinho quando um PC começa a acessar o aparelho.
@@ -587,10 +582,10 @@ void abrirRemote(Estado& e) {
     barra::definirAppNaTela("remote");
     // O Aurium Remote encerra a sessão antes de bloquear: o bloqueio dele é o de antes.
     sistema::pausarBloqueioNoLugar(true);
-    g_bloquear = app_remote::executar() == app_remote::Saida::Bloquear;
+    const bool redesenhar = voltou(app_remote::executar() == app_remote::Saida::Bloquear);
     sistema::pausarBloqueioNoLugar(false);
     barra::definirAppNaTela(nullptr);
-    if (!g_bloquear) desenharTudo(e);
+    if (redesenhar) desenharTudo(e);
 }
 
 // Meu M5 e Arquivos: a mesma janela de pastas. Minimizar guarda onde ela estava
@@ -600,17 +595,17 @@ void abrirPastas(Estado& e, app_pastas::Inicio inicio) {
     barra::definirAppNaTela(inicio == app_pastas::Inicio::MeuM5   ? "meu_m5"
                             : inicio == app_pastas::Inicio::Lixeira ? "lixeira"
                                                                     : "arquivos");
-    g_bloquear = app_pastas::executar(inicio) == app_pastas::Saida::Bloquear;
+    const bool redesenhar = voltou(app_pastas::executar(inicio) == app_pastas::Saida::Bloquear);
     barra::definirAppNaTela(nullptr);
-    if (!g_bloquear) desenharTudo(e);
+    if (redesenhar) desenharTudo(e);
 }
 
 void abrirInstalador(Estado& e) {
     barra::definirFoco({});
     barra::definirAppNaTela("instalador");
-    g_bloquear = app_instalador::executar() == app_instalador::Saida::Bloquear;
+    const bool redesenhar = voltou(app_instalador::executar() == app_instalador::Saida::Bloquear);
     barra::definirAppNaTela(nullptr);
-    if (!g_bloquear) desenharTudo(e);
+    if (redesenhar) desenharTudo(e);
 }
 
 // Loja (2026-12-21): o "Abrir" da página de um app instalado sai dela direto para o app.
@@ -619,9 +614,9 @@ void abrirLoja(Estado& e) {
     barra::definirAppNaTela("loja");
     char app[24] = "";
     const app_loja::Saida s = app_loja::executar(app, sizeof(app));
-    g_bloquear = s == app_loja::Saida::Bloquear;
+    const bool redesenhar = voltou(s == app_loja::Saida::Bloquear);
     barra::definirAppNaTela(nullptr);
-    if (g_bloquear) return;
+    if (!redesenhar) return;
     if (e.foco >= apps::quantidade()) e.foco = 0;  // um app pode ter saído
     montarCasas(e);
     if (s == app_loja::Saida::AbrirApp) rodarLua(e, app);
@@ -650,8 +645,8 @@ void abrirApp(Estado& e, int app) {
 // embaixo à direita do painel. O ⏻ troca o painel pelo de energia, no mesmo lugar.
 // ---------------------------------------------------------------------------------------
 
-enum class ItemLan { Apps, Notificacoes, Brilho, Volume, Wifi, Config, Energia };
-constexpr int LAN_N = 6;
+enum class ItemLan { Apps, Notificacoes, Brilho, Volume, Config, Energia };
+constexpr int LAN_N = 5;
 constexpr int LAN_VISIVEIS = 5;  // 5 por tela, rolando (o ▼ avisa que há mais embaixo)
 constexpr int LAN_Y[LAN_VISIVEIS] = {22, 39, 56, 73, 89};
 constexpr int LAN_SETA_X = 57, LAN_SETA_Y = 111;  // ▼ 6x5, centrado no painel
@@ -659,9 +654,9 @@ constexpr int LAN_ICONE_X = 14, LAN_TEXTO_X = 30, LAN_W = 120;
 constexpr int LAN_ENERGIA_X = 104, LAN_ENERGIA_Y = 119;
 
 void desenharItemLan(int i, int topo, bool foco, uint16_t fundo, uint16_t corTexto) {
-    static const uint8_t* const ICONES[LAN_N] = {lan_apps, lan_notificacoes, lan_brilho, lan_volume, lan_wifi, lan_config};
+    static const uint8_t* const ICONES[LAN_N] = {lan_apps, lan_notificacoes, lan_brilho, lan_volume, lan_config};
     static const idioma::T TEXTOS[LAN_N] = {idioma::T::LanApps, idioma::T::LanNotificacoes, idioma::T::LanBrilho,
-                                            idioma::T::LanVolume, idioma::T::LanWifiBt, idioma::T::LanConfiguracoes};
+                                            idioma::T::LanVolume, idioma::T::LanConfiguracoes};
     auto& t = hal::tela();
     if (i == LAN_N) {  // o ⏻
         seletor::desenharEm(LAN_ENERGIA_X, LAN_ENERGIA_Y + 6, foco, fundo);
@@ -795,11 +790,17 @@ void abrirMenuLauncher(Estado& e) {
     tela_energia::escurecerArea(LAN_W, 15, 240 - LAN_W, 120);
     for (;;) {
         const int i = escolherLauncher(foco);
-        if (i < 0) { desenharTudo(e); return; }
+        if (i < 0) {
+            // O Opt de novo só fecha o menu.
+            if (navegar::destino() == navegar::Destino::Launcher) navegar::tomar();
+            if (!navegar::pendente() && !g_bloquear) desenharTudo(e);
+            return;
+        }
         switch ((ItemLan)i) {
             case ItemLan::Apps: {
                 const int app = escolherApp();
                 if (app >= 0) { abrirApp(e, app); return; }
+                if (navegar::pendente()) continue;  // um atalho: o menu fecha ali em cima
                 break;  // Esc: volta ao menu
             }
             case ItemLan::Notificacoes:
@@ -807,13 +808,13 @@ void abrirMenuLauncher(Estado& e) {
                 desenharTudo(e);
                 tela_energia::escurecerArea(LAN_W, 15, 240 - LAN_W, 120);
                 break;
-            case ItemLan::Brilho: abrirConfiguracoes(e, 8); return;  // Tela e bloqueio (o Brilho é a 1ª opção)
-            case ItemLan::Volume: abrirConfiguracoes(e, 7); return;  // Som: a barra de volume
-            case ItemLan::Wifi: abrirConfiguracoes(e, configuracoes::ITEM_WIFI); return;
+            case ItemLan::Brilho: abrirConfiguracoes(e, configuracoes::ITEM_TELA); return;  // Tela e bloqueio (o Brilho é a 1ª opção)
+            case ItemLan::Volume: abrirConfiguracoes(e, configuracoes::ITEM_VOLUME); return;
             case ItemLan::Config: abrirConfiguracoes(e); return;
             case ItemLan::Energia: {
                 const auto esc = tela_energia::menuEsquerda(config::conta().temaEscuro, true);
                 if (esc == tela_energia::Escolha::Bloquear) { desenharTudo(e); sistema::pedirBloqueio(); return; }
+                if (esc == tela_energia::Escolha::TrocarConta) { g_trocar = true; return; }
                 if (esc != tela_energia::Escolha::Nenhuma) {
                     tela_energia::executar(esc, config::idConta());  // só volta se cancelou o aviso
                     desenharTudo(e);
@@ -834,7 +835,7 @@ void enterBarra(Estado& e) {
         if (!abrirNativo(e, copia) && copia[0]) rodarLua(e, copia);
         return;
     }
-    barra::Item it[3];
+    barra::Item it[barra::MAX_STATUS];
     const int k = nStatus(it);
     if (e.idxStatus >= k) return;
     switch (it[e.idxStatus]) {
@@ -847,6 +848,7 @@ void enterBarra(Estado& e) {
             irGrupo(e, nStatus(it) ? Grupo::Status : Grupo::Icones);
             break;
         case barra::Item::Atualizacao: abrirConfiguracoes(e, configuracoes::ITEM_UPDATE); break;
+        case barra::Item::Volume: abrirConfiguracoes(e, configuracoes::ITEM_VOLUME); break;
         case barra::Item::Wifi: abrirConfiguracoes(e, configuracoes::ITEM_WIFI); break;
         default: break;
     }
@@ -882,7 +884,7 @@ void teclaArea(Estado& e, const teclado::Evento& ev) {
     // ◀ / ▶ andam pela barra inteira, como uma fila só (2026-12-20): Launcher → apps abertos
     // → caixa de status, passando de um grupo para o outro.
     const int d = t == Tecla::Direita ? 1 : -1;
-    barra::Item it[3];
+    barra::Item it[barra::MAX_STATUS];
     const int nA = barra::quantidadeAbertos(), nS = nStatus(it);
     int pos = e.grupo == Grupo::Launcher ? 0 : e.grupo == Grupo::Abertos ? 1 + e.idxAberto : 1 + nA + e.idxStatus;
     const int novo = pos + d;
@@ -898,14 +900,44 @@ void teclaArea(Estado& e, const teclado::Evento& ev) {
     desenharNomeArea(e);
 }
 
+// O que um atalho ou a barra pediram (ui/navegar.h), depois que a tela de antes já saiu.
+void cumprir(Estado& e) {
+    const navegar::Pedido p = navegar::tomar();
+    barra::definirFoco({});
+    const bool naArea = !p.origem[0] && e.modo == Modo::Area;
+    e.modo = Modo::Area;
+    e.grupo = Grupo::Icones;
+    switch (p.destino) {
+        case navegar::Destino::Area: desenharTudo(e); break;
+        case navegar::Destino::Launcher:
+            if (!naArea) desenharTudo(e);
+            abrirMenuLauncher(e);
+            break;
+        case navegar::Destino::Tarefas: abrirTarefas(e, false, p.origem); break;
+        case navegar::Destino::TrocaRapida: abrirTarefas(e, true, p.origem); break;
+        case navegar::Destino::App: abrirId(e, p.app); break;
+        case navegar::Destino::Configuracoes: {
+            // Volume, Wi-Fi e Bluetooth são uma passada: ao fechar, volta para o app de antes.
+            const auto s = abrirConfiguracoes(e, p.item);
+            if (s == configuracoes::Saida::Fechar && !navegar::pendente() && p.origem[0] &&
+                lua_app::suspenso(p.origem, e.conta))
+                abrirId(e, p.origem);
+            break;
+        }
+        default: break;
+    }
+}
+
 }  // namespace
 
 Saida executar(int& conta) {
     Estado e;
     g_bloquear = false;
+    g_trocar = false;
     // Os avisos da bateria só aparecem com a conta aberta (não no login nem no setup).
     aviso_bateria::liberar(true);
-    struct Fechar { ~Fechar() { aviso_bateria::liberar(false); } } fechar;
+    navegar::liberar(true);  // e os atalhos do sistema
+    struct Fechar { ~Fechar() { aviso_bateria::liberar(false); navegar::liberar(false); } } fechar;
     apps::recarregar();
     e.conta = conta;
     e.fundo = fundo::daConta(config::conta().fundoArea, false, config::idConta());  // 9.3
@@ -916,6 +948,11 @@ Saida executar(int& conta) {
 
     for (;;) {
         sistema::tick();
+        if (navegar::pendente()) {
+            cumprir(e);
+            conta = e.conta;
+            continue;
+        }
         if (sistema::bloqueioPendente()) {
             Serial.println("[sistema] bloqueado (tela apagou)");
             barra::definirFoco({});
@@ -924,45 +961,16 @@ Saida executar(int& conta) {
         barra::atualizar();
         // O Wi-Fi pode cair (ou a atualização sumir) com o foco na caixa de status.
         if (e.modo == Modo::Area && e.grupo == Grupo::Status) {
-            barra::Item it[3];
+            barra::Item it[barra::MAX_STATUS];
             if (e.idxStatus >= nStatus(it)) irGrupo(e, Grupo::Icones);
         }
 
         conta = e.conta;
         if (g_bloquear) { barra::definirFoco({}); return Saida::Bloquear; }
+        if (g_trocar) { barra::definirFoco({}); return Saida::TrocarConta; }
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
-            // Opt + I na área de trabalho: ajuda do sistema, com a lista de atalhos.
-            if (ev.tipo == Tipo::Atalho && ev.c == 'i') {
-                barra::definirFoco({});
-                teclado::Evento outro;
-                const bool tem = ajuda::doSistema(&outro);
-                desenharTudo(e);
-                if (!tem) continue;
-                ev = outro;
-            }
-            if (ev.tipo == Tipo::Atalho) {
-                if (ev.c == 'l') {
-                    Serial.println("[sistema] bloqueado (Opt + L)");
-                    sistema::pedirBloqueio();  // abre por cima desta tela (sistema::tick)
-                    continue;
-                }
-                if (ev.c == 'h') {
-                    e.grupo = Grupo::Icones;
-                    irPara(e, Modo::Area);
-                }
-                if (ev.c == 's') abrirConfiguracoes(e);  // Opt + S
-                if (ev.c == 'e') abrirPastas(e, app_pastas::Inicio::Documentos);  // Opt + E
-                if (ev.c == 't') abrirTerminal(e);  // Opt + T
-                if (ev.tecla == Tecla::Espaco) abrirTarefas(e, false);  // Opt + Espaço
-                if (g_bloquear) { conta = e.conta; return Saida::Bloquear; }
-                continue;
-            }
-            if (ev.tipo == Tipo::Tecla && ev.tecla == Tecla::Tab && ev.alt) {  // Alt + Tab
-                abrirTarefas(e, true);
-                if (g_bloquear) { conta = e.conta; return Saida::Bloquear; }
-                continue;
-            }
+            if (ev.tipo == Tipo::Atalho || ev.tipo == Tipo::ToqueOpt) continue;  // ui/navegar cuida
             if (ev.tipo == Tipo::MenuOpcoes) {
                 Serial.println("[area] menu de opcoes do app: ainda nao existe");
                 continue;
@@ -970,9 +978,7 @@ Saida executar(int& conta) {
 
             switch (e.modo) {
                 case Modo::Area:
-                    // Na área de trabalho, o toque no Opt abre a lista de todos os apps.
-                    if (ev.tipo == Tipo::ToqueOpt) abrirGrade(e, false);
-                    else teclaArea(e, ev);
+                    teclaArea(e, ev);
                     break;
 
                 case Modo::Grade: {
@@ -989,6 +995,7 @@ Saida executar(int& conta) {
                                 sistema::pedirBloqueio();
                                 break;
                             }
+                            if (esc == tela_energia::Escolha::TrocarConta) { g_trocar = true; break; }
                             tela_energia::executar(esc, config::idConta());
                             desenharTudo(e);
                         }

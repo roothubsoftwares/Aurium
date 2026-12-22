@@ -16,6 +16,7 @@
 #include "app_pastas.h"
 #include "app_instalador.h"
 #include "barra.h"
+#include "campo.h"
 #include "texto.h"
 
 namespace app_terminal {
@@ -43,7 +44,7 @@ constexpr uint16_t COR_FUNDO = rgb(0x000000);
 enum Cor : uint8_t { Branco, Verde, Azul, Vermelho, Amarelo, Cinza, Ciano, N_CORES };
 const uint16_t PALETA[N_CORES] = {rgb(0xFFFFFF), rgb(0x8AE234), rgb(0x0FCBFF), rgb(0xEF2929),
                                   rgb(0xFCE94F), rgb(0xD3D7CF), rgb(0x34E2E2)};
-constexpr uint8_t NEGRITO = 0x80;
+constexpr uint8_t NEGRITO = 0x80, SELECAO = 0x40;
 
 // --- Grade de texto ---------------------------------------------------------------------
 // Ubuntu Mono 12: 6 px por caractere, 39 colunas a partir de x = 2. As linhas vão de y = 15
@@ -275,6 +276,7 @@ const char* T_SEM_PERMISSAO() { return L("sem permissão", "permission denied", 
 constexpr int MAX_ENTRADA = 120;
 char g_in[MAX_ENTRADA + 1] = "";
 int g_inN = 0, g_cur = 0;
+bool g_tudo = false;  // Ctrl + A: a linha está selecionada
 constexpr int MAX_PROMPT = 96;
 char g_pc[MAX_PROMPT];
 uint8_t g_pa[MAX_PROMPT];
@@ -367,7 +369,9 @@ void desenharCelulas(int y, const char* c, const uint8_t* a, int n, int cursor) 
         for (int t = i; t < j; t++) k += utf8De((uint8_t)c[t], buf + k);
         buf[k] = 0;
         g_spr->setFont(texto::fonte(a[i] & NEGRITO ? Fonte::UB12 : Fonte::U12));
-        g_spr->setTextColor(PALETA[a[i] & 0x7F]);
+        const uint16_t corLetra = PALETA[a[i] & 0x3F];
+        if (a[i] & SELECAO) g_spr->fillRect(X0 + i * CW, 0, (j - i) * CW, LH, corLetra);
+        g_spr->setTextColor(a[i] & SELECAO ? COR_FUNDO : corLetra);
         g_spr->drawString(buf, X0 + i * CW, 0);
         i = j;
     }
@@ -392,7 +396,7 @@ void desenharEntrada(int y, int r) {
     const int total = g_pn + g_inN;
     for (int i = r * COLS; i < total && n < COLS; i++, n++) {
         if (i < g_pn) { c[n] = g_pc[i]; a[n] = g_pa[i]; }
-        else { c[n] = g_in[i - g_pn]; a[n] = Branco; }
+        else { c[n] = g_in[i - g_pn]; a[n] = g_tudo ? (uint8_t)(Branco | SELECAO) : (uint8_t)Branco; }
     }
     const int pc = g_pn + g_cur;
     const int cursor = g_rolagem == 0 && g_zona == Zona::Linha && pc / COLS == r ? pc % COLS : -1;
@@ -938,6 +942,8 @@ void executarLinha() {
     g_out.attr = Branco;
     g_out.garantirQuebra();
     g_rolagem = 0;
+    g_tudo = false;
+    campo::historico::reiniciar(g_in);
     montarPrompt();
 }
 
@@ -957,6 +963,44 @@ void apagarAntes() {
 void trocarLinha(const char* s) {
     strlcpy(g_in, s, sizeof(g_in));
     g_inN = g_cur = strlen(g_in);
+}
+
+// Antes de mudar a linha (Ctrl + Z).
+void lembrar(bool digitando = false) {
+    g_in[g_inN] = 0;
+    campo::historico::antes(g_in, g_in, digitando);
+}
+void esvaziar() { g_inN = g_cur = 0; g_in[0] = 0; g_tudo = false; }
+
+// Ctrl + tecla na linha. Falso se não é uma das de editar.
+bool editarComCtrl(char k) {
+    g_in[g_inN] = 0;
+    switch (k) {
+        case 'a': g_tudo = g_inN > 0; g_cur = g_inN; return true;
+        case 'c':  // sem seleção, o Ctrl + C cancela a linha, como no Linux
+            if (!g_tudo) return false;
+            campo::copiar(g_in);
+            return true;
+        case 'x':
+            if (!g_inN) return true;
+            campo::copiar(g_in);
+            lembrar();
+            esvaziar();
+            return true;
+        case 'v':
+            lembrar();
+            if (g_tudo) esvaziar();
+            for (const char* p = campo::copiado(); *p; p++)
+                if ((uint8_t)*p >= 0x20 && (uint8_t)*p < 0x7F) inserir(*p);
+            return true;
+        case 'z': case 'y':
+            g_tudo = false;
+            if (k == 'z' ? campo::historico::desfazer(g_in, g_in, sizeof(g_in))
+                         : campo::historico::refazer(g_in, g_in, sizeof(g_in)))
+                g_inN = g_cur = strlen(g_in);
+            return true;
+    }
+    return false;
 }
 
 // Tab: completa o comando (a primeira palavra) ou o nome do arquivo.
@@ -1100,6 +1144,8 @@ Saida executar() {
     g_posHist = -1;
     g_nHist = 0;
     g_sair = g_minimizar = false;
+    g_tudo = false;
+    campo::historico::reiniciar(g_in);
     g_zona = Zona::Linha;
     char j[TAM_CAM];
     cam::documentos(j, sizeof(j));
@@ -1125,14 +1171,12 @@ Saida executar() {
             g_cursorAceso = !g_cursorAceso;
             desenharCursor();
         }
+        if (g_zona == Zona::Linha) teclado::marcarDigitacao();
         teclado::Evento ev;
         bool mudou = false;
         while (!sair && teclado::proximo(ev)) {
             if (ev.tipo == Tipo::Atalho) {
-                if (ev.c == 'l') sistema::pedirBloqueio();
-                else if (ev.c == 'h') { saida = Saida::Minimizar; sair = true; }
-                else if (ev.c == 'q') { saida = Saida::Fechar; sair = true; }
-                else if (ev.c == 'i') {  // a ajuda do Terminal, na própria tela
+                if (ev.c == 'i') {  // a ajuda do Terminal, na própria tela
                     for (int i = 0; i < g_pn; i++) { g_out.attr = g_pa[i]; g_out.put((uint8_t)g_pc[i]); }
                     g_out.attr = Branco;
                     g_out.quebra();
@@ -1150,7 +1194,7 @@ Saida executar() {
             const Tecla t = seta(ev);
             if (g_zona != Zona::Linha) {  // nos botões da barra
                 if (t == Tecla::Esquerda) focarZona(Zona::Minimizar);
-                else if (t == Tecla::Direita) focarZona(Zona::Fechar);
+                else if (t == Tecla::Direita || (t == Tecla::Tab && g_zona == Zona::Minimizar)) focarZona(Zona::Fechar);
                 else if (t == Tecla::Enter) {
                     saida = g_zona == Zona::Minimizar ? Saida::Minimizar : Saida::Fechar;
                     sair = true;
@@ -1176,10 +1220,12 @@ Saida executar() {
             }
             g_rolagem = 0;
             mudou = true;
+            // Qualquer tecla que não edita desfaz a seleção.
+            if (t != Tecla::Del && t != Tecla::Espaco && t != Tecla::Caractere) g_tudo = false;
             switch (t) {
                 case Tecla::Enter: executarLinha(); break;
-                case Tecla::Del: apagarAntes(); break;
-                case Tecla::Espaco: inserir(' '); break;
+                case Tecla::Del: lembrar(); if (g_tudo) esvaziar(); else apagarAntes(); break;
+                case Tecla::Espaco: lembrar(); if (g_tudo) esvaziar(); inserir(' '); break;
                 case Tecla::Tab: completar(); break;
                 case Tecla::Esquerda: if (g_cur > 0) g_cur--; break;
                 case Tecla::Direita:  // linha vazia: pula direto para o Minimizar
@@ -1201,6 +1247,8 @@ Saida executar() {
                 case Tecla::Caractere:
                     if (ev.ctrl) {
                         const char k = tolower(ev.c);
+                        if (editarComCtrl(k)) break;
+                        g_tudo = false;
                         if (k == 'c') {  // cancela a linha, como no Linux
                             for (int i = 0; i < g_pn; i++) { g_out.attr = g_pa[i]; g_out.put((uint8_t)g_pc[i]); }
                             g_out.attr = Branco;
@@ -1211,12 +1259,15 @@ Saida executar() {
                             g_inN = g_cur = 0;
                             g_posHist = -1;
                         } else if (k == 'l') limparTela();
-                        else if (k == 'a') g_cur = 0;
                         else if (k == 'e') g_cur = g_inN;
-                        else if (k == 'u') { memmove(g_in, g_in + g_cur, g_inN - g_cur); g_inN -= g_cur; g_cur = 0; }
+                        else if (k == 'u') { lembrar(); memmove(g_in, g_in + g_cur, g_inN - g_cur); g_inN -= g_cur; g_cur = 0; }
                         break;
                     }
-                    if ((uint8_t)ev.c >= 0x20 && (uint8_t)ev.c < 0x7F) inserir(ev.c);
+                    if ((uint8_t)ev.c >= 0x20 && (uint8_t)ev.c < 0x7F) {
+                        lembrar(!g_tudo);
+                        if (g_tudo) esvaziar();
+                        inserir(ev.c);
+                    }
                     break;
                 default: break;
             }

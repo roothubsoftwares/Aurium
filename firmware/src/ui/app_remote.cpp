@@ -12,6 +12,7 @@
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
 #include "barra.h"
+#include "navegar.h"
 #include "campo.h"
 #include "popup.h"
 #include "remote_controle.h"
@@ -142,18 +143,18 @@ void aviso(const char* s) {  // faixa escura no alto, por cima da imagem (o pró
 }
 
 const char* textoAjudaPc() {
-    return L("Opt (toque): troca entre mouse e teclado.\n"
+    return L("Opt + M: troca entre mouse e teclado.\n"
              "Mouse: ; . , / (ou as setas) movem o ponteiro; Enter clica; segurar Enter = botão direito; Espaço = duplo clique; G segura o botão (arrastar); W e S rolam; = e - aproximam e afastam.\n"
              "Teclado: as teclas digitam no PC; as setas, Enter, Del, Tab e Esc também vão.\n"
-             "Opt + Q encerra.",
-             "Opt (tap): switches between mouse and keyboard.\n"
+             "Opt + X encerra.",
+             "Opt + M: switches between mouse and keyboard.\n"
              "Mouse: ; . , / (or the arrows) move the pointer; Enter clicks; hold Enter = right button; Space = double click; G holds the button (drag); W and S scroll; = and - zoom in and out.\n"
              "Keyboard: keys type on the PC; arrows, Enter, Del, Tab and Esc too.\n"
-             "Opt + Q ends.",
-             "Opt (toque): cambia entre ratón y teclado.\n"
+             "Opt + X ends.",
+             "Opt + M: cambia entre ratón y teclado.\n"
              "Ratón: ; . , / (o las flechas) mueven el puntero; Enter hace clic; mantener Enter = botón derecho; Espacio = doble clic; G mantiene el botón (arrastrar); W y S desplazan; = y - acercan y alejan.\n"
              "Teclado: las teclas escriben en el PC; flechas, Enter, Del, Tab y Esc también.\n"
-             "Opt + Q termina.");
+             "Opt + X termina.");
 }
 
 // Tela cheia com a tela do PC. Volta quando a sessão acaba. true = pediram para bloquear.
@@ -176,6 +177,7 @@ bool visualizar() {
 
     while (m5remote::estado() == Estado::Vendo) {
         sistema::tick();
+        if (!modoMouse) teclado::marcarDigitacao();  // as letras vão para o PC
         if (sistema::bloqueioPendente()) { bloquear = true; m5remote::encerrarSessao(); break; }
         const uint8_t* jpg;
         size_t n;
@@ -187,19 +189,16 @@ bool visualizar() {
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
             if (ev.tipo == teclado::Tipo::Atalho) {
-                if (ev.c == 'q' || ev.c == 'h' || ev.c == 'l') {
-                    bloquear = ev.c == 'l';
+                if (ev.c == 'x') {
                     m5remote::encerrarSessao();
+                } else if (ev.c == 'm') {
+                    modoMouse = !modoMouse;
+                    textoAviso = modoMouse ? L("Mouse", "Mouse", "Ratón") : L("Teclado", "Keyboard", "Teclado");
+                    avisoAte = millis() + 1500;
+                    aviso(textoAviso);
                 } else if (ev.c == 'i') {
                     popup::mostrar(popup::Categoria::Info, L("Acessar um PC", "Access a PC", "Acceder a un PC"), textoAjudaPc());
                 }
-                continue;
-            }
-            if (ev.tipo == teclado::Tipo::ToqueOpt) {
-                modoMouse = !modoMouse;
-                textoAviso = modoMouse ? L("Mouse", "Mouse", "Ratón") : L("Teclado", "Keyboard", "Teclado");
-                avisoAte = millis() + 1500;
-                aviso(textoAviso);
                 continue;
             }
             if (!modoMouse) { digitar(ev); continue; }
@@ -327,12 +326,6 @@ int perguntarModo() {
         barra::atualizar();
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
-            if (ev.tipo == teclado::Tipo::Atalho) {
-                if (ev.c == 'l') return -3;
-                if (ev.c == 'h') return -2;
-                if (ev.c == 'q') return -1;
-                continue;
-            }
             if (ev.tipo != teclado::Tipo::Tecla) continue;
             if (ev.ehEsc() || ev.tecla == Tecla::Del) return -1;
             const Tecla t = seta(ev);
@@ -348,7 +341,7 @@ int perguntarModo() {
 // Pergunta o que fazer, pede o acesso ao PC `id`, espera ele aceitar e abre a tela da sessão.
 Sub conectarPc(const char* id, const Fundo& f) {
     const int modo = perguntarModo();
-    if (modo < 0) return modo == -3 ? Sub::Bloquear : modo == -2 ? Sub::Minimizar : Sub::Voltar;
+    if (modo < 0) return modo == -3 ? Sub::Bloquear : Sub::Voltar;
     if (!m5remote::pedir(id, modo == 1)) {
         popup::mostrar(popup::Categoria::Erro, L("Acessar um PC", "Access a PC", "Acceder a un PC"), motivoTexto(""));
         return Sub::Voltar;
@@ -357,6 +350,7 @@ Sub conectarPc(const char* id, const Fundo& f) {
     texto::desenhar(f, Fonte::R12, L("Esperando o PC aceitar… (Esc cancela)", "Waiting for the PC to accept… (Esc cancels)", "Esperando que el PC acepte… (Esc cancela)"), X, 70, corTexto());
     while (m5remote::estado() == Estado::Pedindo) {
         sistema::tick();
+        if (sistema::bloqueioPendente()) { m5remote::encerrarSessao(); return Sub::Bloquear; }
         barra::atualizar();
         teclado::Evento e2;
         while (teclado::proximo(e2))
@@ -443,12 +437,6 @@ Sub acessarPc() {
         if (sel == 0) campo::piscar(c);
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
-            if (ev.tipo == teclado::Tipo::Atalho) {
-                if (ev.c == 'l') return Sub::Bloquear;
-                if (ev.c == 'h') return Sub::Minimizar;
-                if (ev.c == 'q') return Sub::Voltar;
-                continue;
-            }
             if (ev.tipo != teclado::Tipo::Tecla) continue;
             if (ev.ehEsc()) return Sub::Voltar;
             const Tecla t = seta(ev);
@@ -523,7 +511,7 @@ void salvarMinimizado() {
     f.close();
     const Estado e = m5remote::estado();
     if (e == Estado::EmSessao) snprintf(resumo, sizeof(resumo), L("Acessado por %s", "Accessed by %s", "Accedido por %s"), nomeSessao());
-    else if (e == Estado::Vendo) snprintf(resumo, sizeof(resumo), L("Controlando %s", "Controlling %s", "Controlando %s"), nomeSessao());
+    else if (e == Estado::Vendo && m5remote::soEntrada()) snprintf(resumo, sizeof(resumo), L("Controlando %s", "Controlling %s", "Controlando %s"), nomeSessao());
     else resumo[0] = 0;
     tarefas::registrar(config::idConta(), "remote", resumo);
 }
@@ -578,12 +566,6 @@ Saida executar() {
         }
         teclado::Evento ev;
         while (fim == Fim::Nao && teclado::proximo(ev)) {
-            if (ev.tipo == teclado::Tipo::Atalho) {
-                if (ev.c == 'l') fim = Fim::Bloquear;
-                else if (ev.c == 'h') fim = Fim::Minimizar;
-                else if (ev.c == 'q') fim = Fim::Fechar;
-                continue;
-            }
             if (ev.tipo != teclado::Tipo::Tecla) continue;
             const Tecla t = seta(ev);
             if (ev.ehEsc() || ev.tecla == Tecla::Del) {
@@ -601,6 +583,8 @@ Saida executar() {
             }
         }
     }
+    // Um atalho ou a barra pediram outra tela: o app fica nos abertos.
+    if (fim == Fim::Bloquear && navegar::pendente()) fim = Fim::Minimizar;
     barra::definirFoco({});
     barra::definirJanela(false);
     if (fim == Fim::Minimizar) salvarMinimizado();
