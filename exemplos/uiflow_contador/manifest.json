@@ -1,0 +1,10 @@
+{
+  "id": "uiflow_contador",
+  "nome": { "pt": "Contador UIFlow", "en": "UIFlow Counter", "es": "Contador UIFlow" },
+  "versao": "1.0.0",
+  "autor": "Aurium",
+  "permissoes": [],
+  "idiomas": ["en"],
+  "memoria_kb": 30,
+  "cor": "#0476D0"
+}

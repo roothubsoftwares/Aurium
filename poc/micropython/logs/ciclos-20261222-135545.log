@@ -1,0 +1,180 @@
+
+== 1_contador (1631 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 13 ms; pico em uso 2432 bytes; RAM tomada 24576 bytes; X ate fechar 0 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 2_circulo_m5 (1169 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 8 ms; pico em uso 1536 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 3_laco_infinito (21 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 0 ms; pico em uso 176 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 4_nao_quer_fechar (238 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 1 ms; pico em uso 320 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 1_contador (1631 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 13 ms; pico em uso 2432 bytes; RAM tomada 24576 bytes; X ate fechar 0 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 2_circulo_m5 (1169 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 8 ms; pico em uso 1536 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 3_laco_infinito (21 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 0 ms; pico em uso 176 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 4_nao_quer_fechar (238 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 2 ms; pico em uso 320 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 1_contador (1631 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 13 ms; pico em uso 2432 bytes; RAM tomada 24576 bytes; X ate fechar 0 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 2_circulo_m5 (1169 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 8 ms; pico em uso 1536 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 3_laco_infinito (21 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 0 ms; pico em uso 176 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 4_nao_quer_fechar (238 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 1 ms; pico em uso 320 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 1_contador (1631 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 13 ms; pico em uso 2432 bytes; RAM tomada 24576 bytes; X ate fechar 0 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 2_circulo_m5 (1169 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 8 ms; pico em uso 1536 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 3_laco_infinito (21 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 0 ms; pico em uso 176 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 4_nao_quer_fechar (238 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 2 ms; pico em uso 320 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 1_contador (1631 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 13 ms; pico em uso 2432 bytes; RAM tomada 24576 bytes; X ate fechar 0 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 2_circulo_m5 (1169 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 8 ms; pico em uso 1536 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 3_laco_infinito (21 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 0 ms; pico em uso 176 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 4_nao_quer_fechar (238 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 1 ms; pico em uso 320 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 1_contador (1631 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 13 ms; pico em uso 2432 bytes; RAM tomada 24576 bytes; X ate fechar 0 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 2_circulo_m5 (1169 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 8 ms; pico em uso 1536 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 3_laco_infinito (21 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 0 ms; pico em uso 176 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 4_nao_quer_fechar (238 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 1 ms; pico em uso 320 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 1_contador (1631 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 13 ms; pico em uso 2432 bytes; RAM tomada 24576 bytes; X ate fechar 0 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 2_circulo_m5 (1169 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 8 ms; pico em uso 1536 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 3_laco_infinito (21 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 0 ms; pico em uso 176 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 4_nao_quer_fechar (238 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 2 ms; pico em uso 320 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 1_contador (1631 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 13 ms; pico em uso 2432 bytes; RAM tomada 24576 bytes; X ate fechar 0 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 2_circulo_m5 (1169 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 8 ms; pico em uso 1536 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128

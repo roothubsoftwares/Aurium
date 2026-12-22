@@ -104,7 +104,8 @@ void lerDisco(fs::FS& fs, bool noC) {
         bool repetido = false;
         for (int i = 0; i < g_nLua; i++) repetido |= !strcmp(g_lua[i].id, gd.id);
         if (repetido) { Serial.printf("[apps] %s esta nos dois discos: vale o do C:\n", gd.id); continue; }
-        if (!drives::existeEm(fs, (dir + "/manifest.json").c_str()) || !drives::existeEm(fs, (dir + "/main.lua").c_str())) continue;
+        if (!drives::existeEm(fs, (dir + "/manifest.json").c_str()) || 
+            (!drives::existeEm(fs, (dir + "/main.lua").c_str()) && !drives::existeEm(fs, (dir + "/main.py").c_str()))) continue;
         const bool assinado = aup::appAssinado(fs, gd.id);
         if (!assinado && !config::aparelho().modoDesenvolvedor) continue;
         File m = fs.open(dir + "/manifest.json");
@@ -139,7 +140,7 @@ void recarregar() {
     if (drives::cMontado()) lerDisco(drives::c(), true);
     if (hal::sdMontado()) lerDisco(SD, false);  // sem o cartão, os apps dele não aparecem
     g_n = N_NATIVOS + g_nLua;
-    Serial.printf("[apps] %d nativo(s) + %d em Lua\n", N_NATIVOS, g_nLua);
+    Serial.printf("[apps] %d nativo(s) + %d instalado(s)\n", N_NATIVOS, g_nLua);
     ordenar();
 }
 

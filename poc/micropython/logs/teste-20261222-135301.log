@@ -1,0 +1,69 @@
+[ram] inicio         livre 351532  maior bloco 319476  menor marca 347284  pilha livre 13128
+[ram] agora          livre 351532  maior bloco 319476  menor marca 347284  pilha livre 13128
+
+== 1_contador (1631 bytes)
+[ram] antes          livre 351532  maior bloco 319476  menor marca 347284  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 13 ms; pico em uso 5648 bytes; RAM tomada 24576 bytes; X ate fechar 0 ms
+[ram] depois         livre 343412  maior bloco 294900  menor marca 318096  pilha livre 13128
+
+== 1_contador (1631 bytes)
+[ram] antes          livre 343412  maior bloco 294900  menor marca 318096  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 13 ms; pico em uso 3456 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343412  maior bloco 294900  menor marca 318096  pilha livre 13128
+
+== 2_circulo_m5 (1169 bytes)
+[ram] antes          livre 343412  maior bloco 294900  menor marca 318096  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 8 ms; pico em uso 1536 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343412  maior bloco 294900  menor marca 318096  pilha livre 13128
+
+== 3_laco_infinito (21 bytes)
+[ram] antes          livre 343412  maior bloco 294900  menor marca 318096  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 0 ms; pico em uso 176 bytes; RAM tomada 24576 bytes; X ate fechar 0 ms
+[ram] depois         livre 343412  maior bloco 294900  menor marca 318096  pilha livre 13128
+
+== 4_nao_quer_fechar (238 bytes)
+[ram] antes          livre 343412  maior bloco 294900  menor marca 318096  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 2 ms; pico em uso 320 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343412  maior bloco 294900  menor marca 318096  pilha livre 13128
+
+== 5_memoria_sem_fim (141 bytes)
+[ram] antes          livre 343412  maior bloco 294900  menor marca 318096  pilha livre 13128
+lendo da flash (sem SD)
+blocos 20 livre 101104
+blocos 40 livre 79920
+blocos 60 livre 58272
+blocos 80 livre 37536
+blocos 100 livre 16400
+Traceback (most recent call last):
+  File "main", line 4, in <module>
+MemoryError: memory allocation failed, allocating 1000 bytes
+[fim] sem memoria; compilar 2 ms; pico em uso 118992 bytes; RAM tomada 122880 bytes
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 6_erro (63 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+Traceback (most recent call last):
+  File "main", line 4, in <module>
+ZeroDivisionError: divide by zero
+[fim] erro; compilar 1 ms; pico em uso 368 bytes; RAM tomada 24576 bytes
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 7_velocidade (400 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+200 mil voltas: 1579 ms
+500 retangulos: 72 ms
+[fim] terminou; compilar 4 ms; pico em uso 848 bytes; RAM tomada 24576 bytes
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+
+== 1_contador (1631 bytes)
+[ram] antes          livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128
+lendo da flash (sem SD)
+[fim] fechado pelo X; compilar 13 ms; pico em uso 3392 bytes; RAM tomada 24576 bytes; X ate fechar 1 ms
+[ram] depois         livre 343212  maior bloco 294900  menor marca 219744  pilha livre 13128

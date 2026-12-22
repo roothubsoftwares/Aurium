@@ -79,9 +79,7 @@ void textoPermissoes(uint8_t permissoes, char* out, size_t tam) {
 }
 
 // Quebra em até 2 linhas, por palavra.
-void desenharPermissoes(uint8_t permissoes, int y) {
-    char s[160];
-    textoPermissoes(permissoes, s, sizeof(s));
+void desenharDuasLinhas(char* s, int y, uint16_t cor) {
     char* corte = nullptr;
     if (texto::largura(Fonte::R12, s) > PEDE_LARG) {
         for (char* p = s; (p = strchr(p, ' ')); p++) {
@@ -93,8 +91,14 @@ void desenharPermissoes(uint8_t permissoes, int y) {
         }
         if (corte) *corte++ = 0;
     }
-    escrever(Fonte::R12, s, PEDE_X, y, corTexto(), PEDE_LARG);
-    if (corte) escrever(Fonte::R12, corte, PEDE_X, y + 14, corTexto(), PEDE_LARG);
+    escrever(Fonte::R12, s, PEDE_X, y, cor, PEDE_LARG);
+    if (corte) escrever(Fonte::R12, corte, PEDE_X, y + 14, cor, PEDE_LARG);
+}
+
+void desenharPermissoes(uint8_t permissoes, int y) {
+    char s[160];
+    textoPermissoes(permissoes, s, sizeof(s));
+    desenharDuasLinhas(s, y, corTexto());
 }
 
 const char* nomeDisco(bool noC) {
@@ -117,6 +121,7 @@ bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool noC, bo
     const char* nome = a.nome[idioma::indice()];
     const int cmp = a.instalado ? aup::compararVersoes(a.versao, a.versaoInstalada) : 1;
     const char* acao = !a.instalado ? L("Instalar", "Install", "Instalar")
+                       : a.projeto  ? L("Atualizar", "Update", "Actualizar")
                        : cmp > 0    ? L("Atualizar", "Update", "Actualizar")
                        : cmp == 0   ? L("Reinstalar", "Reinstall", "Reinstalar")
                                     : L("Voltar versão", "Downgrade", "Volver versión");
@@ -136,7 +141,8 @@ bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool noC, bo
     desenharIcone(fs, arquivo, a);
     escrever(Fonte::M12, nome, INFO_X, NOME_Y, corTexto(), FIM_X - INFO_X);
     char b[96];
-    if (a.instalado && cmp)
+    if (a.projeto) strlcpy(b, L("Projeto do UIFlow2", "UIFlow2 project", "Proyecto de UIFlow2"), sizeof(b));
+    else if (a.instalado && cmp)
         snprintf(b, sizeof(b), L("%s (instalada: %s) · %s", "%s (installed: %s) · %s", "%s (instalada: %s) · %s"),
                  a.versao, a.versaoInstalada, a.autor);
     else snprintf(b, sizeof(b), "%s · %s", a.versao, a.autor);
@@ -149,7 +155,13 @@ bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool noC, bo
                                           : L("Oficial da Aurium Store", "Official, from Aurium Store", "Oficial de Aurium Store"),
                  INFO_X, ORIGEM_Y, corVerde(), FIM_X - INFO_X);
     t.drawFastHLine(10, LINHA1_Y, 220, corLinha());
-    desenharPermissoes(a.permissoes, PEDE_Y);
+    if (a.faltam[0]) {
+        char s[160];
+        snprintf(s, sizeof(s), L("Pode não abrir: usa o que o Aurium ainda não tem (%s).",
+                                 "May not open: it uses what Aurium doesn't have yet (%s).",
+                                 "Puede no abrir: usa lo que Aurium aún no tiene (%s)."), a.faltam);
+        desenharDuasLinhas(s, PEDE_Y, corVermelho());
+    } else desenharPermissoes(a.permissoes, PEDE_Y);
     if (!perguntaDisco) {  // só há um lugar para ele: diz qual
         texto::desenhar(fd, Fonte::R12, L("Instalar em", "Install to", "Instalar en"), PEDE_X, DISCO_Y, corTexto());
         texto::desenhar(fd, Fonte::R12, nomeDisco(noC), FIM_X, DISCO_Y, corValor(), Alinha::Direita);
@@ -187,8 +199,8 @@ void avisarErro(const char* titulo, aup::Resultado r, const aup::Info& a) {
         case aup::Resultado::SemArquivo:
             strlcpy(m, L("O arquivo não foi encontrado.", "The file was not found.", "No se encontró el archivo."), sizeof(m)); break;
         case aup::Resultado::Danificado:
-            strlcpy(m, L("O pacote está danificado ou não é um app do Aurium.", "The package is damaged or is not an Aurium app.",
-                         "El paquete está dañado o no es una app de Aurium."), sizeof(m)); break;
+            strlcpy(m, L("O arquivo está danificado, ou não é um app do Aurium nem um projeto Python de até 48 KB.", "The file is damaged, or is neither an Aurium app nor a Python project of up to 48 KB.",
+                         "El archivo está dañado, o no es una app de Aurium ni un proyecto Python de hasta 48 KB."), sizeof(m)); break;
         case aup::Resultado::AssinaturaInvalida:
         case aup::Resultado::Alterado:
             c = popup::Categoria::Bloqueio;
@@ -200,6 +212,11 @@ void avisarErro(const char* titulo, aup::Resultado r, const aup::Info& a) {
             strlcpy(m, L("Este app não é assinado. Para instalar, ligue o modo desenvolvedor em Configurações > Personalizar.",
                          "This app is not signed. To install it, turn on developer mode in Settings > Personalize.",
                          "Esta app no está firmada. Para instalarla, activa el modo desarrollador en Ajustes > Personalizar."), sizeof(m)); break;
+        case aup::Resultado::SoBlocos:
+            c = popup::Categoria::Info;
+            strlcpy(m, L("Este arquivo só tem os blocos. No site do UIFlow2, abra a aba Python, copie o código e salve num arquivo .py.",
+                         "This file only has the blocks. On the UIFlow2 site, open the Python tab, copy the code and save it as a .py file.",
+                         "Este archivo solo tiene los bloques. En el sitio de UIFlow2, abre la pestaña Python, copia el código y guárdalo en un .py."), sizeof(m)); break;
         case aup::Resultado::IdReservado:
             c = popup::Categoria::Bloqueio;
             strlcpy(m, L("Este pacote usa o nome de um app do sistema.", "This package uses the name of a system app.",
@@ -242,8 +259,7 @@ void listar() {
     File d = SD.open(PASTA);
     for (File f = d.openNextFile(); f && g_n < MAX_LISTA; f = d.openNextFile()) {
         const char* n = f.name();
-        const size_t t = strlen(n);
-        if (!f.isDirectory() && n[0] != '.' && t > 4 && t < sizeof(g_nomes[0]) && !strcasecmp(n + t - 4, ".aup"))
+        if (!f.isDirectory() && n[0] != '.' && strlen(n) < sizeof(g_nomes[0]) && aup::abrivel(n))
             strlcpy(g_nomes[g_n++], n, sizeof(g_nomes[0]));
         f.close();
     }
@@ -417,7 +433,7 @@ Saida executar() {
         if (!g_n) {
             texto::desenhar(fd, Fonte::R12, L("Nenhum pacote para instalar.", "No packages to install.", "No hay paquetes para instalar."),
                             120, 62, corTexto(), Alinha::Centro);
-            texto::desenhar(fd, Fonte::R12, L("Copie o .aup para a pasta instalar", "Copy the .aup to the instalar folder", "Copia el .aup a la carpeta instalar"),
+            texto::desenhar(fd, Fonte::R12, L("Copie o .aup ou .py para a pasta instalar", "Copy the .aup or .py to the instalar folder", "Copia el .aup o .py a la carpeta instalar"),
                             120, 82, corValor(), Alinha::Centro);
             texto::desenhar(fd, Fonte::R12, L("do cartão SD.", "on the SD card.", "de la tarjeta SD."), 120, 96, corValor(), Alinha::Centro);
         }

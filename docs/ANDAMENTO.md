@@ -23,6 +23,7 @@ O Aurium já liga, faz o setup completo, entra em contas com senha, tem área de
 | 21/12 | **Etapas 2 a 5 do plano de armazenamento.** Drive **C:** (LittleFS na parte `spiffs` de 1,5 MB, `core/drives`): configurações, idioma baixado e as preferências, `tmp` e `sessao` das contas saem do cartão (cópia no 1.º boot, 4 arquivos em 558 ms); **o aparelho sobe igual sem o cartão** (testado com um firmware de teste). Meu M5 e Arquivos com **Memória interna (C:)** e **Cartão SD (D:)**, Colar/Mover/Restaurar entre os dois, Armazenamento com os dois discos. **Atualização pelas partes A e B** (`core/ota`): instalar um sistema assinado do cartão, volta automática depois de 3 boots sem login, Voltar para a versão anterior. **Apps em Lua no C: ou no D:**, com Mover nas Configurações. `tools/aurium_enviar.py` manda arquivos grandes pela serial com repetição. **Terminal** no aparelho (Opt + T), com a fonte Ubuntu Mono, comandos estilo Linux e os aliases do Windows; o shell foi separado em `core/shell` para a serial e o Terminal usarem os mesmos comandos. **Bateria** com o tempo na bateria, o gráfico da carga, a previsão de quando acaba e o Consumo da bateria (partes e apps, estimado pelo tempo de cada parte; `core/bateria`, no C:). Avisos da Saúde da bateria (20% e 80%) como pop-up por cima da tela, uma vez por cruzamento; falta a notificação. **Aurium Remote:** o app se minimiza quando começa um acesso (no M5 e no PC) e o M5 pode ser só o teclado e o mouse do PC, com o desenho do que está apertado e a qualidade da conexão (medido pelo servidor: ~300 a 360 ms de ida e volta). |
 | 22/12 | **Volume:** no menu do Launcher, Volume e Brilho abriam o item errado das Configurações (índices fixos, trocados quando a Bateria entrou no menu); agora usam nomes conferidos na compilação. Som virou **Volume**. Ícone de volume na barra, à esquerda do Wi-Fi. O Wi-Fi/Bluetooth saiu do menu do Launcher. |
 | 22/12 | **Atalhos novos** (um filtro só, `ui/navegar`), barra inteira com ← / → dentro dos apps, **Ctrl + C, X, V, Z, Y, A** nas caixas de texto, pastas e Terminal, **print da tela** (Opt + Espaço, 0,3 s) e **registro de uso** no C: (`core/registro`, até ~96 KB, sai como `.csv` em Configurações → Sistema). Pilha principal de 10 para **12 KB** (a ajuda com o bloqueio por cima deixava 2,7 KB). Corrigido: no Terminal, `cat` e `cp` diziam "não existe" para qualquer arquivo. Para testar pela serial: `tecla <combinação>`, `arq-ler` (baixa um print), `registro [n]` e `travar [laco]`. **Trocar de conta** no painel de energia (compilado; falta testar no aparelho). |
+| 22/12 | **Projetos do UIFlow2 (MicroPython) no aparelho:** prova de conceito (`poc/micropython/`) e, aprovada, a entrada no firmware (`app/py/`, `lib/mpy/`). Um app com `main.py` abre numa janela com Minimizar e Fechar. Testado no clássico, com Wi-Fi ligado. Uso e limites em `docs/apps-uiflow.md`. O **Instalador** abre o `.py` copiado do site e o transforma em app (C: ou cartão). |
 
 ## O que já funciona no aparelho
 
@@ -102,6 +103,11 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 | Instalar um sistema de 2,4 MB do cartão (conferir + gravar) | 9,6–13,5 s |
 | Conferir a imagem inteira da outra parte da flash | 206 ms |
 | Mandar 2,4 MB pela serial (`aurium_enviar.py`, blocos de 192 B) | 84–99 s (~25 KB/s) |
+| **MicroPython no firmware** | +192 KB de flash (2,87 MB, 86%; sobram 461 KB) |
+| App em Python simples aberto, com Wi-Fi | 37 KB (24 do programa + 13 da pilha); 183 → 146 KB livres. Volta tudo ao fechar (8 aberturas seguidas iguais) |
+| App em Python pedindo RAM sem parar | para em 120 KB com a tela azul; menor marca de heap 46 KB |
+| Fechar um app em Python | 0–1 ms; preso numa conta do motor, 407 ms (a tarefa é morta) |
+| Python: 200 mil voltas de conta | 2,15 s dentro do Aurium (1,58 s sozinho na prova de conceito) |
 
 ## Ferramentas e ambiente
 
@@ -167,7 +173,6 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - **Duty cycling do Bluetooth** (ligar a cada 15 s): fragmenta a RAM e o celular não reconecta nesse ritmo.
 - **Teste de bateria por descarga:** parado, porque bateria não é prioridade (a RAM é); o firmware fica em `poc/bateria_notif/`.
 - **Simulador só em Lua ou na web:** divergiria do aparelho; a web fica como extra futuro.
-- **MicroPython no aparelho:** gasta RAM demais e seria um segundo motor de apps.
 - **Emuladores:** SNES e GBA não cabem (RAM e flash); NES, Game Boy e Game Boy Color caberiam. Deixado para depois, sem registro no roadmap.
 - **HTTPClient:** pesado demais na flash.
 - **Espelho só na rede local:** substituído pelo Aurium Remote pela internet.

@@ -1,0 +1,1 @@
+{"name": "mpy", "version": "1.26.1", "build": {"srcDir": ".", "includeDir": ".", "flags": ["-I../../src/app/py", "-w"]}}

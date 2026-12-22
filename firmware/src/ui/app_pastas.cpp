@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include "../core/apps.h"
 #include "../core/arquivos.h"
+#include "../core/aup.h"
 #include "../core/config.h"
 #include "../core/contas.h"
 #include "../core/idioma.h"
@@ -539,7 +540,7 @@ void abrirItem(Estado& e) {
         return;
     }
     const size_t nNome = strlen(it.nome);
-    if (nNome > 4 && !strcasecmp(it.nome + nNome - 4, ".aup")) {  // pacote de app: o Instalador
+    if (aup::abrivel(it.nome)) {  // pacote de app ou projeto do UIFlow2: o Instalador
         char c[160];
         if (strlen(e.caminho) + nNome + 2 > sizeof(c)) return;
         juntar(c, sizeof(c), e.caminho, it.nome);

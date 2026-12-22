@@ -245,11 +245,150 @@ bool gravarArquivo(fs::FS& fs, const char* pasta, const char* nome, const char* 
     return ok;
 }
 
+// --- Projeto do UIFlow2 solto (.py) -----------------------------------------------------
+constexpr uint32_t MAX_PY = 48 * 1024;
+
+bool terminaCom(const char* s, const char* fim) {
+    const size_t n = strlen(s), f = strlen(fim);
+    return n > f && !strcasecmp(s + n - f, fim);
+}
+
+// O tamanho da terminação de um projeto Python, ou 0.
+size_t fimPy(const char* nome) {
+    return terminaCom(nome, ".py.txt") ? 7 : terminaCom(nome, ".py") ? 3 : 0;
+}
+
+// Os módulos do motor (lib/mpy/genhdr/moduledefs.h; conferir ao mudar a lista de lá).
+bool moduloExiste(const char* m) {
+    static const char* const TEM[] = {"M5", "array", "builtins", "cmath", "collections", "errno", "gc",
+                                      "hardware", "io", "json", "math", "micropython", "os", "random", "struct",
+                                      "sys", "time", "utility"};
+    for (const char* t : TEM) if (!strcmp(m, t)) return true;
+    return false;
+}
+
+void anotarFalta(const char* m, Info& info) {
+    for (char* p = info.faltam; (p = strstr(p, m)); p++) {  // já está na lista?
+        const char d = p[strlen(m)];
+        if ((p == info.faltam || p[-1] == ' ') && (!d || d == ',')) return;
+    }
+    if (strlen(info.faltam) + strlen(m) + 3 > sizeof(info.faltam)) return;
+    if (info.faltam[0]) strlcat(info.faltam, ", ", sizeof(info.faltam));
+    strlcat(info.faltam, m, sizeof(info.faltam));
+}
+
+// "import a, b.c as d" e "from a import b": anota os que o Aurium não tem.
+void olharImport(const char* p, Info& info) {
+    while (*p == ' ' || *p == '\t') p++;
+    const bool from = !strncmp(p, "from ", 5);
+    if (!from && strncmp(p, "import ", 7)) return;
+    p += from ? 5 : 7;
+    for (;;) {
+        while (*p == ' ') p++;
+        char m[24];
+        size_t n = 0;
+        while (isalnum((uint8_t)*p) || *p == '_') { if (n < sizeof(m) - 1) m[n++] = *p; p++; }
+        m[n] = 0;
+        if (n && !moduloExiste(m)) anotarFalta(m, info);
+        while (*p && *p != ',' && *p != '#' && *p != ';') p++;
+        if (from || *p != ',') return;
+        p++;
+    }
+}
+
+// Lê o .py inteiro, aos poucos. Com "destino", grava o main.py e o manifest.json.
+Resultado percorrerPy(fs::FS& fs, const char* arquivo, size_t nFim, Info& info, fs::FS* destino, const char* pasta) {
+    File f = fs.open(arquivo, FILE_READ);
+    if (!f || f.isDirectory()) return Resultado::SemArquivo;
+    const uint32_t tam = f.size();
+    if (!tam || tam > MAX_PY) return Resultado::Danificado;
+    if (!config::aparelho().modoDesenvolvedor) return Resultado::NaoAssinado;
+
+    // O nome vem do arquivo; o id, das letras dele mais 4 dígitos do nome inteiro, para
+    // "Olá" e "Ola" (ou dois nomes só com acentos) não serem o mesmo app.
+    const char* b = strrchr(arquivo, '/');
+    b = b ? b + 1 : arquivo;
+    const size_t nNome = strlen(b) - nFim;
+    uint32_t h = 2166136261u;
+    size_t k = 3;
+    strlcpy(info.id, "py_", sizeof(info.id));
+    for (size_t i = 0; i < nNome; i++) {
+        const char c = tolower((uint8_t)b[i]);
+        h = (h ^ (uint8_t)c) * 16777619u;
+        if (((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) && k < 17) info.id[k++] = c;
+    }
+    snprintf(info.id + k, sizeof(info.id) - k, "_%04x", (unsigned)(h & 0xFFFF));
+    size_t n = nNome < sizeof(info.nome[0]) - 1 ? nNome : sizeof(info.nome[0]) - 1;
+    while (n && n < nNome && ((uint8_t)b[n] & 0xC0) == 0x80) n--;  // não corta um acento no meio
+    for (auto& nome : info.nome) { memcpy(nome, b, n); nome[n] = 0; }
+    strlcpy(info.autor, "UIFlow2", sizeof(info.autor));
+    strlcpy(info.versao, "1.0.0", sizeof(info.versao));
+    strlcpy(info.cor, "#7B52F4", sizeof(info.cor));
+    info.projeto = true;
+    info.arquivos = 2;
+    info.tamanho = tam;
+    info.noDisco = (tam + 4095) / 4096 * 4096 + 4 * 4096;
+
+    char c[128];
+    File d;
+    if (destino) {
+        snprintf(c, sizeof(c), "%s/main.py", pasta);
+        d = destino->open(c, FILE_WRITE);
+        if (!d) return Resultado::ErroGravacao;
+    }
+    Mem buf = alocar(BLOCO);
+    if (!buf) return Resultado::SemMemoria;
+    char linha[96];
+    size_t nl = 0;
+    bool longa = false, temTexto = false;
+    for (uint32_t lido = 0; lido < tam;) {
+        const size_t q = tam - lido < BLOCO ? tam - lido : BLOCO;
+        if (f.read((uint8_t*)buf.get(), q) != q) return Resultado::Danificado;
+        const char* p = buf.get();
+        size_t m = q;
+        if (!lido && q >= 3 && !memcmp(p, "\xEF\xBB\xBF", 3)) { p += 3; m -= 3; }  // a marca do Bloco de Notas
+        if (memchr(p, 0, m)) return Resultado::Danificado;  // não é texto (ou é UTF-16)
+        for (size_t i = 0; i < m; i++) {
+            if (p[i] == '\n' || p[i] == '\r') {
+                linha[nl] = 0;
+                olharImport(linha, info);
+                nl = 0;
+                longa = false;
+                continue;
+            }
+            temTexto |= p[i] != ' ' && p[i] != '\t';
+            if (nl < sizeof(linha) - 1 && !longa) linha[nl++] = p[i];
+            else longa = true;
+        }
+        if (d && d.write((const uint8_t*)p, m) != m) return Resultado::ErroGravacao;
+        lido += q;
+        g_feito = lido;
+        g_total = tam;
+    }
+    linha[nl] = 0;
+    olharImport(linha, info);
+    if (!temTexto) return Resultado::Danificado;
+    if (!destino) return Resultado::Ok;
+    d.close();
+    JsonDocument doc;
+    doc["id"] = info.id;
+    doc["nome"]["en"] = info.nome[1];
+    doc["versao"] = info.versao;
+    doc["autor"] = info.autor;
+    doc["cor"] = info.cor;
+    doc["permissoes"].to<JsonArray>();
+    String s;
+    serializeJson(doc, s);
+    return gravarArquivo(*destino, pasta, "manifest.json", s.c_str(), s.length()) ? Resultado::Ok : Resultado::ErroGravacao;
+}
+
 // Lê o pacote do começo ao fim, conferindo tudo. Com "destino", grava os arquivos em
 // <pasta> do disco ao mesmo tempo (o que é gravado é o que foi conferido).
 Resultado percorrer(fs::FS& fs, const char* arquivo, Info& info, fs::FS* destino, const char* pasta) {
     memset(&info, 0, sizeof(info));
     if (!drives::existeEm(fs, arquivo)) return Resultado::SemArquivo;
+    if (terminaCom(arquivo, ".m5f2")) return Resultado::SoBlocos;
+    if (const size_t n = fimPy(arquivo)) return percorrerPy(fs, arquivo, n, info, destino, pasta);
     File f = fs.open(arquivo, FILE_READ);
     if (!f || f.isDirectory()) return Resultado::SemArquivo;
 
@@ -292,7 +431,7 @@ Resultado percorrer(fs::FS& fs, const char* arquivo, Info& info, fs::FS* destino
         memcpy(nome, l.caminho, l.nCaminho);
         nome[l.nCaminho] = 0;
         if (ehControle(nome)) return Resultado::Danificado;
-        temMain |= !strcmp(nome, "main.lua");
+        temMain |= !strcmp(nome, "main.lua") || !strcmp(nome, "main.py");
         info.tamanho += l.tam;
         info.noDisco += (l.tam + 4095) / 4096 * 4096;
     }
@@ -419,6 +558,8 @@ void recuperarDisco(fs::FS& fs) {
 }
 
 }  // namespace
+
+bool abrivel(const char* nome) { return terminaCom(nome, ".aup") || fimPy(nome) || terminaCom(nome, ".m5f2"); }
 
 int compararVersoes(const char* a, const char* b) {
     int va[3] = {0}, vb[3] = {0};
@@ -566,6 +707,7 @@ const char* texto(Resultado r) {
         case Resultado::SemEspaco: return "sem espaco";
         case Resultado::ErroGravacao: return "erro de gravacao";
         case Resultado::SemMemoria: return "sem memoria";
+        case Resultado::SoBlocos: return "so tem os blocos, sem o codigo Python";
     }
     return "?";
 }

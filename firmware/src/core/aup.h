@@ -5,6 +5,9 @@
 // caminho de cada arquivo), manifest.json e o resto. A assinatura Ed25519 cobre o ARQUIVOS, e
 // ele cobre todo o resto. O pacote é lido aos poucos (2 KB por vez).
 //
+// Também instala um projeto do UIFlow2 solto (contador.py, com o código da aba Python do site):
+// vira um app não assinado, com o nome do arquivo, e segue o mesmo caminho dos pacotes.
+//
 // O app instalado guarda o ARQUIVOS e a SIGNATURE dele: é com eles que o sistema sabe, depois,
 // que um app em /apps é assinado e que o código não mudou (7.1).
 
@@ -26,6 +29,7 @@ enum class Resultado {
     SemEspaco,
     ErroGravacao,
     SemMemoria,
+    SoBlocos,            // um .m5f2: guarda os blocos do UIFlow2, não o código Python
 };
 
 struct Info {
@@ -42,6 +46,8 @@ struct Info {
     uint16_t arquivos;
     bool assinado, chaveTeste;
     uint32_t iconePos, iconeTam;  // o icon.png dentro do .aup (0 = não tem)
+    bool projeto;           // um .py solto
+    char faltam[48];        // módulos que ele usa e o Aurium não tem ("unit, m5ui")
     // O que já está no aparelho
     bool instalado, instaladoNoC;
     char versaoInstalada[16];
@@ -49,6 +55,9 @@ struct Info {
 
 constexpr const char* PERMISSOES[] = {"net", "sd", "docs", "audio", "mic", "bt", "ir"};
 constexpr int N_PERMISSOES = 7;
+
+// Um arquivo que o Instalador abre, pelo nome: .aup, .py (ou .py.txt, do Bloco de Notas) e .m5f2.
+bool abrivel(const char* nome);
 
 using Progresso = void (*)(uint32_t feito, uint32_t total);
 

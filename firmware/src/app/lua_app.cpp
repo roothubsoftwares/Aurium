@@ -8,6 +8,8 @@
 #include "esp_task_wdt.h"
 #include "../core/tarefas.h"
 #include "../ui/ajuda.h"
+#include "py/camada.h"
+#include "py/motor.h"
 
 extern "C" {
 #include "lauxlib.h"
@@ -61,6 +63,7 @@ LGFX_Sprite* g_faixa = nullptr;          // criada no primeiro quadro, some com 
 bool g_noQuadro = false;
 bool g_naBarra = false, g_focoFechar = false;  // o foco está no Minimizar ou no Fechar da barra
 int g_faixaY = 0;                        // a primeira linha da faixa, na área do app
+bool g_python = false;      // o app aberto é em Python
 bool g_digitando = false;  // ui.digitar(true): ; . , / escrevem em vez de serem setas
 
 bool escuro() { return config::conta().temaEscuro; }
@@ -856,7 +859,251 @@ char* lerArquivo(const char* id, const char* rel, size_t& n) {
     return buf;
 }
 
+// ==========================================================================================
+// Apps em Python (projetos do UIFlow2)
+//
+// O programa roda numa tarefa dele, que só existe enquanto o app está aberto, e se reveza com
+// a tarefa principal: nunca os dois ao mesmo tempo. O programa passa a vez a cada 30 ms, até
+// dentro de um laço (py/motor.c), e o sistema dá a volta normal dele (teclado, barra,
+// bloqueio, pop-ups) na pilha de sempre. Um programa preso dentro de uma conta do motor não
+// passa a vez: aí o sistema o para à força nas voltas, e o Fechar mata a tarefa.
+// ==========================================================================================
+
+constexpr size_t PY_PILHA = 13 * 1024, PY_PILHA_PROGRAMA = 10 * 1024;
+constexpr uint32_t PY_PRESO_MS = 1000, PY_FECHAR_MS = 400;
+
+struct FontePy { fonte_t base; char* texto; size_t n, i; };
+FontePy g_fonte;
+SemaphoreHandle_t g_vezApp = nullptr, g_vezSistema = nullptr;
+volatile bool g_pyAcabou = false;
+volatile fim_t g_pyFim = FIM_NORMAL;
+char g_teclas[32];
+uint8_t g_tecIni = 0, g_tecFim = 0;
+char g_pyErro[400];   // o que mostrar: o fim do texto do erro
+size_t g_pyErroN = 0;
+
+int fontLer(fonte_t* s) {
+    auto* f = reinterpret_cast<FontePy*>(s);
+    return f->i < f->n ? (uint8_t)f->texto[f->i++] : -1;
+}
+// O MicroPython já compilou: o texto do programa sai da RAM.
+void fontFechar(fonte_t* s) {
+    auto* f = reinterpret_cast<FontePy*>(s);
+    free(f->texto);
+    f->texto = nullptr;
+    f->n = f->i = 0;
+}
+
+// "Traceback ... line 4 ... ZeroDivisionError: divide by zero" vira "Linha 4: ZeroDivisionError:
+// divide by zero" (a última linha do programa citada). O texto inteiro vai para o log antes.
+void resumirErro() {
+    registrar("erro: %s", g_pyErro);
+    while (g_pyErroN && g_pyErro[g_pyErroN - 1] == '\n') g_pyErro[--g_pyErroN] = 0;
+    int linha = 0;
+    for (const char* p = g_pyErro; (p = strstr(p, "line ")); p += 5) linha = atoi(p + 5);
+    const char* fim = strrchr(g_pyErro, '\n');
+    char r[sizeof(g_erro)];
+    if (linha) snprintf(r, sizeof(r), "%s %d: %s", idioma::atual() == idioma::Lingua::Pt ? "Linha"
+                        : idioma::atual() == idioma::Lingua::Es ? "Línea" : "Line", linha, fim ? fim + 1 : g_pyErro);
+    else strlcpy(r, fim ? fim + 1 : g_pyErro, sizeof(r));
+    strlcpy(g_erro, r, sizeof(g_erro));
+}
+
+void tarefaPython(void*) {
+    while (xSemaphoreTake(g_vezApp, portMAX_DELAY) != pdTRUE) {}
+    g_pyFim = motor_rodar(&g_fonte.base, LIMITE_KB * 1024, PY_PILHA_PROGRAMA);
+    g_pyAcabou = true;
+    xSemaphoreGive(g_vezSistema);
+    for (;;) vTaskSuspend(nullptr);  // quem abriu apaga a tarefa
+}
+
+void porTecla(const teclado::Evento& ev) {
+    int c = 0;  // os códigos do MatrixKeyboard do UIFlow2
+    switch (ev.tecla) {
+        case Tecla::Caractere: c = ev.c; break;
+        case Tecla::Enter: c = 0x0D; break;
+        case Tecla::Del: c = 0x08; break;
+        case Tecla::Espaco: c = ' '; break;
+        case Tecla::Esc: c = 0x1B; break;
+        case Tecla::Esquerda: c = 180; break;
+        case Tecla::Cima: c = 181; break;
+        case Tecla::Baixo: c = 182; break;
+        case Tecla::Direita: c = 183; break;
+        default: return;
+    }
+    const uint8_t prox = (g_tecFim + 1) % sizeof(g_teclas);
+    if (prox == g_tecIni) return;  // o programa não está lendo: descarta
+    g_teclas[g_tecFim] = c;
+    g_tecFim = prox;
+}
+
+// O programa voltaria do começo: o motor não tem como guardar onde ele estava.
+void minimizarPython() {
+    char pasta[80], caminho[96];
+    snprintf(pasta, sizeof(pasta), "/usuarios/%s/tmp/%s", g_conta, g_id);
+    caminhoEstado(g_conta, g_id, caminho, sizeof(caminho));
+    arquivos::criarPastas(pasta);
+    File f = drives::de(caminho).open(caminho, FILE_WRITE);
+    if (f) { f.print("{}"); f.close(); }
+    tarefas::registrar(g_conta, g_id, idioma::atual() == idioma::Lingua::Pt   ? "Recomeça ao voltar"
+                                      : idioma::atual() == idioma::Lingua::Es ? "Vuelve a empezar al abrir"
+                                                                              : "Starts over when reopened");
+    registrar("minimizado (o programa recomeca ao voltar)");
+}
+
+// Dá a vez ao programa e espera ele passar. Falso = não passou em 'ms' e está parado à força.
+bool darVez(TaskHandle_t t, uint32_t ms, bool parado) {
+    cm_dar_tela();
+    if (parado) vTaskResume(t);
+    else xSemaphoreGive(g_vezApp);
+    bool passou = xSemaphoreTake(g_vezSistema, pdMS_TO_TICKS(ms)) == pdTRUE;
+    while (!passou) {
+        vTaskSuspend(t);
+        passou = xSemaphoreTake(g_vezSistema, 0) == pdTRUE;  // passou bem agora
+        if (passou) { vTaskResume(t); break; }
+        if (!cm_ocupado) break;
+        vTaskResume(t);  // no meio de um desenho: a tela é dele até acabar
+        passou = xSemaphoreTake(g_vezSistema, pdMS_TO_TICKS(5)) == pdTRUE;
+    }
+    cm_tomar_tela();
+    return passou;
+}
+
+Saida executarPython(char* codigo, size_t n) {
+    static StaticSemaphore_t s1, s2;
+    g_vezApp = xSemaphoreCreateBinaryStatic(&s1);
+    g_vezSistema = xSemaphoreCreateBinaryStatic(&s2);
+    g_fonte = {{fontLer, fontFechar}, codigo, n, 0};
+    g_pyAcabou = false;
+    g_tecIni = g_tecFim = 0;
+    g_pyErroN = 0;
+    g_pyErro[0] = 0;
+
+    TaskHandle_t t = nullptr;
+    // No mesmo núcleo e com a mesma prioridade: parar a tarefa nunca a pega numa seção crítica.
+    if (xTaskCreatePinnedToCore(tarefaPython, "python", PY_PILHA, nullptr, uxTaskPriorityGet(nullptr), &t,
+                                xPortGetCoreID()) != pdPASS) {
+        fontFechar(&g_fonte.base);
+        strlcpy(g_erro, "sem memoria", sizeof(g_erro));
+        mostrarErro();
+        return Saida::Erro;
+    }
+    g_python = true;
+    // Sai dos suspensos: ele está na tela.
+    apagarEstado();
+    barra::definirJanela(true);
+    telaInicial();
+    registrar("aberto (Python, %u bytes)", (unsigned)n);
+
+    Saida saida = Saida::Fechou;
+    bool rodando = true, parado = false, avisou = false;
+    size_t ram = 0;
+    unsigned pilha = 0;
+    for (;;) {
+        if (rodando) {
+            const bool passou = darVez(t, parado ? 40 : PY_PRESO_MS, parado);
+            if (!passou && !parado) registrar("o programa nao passa a vez (preso numa conta)");
+            parado = !passou;
+            if (motor_memoria()) ram = motor_memoria();
+            if (g_pyAcabou) {
+                rodando = false;
+                pilha = uxTaskGetStackHighWaterMark(t);
+                vTaskDelete(t);
+                registrar("programa terminou: fim %d, %u KB tomados, %u KB em uso no pico, pilha livre %u", (int)g_pyFim,
+                          (unsigned)(ram / 1024), (unsigned)((motor_pico + 1023) / 1024), pilha);
+                if (g_pyFim == FIM_ERRO || g_pyFim == FIM_SEM_MEMORIA) break;
+            }
+        }
+        sistema::tick();
+        barra::atualizar();
+        // Um erro que o programa pegou e mostrou (print_error_msg) aparece uma vez.
+        if (!rodando && g_pyErroN && !avisou) {
+            avisou = true;
+            resumirErro();
+            popup::mostrar(popup::Categoria::Erro, g_nome, g_erro);
+            break;
+        }
+        if (sistema::bloqueioPendente()) { minimizarPython(); saida = Saida::Bloquear; break; }
+        teclado::Evento ev;
+        char pedido = 0;
+        while (!pedido && teclado::proximo(ev)) {
+            if (ev.tipo != teclado::Tipo::Tecla) continue;
+            if (g_naBarra) pedido = teclaNaBarra(ev);
+            else if (ev.tecla == Tecla::Tab) focarBarra(true);  // o Tab é do sistema nestes apps
+            else if (!rodando && ev.ehEsc()) pedido = 'q';
+            else porTecla(ev);
+        }
+        if (pedido == 'h') { minimizarPython(); saida = Saida::Suspendeu; break; }
+        if (pedido == 'q') break;
+    }
+
+    barra::definirFoco({});
+    barra::definirJanela(false);
+    if (rodando) {
+        const uint32_t t0 = millis();
+        motor_encerrar();
+        while (!g_pyAcabou && millis() - t0 < PY_FECHAR_MS) {
+            esp_task_wdt_reset();
+            parado = !darVez(t, 50, parado);
+        }
+        const bool matou = !g_pyAcabou;
+        if (motor_memoria()) ram = motor_memoria();
+        vTaskDelete(t);
+        if (matou) motor_limpar();
+        registrar("fechado em %u ms%s; %u KB tomados, %u KB em uso no pico", (unsigned)(millis() - t0),
+                  matou ? " (tarefa morta)" : "", (unsigned)(ram / 1024), (unsigned)((motor_pico + 1023) / 1024));
+    } else if (g_pyFim == FIM_SEM_MEMORIA) {
+        g_pico = ram;
+        telaAzul();
+        saida = Saida::Erro;
+    } else if (g_pyFim == FIM_ERRO) {
+        resumirErro();
+        popup::mostrar(popup::Categoria::Erro, g_nome, g_erro);
+        saida = Saida::Erro;
+    }
+    fontFechar(&g_fonte.base);
+    hal::tela().clearClipRect();
+    g_python = false;
+    return saida;
+}
+
 }  // namespace
+
+// O que o motor do Python pede ao sistema (py/camada.h).
+}  // namespace lua_app
+
+int cm_tecla() {
+    using namespace lua_app;
+    if (g_tecIni == g_tecFim) return 0;
+    const int c = (uint8_t)g_teclas[g_tecIni];
+    g_tecIni = (g_tecIni + 1) % sizeof(g_teclas);
+    return c;
+}
+
+// Guarda o fim do texto: é onde estão a linha e o nome do erro.
+void cm_excecao(const char* s, size_t n) {
+    using namespace lua_app;
+    constexpr size_t MAX = sizeof(g_pyErro) - 1;
+    if (n > MAX) { s += n - MAX; n = MAX; }
+    if (g_pyErroN + n > MAX) {
+        const size_t sai = g_pyErroN + n - MAX;
+        memmove(g_pyErro, g_pyErro + sai, g_pyErroN - sai);
+        g_pyErroN -= sai;
+    }
+    memcpy(g_pyErro + g_pyErroN, s, n);
+    g_pyErroN += n;
+    g_pyErro[g_pyErroN] = 0;
+}
+
+void cm_erro(const char* t) { cm_excecao(t, strlen(t)); }
+
+void cm_ceder() {
+    using namespace lua_app;
+    xSemaphoreGive(g_vezSistema);
+    while (xSemaphoreTake(g_vezApp, portMAX_DELAY) != pdTRUE) {}
+}
+
+namespace lua_app {
 
 void fecharSuspenso(const char* id, int conta) {
     char pasta[80];
@@ -871,6 +1118,8 @@ bool suspenso(const char* id, int conta) {
     caminhoEstado(contas::conta(conta).id, id, c, sizeof(c));
     return drives::montado(c) && drives::existe(c);
 }
+
+const char* aberto() { return L || g_python ? g_id : ""; }
 
 Saida executar(const char* id, int conta) {
     strlcpy(g_id, id, sizeof(g_id));
@@ -894,23 +1143,32 @@ Saida executar(const char* id, int conta) {
         return Saida::Erro;
     }
 
+    // Um projeto do UIFlow2 tem main.py no lugar do main.lua.
+    const bool python = !apps::existe(id, "main.lua") && apps::existe(id, "main.py");
+    const char* principal = python ? "main.py" : "main.lua";
     size_t n = 0;
-    char* codigo = lerArquivo(id, "main.lua", n);
+    char* codigo = lerArquivo(id, principal, n);
     if (!codigo) {
-        strlcpy(g_erro, "main.lua nao encontrado", sizeof(g_erro));
+        snprintf(g_erro, sizeof(g_erro), "%s nao encontrado", principal);
         mostrarErro();
         return Saida::Erro;
     }
 
     // O código que vai rodar é o que foi assinado (7.1). No modo desenvolvedor pode mudar.
-    if (!dev && !aup::conteudoConfere(apps::disco(id), id, "main.lua", (const uint8_t*)codigo, n)) {
+    if (!dev && !aup::conteudoConfere(apps::disco(id), id, principal, (const uint8_t*)codigo, n)) {
         free(codigo);
-        Serial.printf("[app:%s] main.lua diferente do assinado: bloqueado\n", id);
+        Serial.printf("[app:%s] %s diferente do assinado: bloqueado\n", id, principal);
         popup::mostrar(popup::Categoria::Bloqueio, g_nome,
                        idioma::atual() == idioma::Lingua::Pt ? "Os arquivos deste app foram alterados. Instale o app de novo."
                        : idioma::atual() == idioma::Lingua::Es ? "Los archivos de esta app fueron alterados. Instala la app de nuevo."
                                                                : "This app's files were changed. Install the app again.");
         return Saida::Erro;
+    }
+
+    if (python) {
+        const Saida s = executarPython(codigo, n);
+        memoria::imprimir("depois do app");
+        return s;
     }
 
     L = lua_newstate(alocar, nullptr);

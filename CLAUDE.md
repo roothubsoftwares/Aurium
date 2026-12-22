@@ -33,6 +33,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 
 - **Núcleo em C++** sobre o FreeRTOS (que já vem no ESP-IDF/Arduino): HAL de tela, teclado, áudio, SD, Wi-Fi, BT, hora (NTP) e bateria.
 - **Apps em Lua** rodando em sandbox. O núcleo expõe uma API (tela, teclado, som, arquivos, rede, notificações) e faz o trabalho pesado em C++ (decodificar áudio, gravar do mic, desenhar).
+- **Apps em Python (projetos do UIFlow2)** (2026-12-22; testado no aparelho): um app com `main.py` no lugar do `main.lua` roda no **MicroPython 1.26.1** gravado no firmware, com a mesma janela (Minimizar e Fechar), assinatura e limite de 120 KB. O Lua continua sendo o motor principal da plataforma. **Tab** vai para a barra; minimizar fecha o programa, que **recomeça ao voltar**. O programa roda numa tarefa própria que se reveza com o sistema. O que funciona e o que falta: `docs/apps-uiflow.md`. **Instalar:** o Instalador, as pastas e o `install` abrem um `.py` com o código da aba Python do site (o nome do arquivo vira o nome do app; não assinado, então só no modo desenvolvedor); o `.m5f2` só tem os blocos e mostra um aviso. [ABERTO: converter os blocos do `.m5f2`; `.aup` com `main.py` na ferramenta da loja; Wi-Fi, sensores e Grove com permissão.]
 - Cada app declara permissões no manifesto (`net`, `sd`, `docs`, `audio`, `mic`, `bt`, `ir`...). O sistema bloqueia o que não foi declarado.
 - **Serviços do sistema** (barra superior, notificações, rede) não podem ser encerrados pelo usuário.
 
@@ -1252,7 +1253,7 @@ Fluxo do Instalador de Pacotes:
 - **Criar apps sem programar** (ideia inspirada no UIFlow2; caminho a escolher):
   - **Editor de blocos próprio:** site do Aurium feito com o **Blockly**, que já gera Lua. Inclui o simulador web e um botão "Baixar app" que entrega um `.aup`.
   - **Conversor de projetos do UIFlow2:** `aurium import` traduz os blocos para Lua e gera o `.aup`. Cobre só o básico e depende do formato de arquivo da M5.
-  - **Descartado:** rodar MicroPython no aparelho (gasta RAM demais e seria um segundo motor de apps).
+  - **Rodar projetos do UIFlow2 no aparelho:** já existe (seção 4, "Apps em Python"). A ideia tinha sido descartada pela RAM; a medição de 2026-12-22 mostrou 24 KB num projeto simples.
   - Apps feitos assim saem **sem assinatura**: instalam só no modo desenvolvedor ou depois de passar pelo `aurium publish`.
 
 ## 14. Em aberto

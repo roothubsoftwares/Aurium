@@ -1,5 +1,6 @@
 #pragma once
-// Runtime dos apps em Lua (CLAUDE.md, seções 4, 6 e 7).
+// Runtime dos apps em Lua (CLAUDE.md, seções 4, 6 e 7), e a janela dos apps em Python feitos
+// no UIFlow2 (pasta com main.py no lugar do main.lua; motor em app/py/).
 //
 // Ciclo de vida (funções globais que o app pode definir):
 //   on_start()          app aberto do zero
@@ -26,6 +27,9 @@ enum class Saida {
 constexpr unsigned LIMITE_KB = 120;  // provisório (seção 6): fixar quando o núcleo for medido
 
 Saida executar(const char* id, int conta);
+
+// O app instalado que está na tela agora ("" = nenhum).
+const char* aberto();
 
 // O app tem estado salvo (está suspenso) para esta conta?
 bool suspenso(const char* id, int conta);

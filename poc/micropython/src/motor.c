@@ -1,0 +1,133 @@
+// Liga e desliga o MicroPython em volta de um programa.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "py/builtin.h"
+#include "py/compile.h"
+#include "py/gc.h"
+#include "py/lexer.h"
+#include "py/mperrno.h"
+#include "py/mphal.h"
+#include "py/reader.h"
+#include "py/runtime.h"
+#include "py/stackctrl.h"
+#include "shared/runtime/gchelper.h"
+#ifndef NO_QSTR   // a passagem que só procura nomes não conhece o ESP-IDF
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
+#include "camada.h"
+#include "motor.h"
+
+#define PEDACO_INICIAL (24 * 1024)
+#define PEDACOS 12
+static void* g_pedacos[PEDACOS];
+static int g_n;
+static size_t g_total, g_limite;
+volatile unsigned motor_pico, motor_compilar_ms;
+
+size_t motor_memoria(void) { return g_total; }
+
+// O MicroPython pede mais memória aqui quando a dele acaba (mesmo depois do coletor de lixo).
+void* motor_alocar(size_t n) {
+    if (g_n >= PEDACOS || g_total + n > g_limite) return NULL;
+    void* p = heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (p) { g_pedacos[g_n++] = p; g_total += n; }
+    return p;
+}
+size_t gc_get_max_new_split(void) {
+    size_t sobra = g_limite - g_total, bloco = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (g_n >= PEDACOS) return 0;
+    return sobra < bloco ? sobra : bloco;
+}
+
+void gc_collect(void) {
+    gc_info_t i;
+    gc_info(&i);
+    if (i.used > motor_pico) motor_pico = i.used;
+    gc_collect_start();
+    gc_helper_collect_regs_and_stack();
+    gc_collect_end();
+}
+
+void motor_encerrar(void) { mp_sched_vm_abort(); }
+
+// Chamado pela máquina virtual a cada 64 desvios: o sistema continua vivo durante qualquer laço.
+void motor_gancho(void) {
+    static int64_t ultimo;
+    const int64_t agora = esp_timer_get_time();
+    if (agora - ultimo < 20000) return;
+    ultimo = agora;
+    sistema_volta();
+}
+
+// O programa é lido byte a byte (do SD, em pedaços): o arquivo não passa inteiro pela RAM.
+static mp_uint_t ler(void* d) { int b = ((fonte_t*)d)->ler(d); return b < 0 ? MP_READER_EOF : (mp_uint_t)b; }
+static void fechar(void* d) { (void)d; }
+
+fim_t motor_rodar(fonte_t* fonte, size_t limite, size_t pilha) {
+    int topo;
+    volatile fim_t fim = FIM_NORMAL;
+    g_n = 0; g_total = 0; g_limite = limite; motor_pico = 0;
+    void* p = motor_alocar(PEDACO_INICIAL);
+    if (!p) return FIM_SEM_MEMORIA;
+    mp_stack_set_top(&topo);
+    mp_stack_set_limit(pilha);
+    gc_init(p, (char*)p + PEDACO_INICIAL);
+    mp_init();
+    nlr_buf_t nlr;
+    nlr_set_abort(&nlr);
+    if (nlr_push(&nlr) == 0) {
+        const int64_t t = esp_timer_get_time();
+        mp_reader_t leitor = {fonte, ler, fechar};
+        mp_lexer_t* lex = mp_lexer_new(MP_QSTR_main, leitor);
+        qstr nome = lex->source_name;
+        mp_parse_tree_t arvore = mp_parse(lex, MP_PARSE_FILE_INPUT);
+        mp_obj_t f = mp_compile(&arvore, nome, false);
+        motor_compilar_ms = (esp_timer_get_time() - t) / 1000;
+        mp_store_global(MP_QSTR___name__, MP_OBJ_NEW_QSTR(MP_QSTR___main__));
+        mp_call_function_0(f);
+        nlr_pop();
+    } else if (nlr.ret_val == NULL) {
+        fim = FIM_FECHADO;             // o X
+    } else {
+        mp_obj_t e = MP_OBJ_FROM_PTR(nlr.ret_val);
+        fim = mp_obj_is_subclass_fast(MP_OBJ_FROM_PTR(mp_obj_get_type(e)), MP_OBJ_FROM_PTR(&mp_type_MemoryError)) ? FIM_SEM_MEMORIA : FIM_ERRO;
+        mp_obj_print_exception(&mp_plat_print, e);
+    }
+    nlr_set_abort(NULL);
+    MP_STATE_VM(vm_abort) = false;
+    gc_info_t i;
+    gc_info(&i);
+    if (i.used > motor_pico) motor_pico = i.used;
+    mp_deinit();
+    while (g_n) heap_caps_free(g_pedacos[--g_n]);
+    return fim;
+}
+
+// ---- o que o MicroPython pede da plataforma ----
+mp_uint_t mp_hal_ticks_ms(void) { return esp_timer_get_time() / 1000; }
+mp_uint_t mp_hal_ticks_us(void) { return esp_timer_get_time(); }
+mp_uint_t mp_hal_ticks_cpu(void) { return esp_timer_get_time(); }
+void mp_hal_delay_ms(mp_uint_t ms) {
+    const int64_t fim = esp_timer_get_time() + (int64_t)ms * 1000;
+    do {
+        motor_gancho();
+        mp_handle_pending(true);
+        int64_t falta = (fim - esp_timer_get_time()) / 1000;
+        vTaskDelay(falta > 10 ? 10 : falta > 0 ? falta : 0);
+    } while (esp_timer_get_time() < fim);
+}
+void mp_hal_delay_us(mp_uint_t us) {
+    const int64_t fim = esp_timer_get_time() + us;
+    while (esp_timer_get_time() < fim) {}
+}
+void mp_hal_stdout_tx_strn_cooked(const char* s, size_t n) { printf("%.*s", (int)n, s); }
+mp_uint_t mp_hal_stdout_tx_strn(const char* s, size_t n) { printf("%.*s", (int)n, s); return n; }
+mp_import_stat_t mp_import_stat(const char* p) { (void)p; return MP_IMPORT_STAT_NO_EXIST; }
+mp_lexer_t* mp_lexer_new_from_file(qstr f) { (void)f; mp_raise_OSError(MP_ENOENT); }
+void nlr_jump_fail(void* v) { (void)v; printf("nlr_jump_fail\n"); abort(); }
+static mp_obj_t abrir(size_t n, const mp_obj_t* a, mp_map_t* kw) { (void)n; (void)a; (void)kw; mp_raise_OSError(MP_ENOENT); }
+MP_DEFINE_CONST_FUN_OBJ_KW(mp_builtin_open_obj, 1, abrir);

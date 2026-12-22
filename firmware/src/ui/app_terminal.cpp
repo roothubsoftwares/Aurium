@@ -806,7 +806,7 @@ void cmdKill(int argc, char** argv) {
 // Abre a tela do Instalador por cima do Terminal.
 void cmdInstall(int argc, char** argv) {
     char v[160], j[160];
-    if (argc < 2) { erro("install", L("uso: install <arquivo.aup>", "usage: install <file.aup>", "uso: install <archivo.aup>")); return; }
+    if (argc < 2) { erro("install", L("uso: install <arquivo .aup ou .py>", "usage: install <.aup or .py file>", "uso: install <archivo .aup o .py>")); return; }
     if (!resolver(argv[1], v, sizeof(v)) || tipoDe(v, j, sizeof(j)) != Tipo2::Arquivo) { erro("install", T_NAO_EXISTE(), argv[1]); return; }
     const bool ok = app_instalador::abrir(app_pastas::disco(j), app_pastas::caminhoNoDisco(j));
     if (app_instalador::pedido() == app_instalador::Pedido::Minimizar) g_sair = g_minimizar = true;
