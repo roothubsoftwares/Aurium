@@ -73,6 +73,10 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - **API para jogos (0.0.7, 21/12):** `ui.quadro` (redesenha sem piscar, numa faixa de 30 linhas), `ui.pixels`, `sys.ritmo`, `sys.apertada` e `sys.tom`. O coletor de lixo do Lua ficou mais apertado (ciclo com +30%).
 - **Raptor (21/12):** jogo próprio, em `oficiais/raptor` do AuriumStore. Medido no clássico: 28 quadros por segundo, ~19 ms por quadro, 51 KB ao abrir e até 70 KB jogando; sobram pelo menos 73 KB no sistema.
 - **Fórmula GT (21/12):** corrida em falsa perspectiva, jogo próprio, em `oficiais/formula_gt` do AuriumStore. Medido no clássico: 27 quadros por segundo, ~25 ms por quadro, até 68 KB. O `aurium_push.py` ficou bem mais rápido (30 KB em 6 s).
+- **Encaixe (21/12):** peças que caem num campo em pé de 11 × 16, jogo próprio, em `oficiais/encaixe`. Medido no clássico: 31 quadros por segundo, até 58 KB.
+- **Faxina (21/12):** robô aspirador num labirinto com gatos, casa sorteada a cada fase, jogo próprio, em `oficiais/faxina`. 25 quadros por segundo, até 81 KB. 300 casas conferidas no PC: nenhum beco nem poeira fora de alcance.
+- **Pipoca (21/12):** cozinheiro com panelas que estouram em cruz, jogo próprio, em `oficiais/pipoca`. 27 quadros por segundo, até 64 KB. No PC, um piloto automático cai entre as fases 4 e 10.
+- Os cinco jogos estão no git local do AuriumStore, ainda **fora do catálogo publicado** da Loja.
 
 ## Medições que guiam as decisões
 
