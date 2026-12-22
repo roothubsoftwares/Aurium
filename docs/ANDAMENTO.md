@@ -72,6 +72,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - **Ajustes da Loja (21/12):** fundo do tema, nome do app na cor do texto, "Onde você quer instalar?" (C: ou D:) na Loja e no Instalador, Desinstalar embaixo do Abrir, e a tela do app em Configurações → Apps com as ações uma por linha. Visto por fotos da tela; Instalar e Desinstalar pelos botões ainda não foram testados com a conta aberta.
 - **API para jogos (0.0.7, 21/12):** `ui.quadro` (redesenha sem piscar, numa faixa de 30 linhas), `ui.pixels`, `sys.ritmo`, `sys.apertada` e `sys.tom`. O coletor de lixo do Lua ficou mais apertado (ciclo com +30%).
 - **Raptor (21/12):** jogo próprio, em `oficiais/raptor` do AuriumStore. Medido no clássico: 28 quadros por segundo, ~19 ms por quadro, 51 KB ao abrir e até 70 KB jogando; sobram pelo menos 73 KB no sistema.
+- **Fórmula GT (21/12):** corrida em falsa perspectiva, jogo próprio, em `oficiais/formula_gt` do AuriumStore. Medido no clássico: 27 quadros por segundo, ~25 ms por quadro, até 68 KB. O `aurium_push.py` ficou bem mais rápido (30 KB em 6 s).
 
 ## Medições que guiam as decisões
 

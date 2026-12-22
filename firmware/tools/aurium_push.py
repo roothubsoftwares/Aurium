@@ -20,7 +20,7 @@ def abrir(porta: str) -> serial.Serial:
     s = serial.Serial()
     s.port = porta
     s.baudrate = 115200
-    s.timeout = 0.2
+    s.timeout = 0.005
     s.dtr = False  # sem DTR/RTS: não reinicia nem põe o ESP32-S3 no bootloader
     s.rts = False
     s.open()
