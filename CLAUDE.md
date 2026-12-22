@@ -1071,7 +1071,6 @@ Regras comuns:
 ### Janela dos apps instalados (pedido do mantenedor em 2026-12-21)
 - **Todo app instalado tem Minimizar e Fechar na barra**, postos pelo sistema: o app não programa nada nem pode tirá-los. ↑ e Tab levam até eles, a não ser que o `on_key()` do app devolva `true` ("usei esta tecla"). ← / → trocam, Enter aperta, ↓, Esc ou Del voltam ao app.
 - **As setas funcionam com ou sem o Fn** nos apps. Numa caixa de texto, o app chama `ui.digitar(true)` e `; . , /` voltam a escrever.
-- [ABERTO: o ícone do próprio app nas listas e na barra; hoje sai um quadrado na cor dele.]
 
 ### Janela de pastas: Meu M5 e Arquivos (2026-12-19; lista nova de 2026-12-20, aprovada no aparelho)
 - **Uma janela só** para os dois apps: o **Meu M5** começa no aparelho (o cartão SD aparece como um disco) e o **Arquivos** (também **Opt + E**) começa nos **Documentos** da conta. Código: `firmware/src/ui/app_pastas.cpp`.
@@ -1107,13 +1106,15 @@ Regras comuns:
   - **Excluir definitivo** apaga de vez (pop-up de Decisão "Não dá para desfazer", Não em vermelho). **Restaurar** devolve à pasta de origem (nome repetido vira "nome (2)"); se ela não existe mais, vai para os Documentos, com um aviso. **Mover** guarda o item, e o **Colar** é feito nos Arquivos (a área de transferência continua depois de fechar a janela, só para a mesma conta).
 - [ABERTO: busca, abrir arquivos (os apps que abrem cada tipo ainda não existem; hoje um pop-up avisa), Opt + Espaço e Alt + Tab de dentro da janela.]
 
-### App Loja (pedido do mantenedor em 2026-12-21; ainda não feito)
-- **Grade de 5 colunas × 2 linhas**, no estilo da área de trabalho (ícones do mesmo tamanho, nome do app em foco embaixo), **sem o "+"**.
-- **Página do app** (Enter no ícone): nome, quem desenvolveu, botão **Instalar**, **prints da tela**, sobre o app, última atualização, **"Disponível para M5"**, categoria e o que ele pede (Wi-Fi, Bluetooth...). Vale para jogos e para apps em geral. O **Dado** é o app de teste.
-- Prints, categoria, data e aparelhos ainda não existem no pacote nem no catálogo: incluir em `docs/FORMATO.md` e no `loja.py` do AuriumStore.
-- O detalhe do layout fica por conta do desenvolvimento, para aprovação no aparelho.
-
-O primeiro app publicado na loja serve de teste de ponta a ponta para download, assinatura e instalação.
+### App Loja (2026-12-21; testado no aparelho, layout proposto, falta a aprovação)
+- Código: `core/loja.*` (catálogo, downloads) e `ui/app_loja.*` (telas); o que é comum às janelas simples ficou em `ui/janela.*`.
+- **Grade de 5 colunas × 2 linhas** sobre o wallpaper da área de trabalho: ícones de 36 px, centros em x 32, 78, 124, 170 e 216 e y 45 e 91, seletor padrão, e embaixo o nome do app em foco com "· instalado" ou "· tem atualização". Sem o "+". Com mais de 10 apps, ← / → na borda trocam de tela ("1/3" no canto).
+- **Página do app** (Enter), em três partes trocadas com ↑ / ↓: o topo (ícone, nome, autor, categoria, tamanho, o botão **Instalar / Atualizar / Abrir** e os prints de 96×54; Enter num print o mostra na tela inteira), **Sobre** e **Informações** (versão, última atualização, categoria, tamanho, "Disponível para" e permissões).
+- **Instalar** baixa o pacote e abre a tela do Instalador (disco e permissões). Só administrador. Um app que não foi feito para o aparelho mostra "Indisponível".
+- **Catálogo:** `catalogo/` do repositório AuriumStore, pelo `raw.githubusercontent.com`; pacotes pelo GitHub Releases (o firmware segue o redirecionamento, só para o GitHub). A assinatura é conferida na chegada e a cada abertura, e uma série menor que a última vista é recusada (`/config/loja.json`, no C:). As imagens têm o SHA-256 no nome. Fica em `/cache/loja`; sem internet, a Loja mostra o catálogo guardado. [ABERTO: trocar pelo `aurium.roothub.com.br`; hoje só existe a chave de teste.]
+- Limites: 60 apps na lista, 256 KB de catálogo.
+- **Ícone dos apps instalados:** a ferramenta da loja põe no pacote `icones/36.bin`, `20.bin` e `10.bin`; o sistema usa em todas as listas, na barra e na Visão de tarefas. App sem eles (feito antes disso) continua com o quadrado na cor dele.
+- **Conexões TLS usam sempre `ClienteTls` (`core/cliente_tls.h`)**, nunca o `WiFiClientSecure`: a biblioteca, ao fechar a conexão, podia fechar junto o primeiro arquivo aberto do sistema, de qualquer tarefa.
 
 ## 12. Loja, pacotes e plataforma de desenvolvedores
 
@@ -1133,10 +1134,10 @@ O primeiro app publicado na loja serve de teste de ponta a ponta para download, 
 - A **chave privada nunca entra no repositório nem no aparelho**. Fica offline (de preferência numa chave física, tipo YubiKey).
 - Fora do modo desenvolvedor, o sistema **só executa código assinado**.
 
-- **Repositório da loja: `roothubsoftwares/AuriumStore`, público** (2026-12-21; no PC, `D:\AuriumStore`). `oficiais/` tem o código dos apps do projeto; `terceiros/`, só uma ficha por app (repositório + commit exato; ainda não aberto). Os `.aup` vão para os Releases e o catálogo assinado para `catalogo/`, servido pelo GitHub Pages [ainda não publicados]. `ferramentas/loja.py` confere, empacota e assina; por enquanto só com a **chave de teste**.
+- **Repositório da loja: `roothubsoftwares/AuriumStore`, público** (2026-12-21; no PC, `D:\AuriumStore`). `oficiais/` tem o código dos apps do projeto; `terceiros/`, só uma ficha por app (repositório + commit exato; ainda não aberto). Os `.aup` vão para os Releases e o catálogo assinado para `catalogo/` (primeiro publicado: o Dado 1.0.1, em 2026-12-21). `ferramentas/loja.py` confere, empacota e assina; por enquanto só com a **chave de teste**.
 
 ### 12.2 Pacote `.aup` (Aurium Package) e Instalador
-> **Formato fechado em 2026-12-21** (`docs/FORMATO.md` do AuriumStore; vale por cima do desenho abaixo): zip **sem compressão**, nesta ordem: `SIGNATURE`, `ARQUIVOS` (SHA-256, tamanho e caminho de cada arquivo), `manifest.json` e o resto. A `SIGNATURE` usa as duas linhas do `.sig` do sistema (`core/assinatura.h`), com `tipo` `"app"`, e assina o `ARQUIVOS`. O `icon.png` tem 144×144. O manifesto ganhou `descricao` e `aurium_min`. O instalador só aceita pacote sem `SIGNATURE` com o modo desenvolvedor ligado.
+> **Formato fechado em 2026-12-21** (`docs/FORMATO.md` do AuriumStore; vale por cima do desenho abaixo): zip **sem compressão**, nesta ordem: `SIGNATURE`, `ARQUIVOS` (SHA-256, tamanho e caminho de cada arquivo), `manifest.json` e o resto. A `SIGNATURE` usa as duas linhas do `.sig` do sistema (`core/assinatura.h`), com `tipo` `"app"`, e assina o `ARQUIVOS`. O `icon.png` tem 144×144. O manifesto ganhou `descricao`, `aurium_min`, `categoria` e `aparelhos`; o texto e os prints da Loja ficam na pasta `loja/` do app, fora do pacote. O instalador só aceita pacote sem `SIGNATURE` com o modo desenvolvedor ligado.
 
 Um `.aup` é um zip com extensão própria (como o APK):
 ```
@@ -1308,10 +1309,10 @@ Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvi
 - **O M5 acessando o PC** (conversa "M5Remote"): tela do PC em JPEG e controle de mouse e teclado pelo Cardputer (seção 3).
 
 ### Ainda só no papel
-- **Apps nativos da seção 11:** Gravador, Editor de texto, Loja, Gerenciador de tarefas e Instalador de pacotes. Ao abrir, mostram "Este app ainda não existe".
+- **Apps nativos da seção 11:** Gravador, Editor de texto e Gerenciador de tarefas. Ao abrir, mostram "Este app ainda não existe".
 - **Bluetooth no firmware** (NimBLE, celular, notificações): só nas provas de conceito de `poc/`.
 - **Notificações**, **áudio em segundo plano** e **ícone de pause**.
-- **Instalador de `.aup`, app Loja, Developer ID** (o formato do pacote e a ferramenta do PC já existem, no AuriumStore, 12.2) e a **CLI `aurium`** com o simulador (seção 12).
+- **Developer ID** e a **CLI `aurium`** com o simulador (seção 12).
 - **Integridade dos apps no SD** (hashes por arquivo, 7.1), as permissões do manifesto e a permissão `net` dos apps.
 - **Criptografia da flash e Secure Boot** (6.1), que dependem de decisão do mantenedor.
 

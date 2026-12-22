@@ -113,7 +113,7 @@ void desenharCartao(const Estado& e, int slot) {
     if (i >= e.n) return;
     const tarefas::Tarefa& t = e.lista[i];
     const int app = indiceApp(t.id);
-    if (app >= 0) icone::desenhar(app, x + (CARTAO_W - ICONE) / 2, CARTAO_Y + 5, ICONE);
+    if (app >= 0) icone::desenhar(app, x + (CARTAO_W - ICONE) / 2, CARTAO_Y + 5, ICONE, e.fundo);
     else hal::tela().fillRect(x + (CARTAO_W - ICONE) / 2, CARTAO_Y + 5, ICONE, ICONE, 0x8410);
 
     char nome[80];

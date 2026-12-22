@@ -59,6 +59,9 @@ Resultado conferir(fs::FS& fs, const char* arquivo, Info& info, Progresso p = nu
 // mais o que conferir() mostrou. O app antigo só sai depois que o novo está inteiro no disco.
 Resultado instalar(fs::FS& fs, const char* arquivo, const Info& mostrado, bool noC, Progresso p = nullptr);
 
+// A versão instalada de um app. Falso se ele não está no aparelho.
+bool versaoInstalada(const char* id, char* out, size_t tam);
+
 // Desfaz uma instalação interrompida (queda de energia). Chamar no boot, com os discos montados.
 void recuperar();
 

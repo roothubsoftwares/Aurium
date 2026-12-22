@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include <WiFiClientSecure.h>
+#include "cliente_tls.h"
 #include <math.h>
 #include "config.h"
 #include "fusos.h"
@@ -45,7 +45,7 @@ bool pedir() {
         return false;
     }
     const fusos::Fuso& f = fusos::fuso(i);
-    WiFiClientSecure cli;
+    ClienteTls cli;
     cli.setCACert(RAIZ_ISRG_X1);
     cli.setTimeout(10);
     if (!cli.connect(HOST, 443, 10000)) { Serial.println("[clima] sem conexao"); return false; }

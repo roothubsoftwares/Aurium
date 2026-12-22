@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include <WiFiClientSecure.h>
+#include "cliente_tls.h"
 #include "../ui/barra.h"
 #include "memoria.h"
 #include "raiz_isrg.h"
@@ -40,7 +40,7 @@ bool procurar() {
         Serial.println("[update] sem RAM para o TLS; fica para o proximo boot");
         return false;
     }
-    WiFiClientSecure cli;
+    ClienteTls cli;
     cli.setCACert(RAIZ_ISRG_X1);
     cli.setTimeout(10);
     if (!cli.connect(HOST, 443, 10000)) { Serial.println("[update] sem conexao"); return false; }

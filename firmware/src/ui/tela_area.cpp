@@ -15,6 +15,7 @@
 #include "app_configuracoes.h"
 #include "app_pastas.h"
 #include "app_instalador.h"
+#include "app_loja.h"
 #include "app_terminal.h"
 #include "app_remote.h"
 #include "barra.h"
@@ -170,7 +171,7 @@ void desenharCasa(const Estado& e, int casa) {
     if (app < 0) return;
     const uint8_t* d = icones_apps::grande(apps::app(app).id);
     if (d) icone_alfa::desenhar(d, cx - icone_alfa::largura(d) / 2, cy - icone_alfa::altura(d) / 2, e.fundo);
-    else icone::desenhar(app, cx - 12, cy - 12, ICONE);  // provisório: sem ícone de img/Icon/
+    else icone::desenhar(app, cx - 12, cy - 12, ICONE, e.fundo);  // provisório: sem ícone de img/Icon/
 }
 
 // O seletor padrão (seção 5) fica 4 px antes do ícone, centrado na altura dele.
@@ -347,7 +348,7 @@ void desenharGrade(Estado& e) {
     for (int l = 0; l < LINHAS_VISIVEIS; l++) {
         for (int c = 0; c < COLS; c++) {
             int app = (e.topo + l) * COLS + c;
-            if (app < n()) icone::desenhar(app, COL_X[c], LIN_Y[l], ICONE);
+            if (app < n()) icone::desenhar(app, COL_X[c], LIN_Y[l], ICONE, e.fundo);
         }
     }
     mostrarFoco(e, true);
@@ -508,11 +509,26 @@ void abrirPastas(Estado& e, app_pastas::Inicio inicio);
 void abrirTerminal(Estado& e);
 void abrirInstalador(Estado& e);
 void abrirRemote(Estado& e);
+void abrirLoja(Estado& e);
+
 bool ehPastas(const char* id) { return !strcmp(id, "meu_m5") || !strcmp(id, "arquivos") || !strcmp(id, "lixeira"); }
 app_pastas::Inicio inicioDe(const char* id) {
     if (!strcmp(id, "meu_m5")) return app_pastas::Inicio::MeuM5;
     if (!strcmp(id, "lixeira")) return app_pastas::Inicio::Lixeira;
     return app_pastas::Inicio::Documentos;
+}
+
+// Abre um app do sistema. Falso se o id não é de um que já exista. É o único lugar que
+// precisa conhecer um app nativo novo.
+bool abrirNativo(Estado& e, const char* id) {
+    if (ehPastas(id)) abrirPastas(e, inicioDe(id));
+    else if (!strcmp(id, "configuracoes")) abrirConfiguracoes(e);
+    else if (!strcmp(id, "terminal")) abrirTerminal(e);
+    else if (!strcmp(id, "instalador")) abrirInstalador(e);
+    else if (!strcmp(id, "remote")) abrirRemote(e);
+    else if (!strcmp(id, "loja")) abrirLoja(e);
+    else return false;
+    return true;
 }
 
 // Alt + Tab (troca rápida) suspendem o app e podem abrir outro. Volta para a área de
@@ -533,14 +549,7 @@ void rodarLua(Estado& e, const char* primeiro) {
         if (a == tela_tarefas::Acao::Bloquear) { g_bloquear = true; return; }
         if (a == tela_tarefas::Acao::AreaDeTrabalho) break;
         if (a == tela_tarefas::Acao::Abrir) {
-            if (ehPastas(escolhido)) {
-                abrirPastas(e, inicioDe(escolhido));
-                return;
-            }
-            if (!strcmp(escolhido, "configuracoes")) { abrirConfiguracoes(e); return; }
-            if (!strcmp(escolhido, "terminal")) { abrirTerminal(e); return; }
-            if (!strcmp(escolhido, "instalador")) { abrirInstalador(e); return; }
-            if (!strcmp(escolhido, "remote")) { abrirRemote(e); return; }
+            if (abrirNativo(e, escolhido)) return;
             strlcpy(atual, escolhido, sizeof(atual));
             continue;
         }
@@ -559,17 +568,7 @@ void abrirTarefas(Estado& e, bool rapida) {
     const auto a = tela_tarefas::executar(e.conta, rapida, false, escolhido, sizeof(escolhido));
     if (a == tela_tarefas::Acao::Bloquear) { g_bloquear = true; return; }
     if (a == tela_tarefas::Acao::Abrir) {
-        if (ehPastas(escolhido))
-            abrirPastas(e, inicioDe(escolhido));
-        else if (!strcmp(escolhido, "configuracoes"))
-            abrirConfiguracoes(e);
-        else if (!strcmp(escolhido, "terminal"))
-            abrirTerminal(e);
-        else if (!strcmp(escolhido, "instalador"))
-            abrirInstalador(e);
-        else if (!strcmp(escolhido, "remote"))
-            abrirRemote(e);
-        else rodarLua(e, escolhido);
+        if (!abrirNativo(e, escolhido)) rodarLua(e, escolhido);
         return;
     }
     if (a == tela_tarefas::Acao::AreaDeTrabalho) e.modo = Modo::Area;
@@ -617,16 +616,22 @@ void abrirInstalador(Estado& e) {
     if (!g_bloquear) desenharTudo(e);
 }
 
+// Loja (2026-12-21): o "Abrir" da página de um app instalado sai dela direto para o app.
+void abrirLoja(Estado& e) {
+    barra::definirFoco({});
+    barra::definirAppNaTela("loja");
+    char app[24] = "";
+    const app_loja::Saida s = app_loja::executar(e.fundo, app, sizeof(app));
+    g_bloquear = s == app_loja::Saida::Bloquear;
+    barra::definirAppNaTela(nullptr);
+    if (g_bloquear) return;
+    if (s == app_loja::Saida::AbrirApp) rodarLua(e, app);
+    else desenharTudo(e);
+}
+
 void abrirApp(Estado& e, int app) {
     Serial.printf("[area] abrir %s\n", apps::app(app).id);
-    if (!strcmp(apps::app(app).id, "configuracoes")) { abrirConfiguracoes(e); return; }
-    if (!strcmp(apps::app(app).id, "remote")) { abrirRemote(e); return; }
-    if (ehPastas(apps::app(app).id)) {
-        abrirPastas(e, inicioDe(apps::app(app).id));
-        return;
-    }
-    if (!strcmp(apps::app(app).id, "terminal")) { abrirTerminal(e); return; }
-    if (!strcmp(apps::app(app).id, "instalador")) { abrirInstalador(e); return; }
+    if (abrirNativo(e, apps::app(app).id)) return;
     if (apps::app(app).lua) {
         char id[24];
         strlcpy(id, apps::app(app).id, sizeof(id));
@@ -751,7 +756,7 @@ int escolherApp() {
         t.fillRect(0, ICONE_Y0 - 3 + k * PASSO, LAN_W, PASSO, fundo);
         const uint8_t* g = icones_apps::lista(apps::app(i).id);  // 20 px
         if (g) icone_alfa::desenhar(g, ICONE_X - 1, ICONE_Y0 - 1 + k * PASSO, Fundo::cor(fundo));
-        else icone::desenhar(i, ICONE_X - 3, ICONE_Y0 - 3 + k * PASSO, 24);  // provisório
+        else icone::desenhar(i, ICONE_X - 3, ICONE_Y0 - 3 + k * PASSO, 24, Fundo::cor(fundo));  // provisório
         char nome[40];
         cortar(emFoco ? Fonte::M12 : Fonte::R12, apps::nome(i), nome, sizeof(nome), LAN_W - TEXTO_X - 2);
         texto::desenhar(Fundo::cor(fundo), emFoco ? Fonte::M12 : Fonte::R12, nome, TEXTO_X, TEXTO_Y0 + k * PASSO, corTexto);
@@ -825,18 +830,9 @@ void enterBarra(Estado& e) {
     if (e.grupo == Grupo::Launcher) { abrirMenuLauncher(e); return; }
     if (e.grupo == Grupo::Abertos) {
         const char* id = barra::aberto(e.idxAberto);
-        if (!strcmp(id, "configuracoes")) { abrirConfiguracoes(e); return; }
         char copia[24];
         strlcpy(copia, id, sizeof(copia));
-        if (ehPastas(copia))
-            abrirPastas(e, inicioDe(copia));
-        else if (!strcmp(copia, "terminal"))
-            abrirTerminal(e);
-        else if (!strcmp(copia, "remote"))
-            abrirRemote(e);
-        else if (!strcmp(copia, "instalador"))
-            abrirInstalador(e);
-        else if (copia[0]) rodarLua(e, copia);
+        if (!abrirNativo(e, copia) && copia[0]) rodarLua(e, copia);
         return;
     }
     barra::Item it[3];

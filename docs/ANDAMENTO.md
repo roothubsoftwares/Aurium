@@ -6,7 +6,7 @@ Resumo do que já foi feito, medido e decidido, montado a partir de todas as con
 
 ## Em uma frase
 
-O Aurium já liga, faz o setup completo, entra em contas com senha, tem área de trabalho, Configurações, apps em Lua numa sandbox com suspensão e multitarefa, e acesso remoto pela internet. Ainda não tem Bluetooth no firmware principal, assinatura de pacotes, loja nem os apps nativos de arquivos, texto e gravação.
+O Aurium já liga, faz o setup completo, entra em contas com senha, tem área de trabalho, Configurações, apps em Lua numa sandbox com suspensão e multitarefa, e acesso remoto pela internet. Ainda não tem Bluetooth no firmware principal, a chave de assinatura definitiva nem os apps nativos de texto e gravação.
 
 ## Linha do tempo
 
@@ -115,23 +115,25 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - O Gadgetbridge só repassa notificações depois de liberar o "Acesso a notificações" no Android; a versão da Play Store não instala em Android recente (usar a F-Droid).
 - **Ed25519 na tarefa principal estoura a pilha** (2026-12-21): o aparelho reiniciava ao conferir um `.aup`. Conferências pesadas vão para uma tarefa própria (`emTarefa`, `core/aup.cpp`); a tarefa principal passou a ter 10 KB.
 - **Instalador de Pacotes** testado no aparelho com 18 pacotes (bons, adulterados, cortados, de outra chave): 14 a 57 ms para conferir, 0,4 s para instalar no cartão e 1,6 s no C:.
+- **App Loja** (21/12), testado no aparelho com o catálogo publicado (Dado 1.0.1): abre em ~1 s com a rede ligada (TLS 0,6 s), baixa o pacote do GitHub Releases em ~2,5 s. Catálogo ou imagem adulterados no cartão são recusados e baixados de novo; sem Wi-Fi, mostra o catálogo guardado. Pilha da tarefa principal: 3,3 KB livres no pior momento; menor marca de heap ~102 KB. **Falta testar:** Instalar/Atualizar pelo botão, com a conta de um administrador aberta, e minimizar a Loja.
+- **Defeito da biblioteca TLS achado e contornado** (21/12, `core/cliente_tls.h`): o segundo `stop()` do `WiFiClientSecure` fechava o descritor 0, o primeiro arquivo aberto do sistema ("Bad file number" no meio de uma gravação). Vale para todas as conexões do firmware.
 
 ## O que ainda não existe
 
 **Núcleo**
 - Bluetooth no firmware principal (só existe nas provas de `poc/`), notificações e a lista do Opt + N, áudio e o serviço de música.
-- Assinatura Ed25519, índice assinado, Loja, Aurium Update de verdade (hoje só procura e mostra o ícone).
+- Chave de assinatura definitiva, índice assinado, Aurium Update de verdade (hoje só procura e mostra o ícone).
 - "Deseja salvar?" ao fechar um app, segurar Enter (menu de opções), serviços em segundo plano na Visão de tarefas.
 - Bloco fixo de RAM para o TLS e para o Bluetooth.
 
 **Apps nativos (seção 11)**
-- Arquivos e Meu M5 completos (a janela de pastas com Minimizar já existe; faltam as operações com arquivos), Lixeira, Editor de texto, Gravador, Gerenciador de tarefas, Loja.
+- Arquivos e Meu M5 completos (a janela de pastas com Minimizar já existe; faltam as operações com arquivos), Lixeira, Editor de texto, Gravador, Gerenciador de tarefas.
 
 **Configurações**
 - Bluetooth, opções por app, Buscar agora, Gerenciador de tarefas, Armazenamento USB, foto da conta, Tamanho do texto (a escolha é salva, mas não muda a tela).
 
 **Ferramentas**
-- Loja: publicar o primeiro release e o catálogo (GitHub Pages), montar apps de terceiros e o Instalador no aparelho.
+- Loja: apps de terceiros, a chave definitiva e o endereço `aurium.roothub.com.br`.
 - CLI `aurium` completa (`new`, `run`, `package`, `publish`, `keygen`, `sign`) e o simulador.
 
 ## Pendências e riscos abertos

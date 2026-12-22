@@ -4,12 +4,19 @@
 #include "../hal/hal.h"
 #include "cores.h"
 #include "fundo.h"
+#include "icone_alfa.h"
+#include "icones_apps.h"
 #include "texto.h"
 
 namespace icone {
 
-void desenhar(int app, int x, int y, int tamanho) {
+void desenhar(int app, int x, int y, int tamanho, const Fundo& fundo) {
     const apps::App& a = apps::app(app);
+    const uint8_t* d = tamanho >= 36 ? icones_apps::grande(a.id) : icones_apps::lista(a.id);
+    if (d) {
+        icone_alfa::desenhar(d, x + (tamanho - icone_alfa::largura(d)) / 2, y + (tamanho - icone_alfa::altura(d)) / 2, fundo);
+        return;
+    }
     hal::tela().fillRect(x, y, tamanho, tamanho, a.cor);
 
     // Inicial do nome (pode ser um caractere UTF-8 de 2 bytes, como "Á").

@@ -1,7 +1,6 @@
 #include "app_instalador.h"
 
 #include <Arduino.h>
-#include <ArduinoJson.h>
 #include <M5GFX.h>
 #include <SD.h>
 #include "../core/apps.h"
@@ -17,6 +16,7 @@
 #include "../hal/teclado.h"
 #include "barra.h"
 #include "fundo.h"
+#include "janela.h"
 #include "popup.h"
 #include "seletor.h"
 #include "texto.h"
@@ -29,22 +29,7 @@ using teclado::Tecla;
 using teclado::Tipo;
 using texto::Alinha;
 using texto::Fonte;
-
-const char* L(const char* pt, const char* en, const char* es) {
-    switch (idioma::atual()) {
-        case idioma::Lingua::Pt: return pt;
-        case idioma::Lingua::Es: return es;
-        default: return en;
-    }
-}
-
-bool escuro() { return config::conta().temaEscuro; }
-uint16_t corFundo() { return escuro() ? 0x3186 : 0xFFFF; }
-uint16_t corTexto() { return escuro() ? 0xE73C : 0x3186; }
-uint16_t corValor() { return escuro() ? 0xA514 : 0x83EF; }
-uint16_t corLinha() { return escuro() ? 0x7BEF : 0x9CD3; }
-uint16_t corVermelho() { return escuro() ? 0xFBEF : 0xB800; }  // as cores do pop-up de Erro
-uint16_t corVerde() { return escuro() ? 0xAF55 : 0x3666; }     // e do de Sucesso
+using namespace janela;
 
 const char* tituloApp() { return L("Instalador", "Installer", "Instalador"); }
 
@@ -52,109 +37,6 @@ bool ehAdmin() {
     for (int i = 0; i < contas::quantidade(); i++)
         if (!strcmp(contas::conta(i).id, config::idConta())) return contas::conta(i).admin;
     return false;
-}
-
-// Texto cortado com "…" para caber em 'largura'.
-void cortar(Fonte f, const char* in, char* out, size_t tam, int largura) {
-    strlcpy(out, in, tam);
-    size_t n = strlen(out);
-    while (texto::largura(f, out) > largura && n > 0) {
-        do { n--; } while (n > 0 && ((uint8_t)out[n] & 0xC0) == 0x80);
-        if (n + 4 > tam) continue;
-        strcpy(out + n, "…");
-    }
-}
-
-void escrever(Fonte f, const char* s, int x, int y, uint16_t cor, int largura) {
-    char b[160];
-    cortar(f, s, b, sizeof(b), largura);
-    texto::desenhar(Fundo::cor(corFundo()), f, b, x, y, cor);
-}
-
-// Fora das caixas de texto, ; . , / são as setas, com ou sem o Fn.
-Tecla seta(const teclado::Evento& ev) {
-    if (ev.ehEsc()) return Tecla::Esc;
-    if (ev.tecla != Tecla::Caractere) return ev.tecla;
-    switch (ev.c) {
-        case ';': case ':': return Tecla::Cima;
-        case '.': case '>': return Tecla::Baixo;
-        case ',': case '<': return Tecla::Esquerda;
-        case '/': case '?': return Tecla::Direita;
-    }
-    return Tecla::Nenhuma;
-}
-
-Pedido g_pedido = Pedido::Nenhum;
-
-// A próxima tecla. Falso quando a tela tem de sair (Opt + H, Opt + Q ou troca de conta).
-bool esperar(Tecla& k) {
-    for (;;) {
-        sistema::tick();
-        if (sistema::bloqueioPendente()) return false;
-        barra::atualizar();
-        teclado::Evento ev;
-        while (teclado::proximo(ev)) {
-            if (ev.tipo == Tipo::Atalho) {
-                if (ev.c == 'l') sistema::pedirBloqueio();
-                if (ev.c == 'h') { g_pedido = Pedido::Minimizar; return false; }
-                if (ev.c == 'q') { g_pedido = Pedido::Fechar; return false; }
-                continue;
-            }
-            if (ev.tipo != Tipo::Tecla) continue;
-            k = seta(ev);
-            if (k != Tecla::Nenhuma) return true;
-        }
-    }
-}
-
-// O foco subiu para o Minimizar e o Fechar da barra. true = voltou para a tela; false = a
-// tela tem de sair (g_pedido diz como, ou é o bloqueio).
-bool naBarra() {
-    bool fechar = false;
-    Tecla k;
-    for (;;) {
-        barra::Foco f;
-        f.item = fechar ? barra::Item::Fechar : barra::Item::Minimizar;
-        barra::definirFoco(f);
-        if (!esperar(k)) break;
-        if (k == Tecla::Esquerda) fechar = false;
-        else if (k == Tecla::Direita) fechar = true;
-        else if (k == Tecla::Tab && !fechar) fechar = true;
-        else if (k == Tecla::Tab || k == Tecla::Baixo || k == Tecla::Esc || k == Tecla::Del) {
-            barra::definirFoco({});
-            return true;
-        } else if (k == Tecla::Enter) {
-            g_pedido = fechar ? Pedido::Fechar : Pedido::Minimizar;
-            break;
-        }
-    }
-    barra::definirFoco({});
-    return false;
-}
-
-void limpar() {
-    hal::tela().fillRect(0, 15, 240, 120, corFundo());
-    barra::desenhar();
-}
-
-// --- Progresso: a mesma barra do passo 7 do setup ---------------------------------------
-int g_larguraFeita = -1;
-
-void telaProgresso(const char* nome, const char* msg) {
-    limpar();
-    char b[64];
-    cortar(Fonte::M12, nome, b, sizeof(b), 220);
-    texto::desenhar(Fundo::cor(corFundo()), Fonte::M12, b, 120, 52, corTexto(), Alinha::Centro);
-    hal::tela().fillRoundRect(30, 76, 180, 8, 4, escuro() ? 0x528A : 0xE73C);
-    texto::desenhar(Fundo::cor(corFundo()), Fonte::R12, msg, 120, 92, corValor(), Alinha::Centro);
-    g_larguraFeita = -1;
-}
-
-void progresso(uint32_t feito, uint32_t total) {
-    const int w = total ? (int)(180.0f * feito / total) : 180;
-    if (w == g_larguraFeita || w < 8) return;
-    g_larguraFeita = w;
-    hal::tela().fillRoundRect(30, 76, w, 8, 4, seletor::cor());
 }
 
 // --- Confirmação ------------------------------------------------------------------------
@@ -190,18 +72,9 @@ void textoPermissoes(const aup::Info& a, char* out, size_t tam) {
         strlcpy(out, L("Não pede nenhuma permissão.", "Asks for no permissions.", "No pide ningún permiso."), tam);
         return;
     }
-    const char* const NOMES[aup::N_PERMISSOES] = {
-        "Internet", L("Cartão SD", "SD card", "Tarjeta SD"), L("Documentos", "Documents", "Documentos"),
-        L("Som", "Sound", "Sonido"), L("Microfone", "Microphone", "Micrófono"), "Bluetooth",
-        L("Infravermelho", "Infrared", "Infrarrojo")};
-    strlcpy(out, L("Quer usar: ", "Wants to use: ", "Quiere usar: "), tam);
-    bool primeiro = true;
-    for (int i = 0; i < aup::N_PERMISSOES; i++) {
-        if (!(a.permissoes & (1 << i))) continue;
-        if (!primeiro) strlcat(out, ", ", tam);
-        strlcat(out, NOMES[i], tam);
-        primeiro = false;
-    }
+    char nomes[128];
+    listaPermissoes(a.permissoes, nomes, sizeof(nomes));
+    snprintf(out, tam, "%s%s", L("Quer usar: ", "Wants to use: ", "Quiere usar: "), nomes);
 }
 
 // Quebra em até 2 linhas, por palavra.
@@ -380,65 +253,37 @@ void listar() {
     d.close();
 }
 
-// Minimizar (seção 7): state.json guarda o pacote em foco. Os abertos só listam apps com ele.
-void caminhoEstado(char* out, size_t tam, const char* arq) {
-    snprintf(out, tam, "/usuarios/%s/tmp/instalador%s", config::idConta(), arq);
-}
-
-void salvarEstado(const char* pacote) {
-    char c[96];
-    caminhoEstado(c, sizeof(c), "");
-    arquivos::criarPastas(c);
-    caminhoEstado(c, sizeof(c), "/state.json");
-    File f = drives::de(c).open(c, FILE_WRITE);
-    if (!f) { Serial.println("[instalador] nao gravou o estado"); return; }
-    JsonDocument doc;
-    doc["pacote"] = pacote;
-    serializeJson(doc, f);
-    f.close();
-    char resumo[64];
-    if (*pacote) strlcpy(resumo, pacote, sizeof(resumo));
-    else strlcpy(resumo, L("Nenhum pacote", "No packages", "Ningún paquete"), sizeof(resumo));
-    tarefas::registrar(config::idConta(), "instalador", resumo);
-}
-
-// O índice do pacote guardado, ou 0. O estado sai: a janela está aberta de novo.
-int lerEstado() {
-    char c[96];
-    caminhoEstado(c, sizeof(c), "/state.json");
-    int foco = 0;
-    if (drives::montado(c) && drives::existe(c)) {
-        File f = drives::de(c).open(c, FILE_READ);
-        JsonDocument doc;
-        if (f && !deserializeJson(doc, f)) {
-            const char* p = doc["pacote"] | "";
-            for (int i = 0; i < g_n; i++) if (!strcmp(g_nomes[i], p)) foco = i;
-        }
-        if (f) f.close();
-        caminhoEstado(c, sizeof(c), "");
-        arquivos::apagarRecursivo(c);
-    }
-    tarefas::remover(config::idConta(), "instalador");
-    return foco;
-}
-
 }  // namespace
 
-Pedido pedido() { return g_pedido; }
+void listaPermissoes(uint8_t permissoes, char* out, size_t tam) {
+    const char* const NOMES[aup::N_PERMISSOES] = {
+        "Internet", L("Cartão SD", "SD card", "Tarjeta SD"), L("Documentos", "Documents", "Documentos"),
+        L("Som", "Sound", "Sonido"), L("Microfone", "Microphone", "Micrófono"), "Bluetooth",
+        L("Infravermelho", "Infrared", "Infrarrojo")};
+    out[0] = 0;
+    for (int i = 0; i < aup::N_PERMISSOES; i++) {
+        if (!(permissoes & (1 << i))) continue;
+        if (out[0]) strlcat(out, ", ", tam);
+        strlcat(out, NOMES[i], tam);
+    }
+}
+
+bool permitido(const char* titulo) {
+    if (ehAdmin()) return true;
+    popup::mostrar(popup::Categoria::Bloqueio, titulo,
+                   L("Só um administrador pode instalar apps.", "Only an administrator can install apps.",
+                     "Solo un administrador puede instalar apps."));
+    return false;
+}
 
 bool abrir(fs::FS& fs, const char* arquivo) {
-    g_pedido = Pedido::Nenhum;
+    janela::limparPedido();
     const char* b = strrchr(arquivo, '/');
     char titulo[64];
     strlcpy(titulo, b ? b + 1 : arquivo, sizeof(titulo));
     // Instalar vale para o aparelho todo: só um administrador (9.13).
     // [ABERTO: pedir aqui a senha de um administrador, em vez de recusar.]
-    if (!ehAdmin()) {
-        popup::mostrar(popup::Categoria::Bloqueio, titulo,
-                       L("Só um administrador pode instalar apps.", "Only an administrator can install apps.",
-                         "Solo un administrador puede instalar apps."));
-        return false;
-    }
+    if (!permitido(titulo)) return false;
     telaProgresso(titulo, L("Conferindo o pacote…", "Checking the package…", "Comprobando el paquete…"));
     aup::Info a;
     aup::Resultado r = aup::conferir(fs, arquivo, a, progresso);
@@ -463,7 +308,7 @@ bool abrir(fs::FS& fs, const char* arquivo) {
 Saida executar() {
     int foco = 0, topo = 0;
     bool barraEmFoco = false;
-    g_pedido = Pedido::Nenhum;
+    janela::limparPedido();
     const Fundo fd = Fundo::cor(corFundo());
     auto linha = [&](int i) {
         const int y = LISTA_Y + (i - topo) * PASSO;
@@ -486,7 +331,10 @@ Saida executar() {
         for (int i = topo; i < topo + VIS && g_n; i++) linha(i);
     };
     listar();
-    foco = lerEstado();
+    {
+        const String p = retomar("instalador");
+        for (int i = 0; i < g_n; i++) if (p == g_nomes[i]) foco = i;
+    }
     if (foco >= VIS) topo = foco - VIS + 1;
     barra::definirJanela(true);
     tudo();
@@ -506,7 +354,7 @@ Saida executar() {
             char c[96];
             snprintf(c, sizeof(c), "%s/%s", PASTA, g_nomes[foco]);
             abrir(SD, c);
-            if (sistema::bloqueioPendente() || g_pedido != Pedido::Nenhum) break;
+            if (sistema::bloqueioPendente() || janela::pedido() != Pedido::Nenhum) break;
             tudo();
             continue;
         }
@@ -522,8 +370,9 @@ Saida executar() {
     }
     barra::definirFoco({});
     barra::definirJanela(false);
-    const bool minimizar = g_pedido == Pedido::Minimizar;
-    if (minimizar || sistema::bloqueioPendente()) salvarEstado(g_n ? g_nomes[foco] : "");
+    const bool minimizar = janela::pedido() == Pedido::Minimizar;
+    if (minimizar || sistema::bloqueioPendente())
+        guardar("instalador", g_n ? g_nomes[foco] : "", g_n ? g_nomes[foco] : L("Nenhum pacote", "No packages", "Ningún paquete"));
     if (sistema::bloqueioPendente()) return Saida::Bloquear;
     return minimizar ? Saida::Minimizar : Saida::Fechar;
 }

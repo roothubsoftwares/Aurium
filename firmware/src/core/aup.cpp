@@ -489,6 +489,12 @@ Resultado instalar(fs::FS& fs, const char* arquivo, const Info& mostrado, bool n
     return r;
 }
 
+bool versaoInstalada(const char* id, char* out, size_t tam) {
+    for (bool noC : {true, false})
+        if ((noC ? drives::cMontado() : hal::sdMontado()) && versaoEm(discoDe(noC), id, out, tam)) return true;
+    return false;
+}
+
 void recuperar() {
     if (drives::cMontado()) recuperarDisco(drives::c());
     if (hal::sdMontado()) recuperarDisco(SD);

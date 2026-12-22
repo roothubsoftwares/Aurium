@@ -1,5 +1,7 @@
 #include "apps.h"
 
+#include "../ui/icones_apps.h"
+
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <SD.h>
@@ -132,6 +134,7 @@ void lerDisco(fs::FS& fs, bool noC) {
 }  // namespace
 
 void recarregar() {
+    icones_apps::esquecer();
     g_nLua = 0;
     if (drives::cMontado()) lerDisco(drives::c(), true);
     if (hal::sdMontado()) lerDisco(SD, false);  // sem o cartão, os apps dele não aparecem

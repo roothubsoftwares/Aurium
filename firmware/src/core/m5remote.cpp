@@ -4,7 +4,7 @@
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
+#include "cliente_tls.h"
 #include <WiFiUDP.h>
 #include "mbedtls/base64.h"
 #include "mbedtls/md.h"
@@ -257,7 +257,7 @@ char g_erro[48] = "";
 uint32_t g_proximaTentativa = 0;
 uint32_t g_ultimoEnvio = 0;
 
-WiFiClient* g_tls = nullptr;  // WiFiClientSecure, ou WiFiClient no teste sem TLS
+WiFiClient* g_tls = nullptr;  // ClienteTls, ou WiFiClient no teste sem TLS
 
 // Recepção de quadros WebSocket (o servidor não mascara).
 uint8_t g_cab[14];
@@ -429,7 +429,7 @@ bool conectar() {
     if (g_semTls) {
         g_tls = new WiFiClient();
     } else {
-        WiFiClientSecure* s = new WiFiClientSecure();
+        ClienteTls* s = new ClienteTls();
         if (s) s->setCACert(RAIZES);
         g_tls = s;
     }

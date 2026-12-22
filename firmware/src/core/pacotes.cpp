@@ -4,7 +4,7 @@
 #include <SD.h>
 #include "arquivos.h"
 #include "drives.h"
-#include <WiFiClientSecure.h>
+#include "cliente_tls.h"
 #include "rede.h"
 #include <mbedtls/sha256.h>
 #include "../hal/hal.h"
@@ -32,7 +32,7 @@ bool instalar(const Item& it, void (*aviso)(void*, Etapa, size_t, size_t), void*
     if (!drives::montado(it.destino)) return false;
     fs::FS& fs = drives::de(it.destino);
     aviso(ctx, Etapa::Conectando, 0, 0);
-    WiFiClientSecure cli;
+    ClienteTls cli;
     cli.setCACert(RAIZ_ISRG_X1);
     cli.setTimeout(10);
     if (!cli.connect(it.host, 443, 10000)) {
