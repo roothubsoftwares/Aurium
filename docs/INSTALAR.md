@@ -2,6 +2,8 @@
 
 [Início](../README.md) · **Instalar** · [Usar](USAR.md) · [Criar apps](CRIAR-APPS.md)
 
+> **Atenção: este guia vale para a próxima versão, a 0.0.13, que ainda não foi publicada.** O código desta página ainda é o da 0.0.7: o comando `run -e recuperacao` do passo 3 dá erro, e as telas são diferentes. Espere a 0.0.13 para instalar.
+
 > **Hoje a instalação é compilando o código**, com os passos abaixo. A versão pronta, que se instala pelo navegador, [ainda vai sair](#como-será-a-instalação-pronta).
 
 ## Antes de começar
