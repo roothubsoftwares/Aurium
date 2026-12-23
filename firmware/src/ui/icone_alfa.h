@@ -29,4 +29,12 @@ void mascara(const uint8_t* m, int w, int h, int x, int y, uint16_t cor, const F
 // Máscara de cobertura (1 byte por pixel) pintada numa cor, num sprite.
 void mascara(LGFX_Sprite& s, const uint8_t* m, int w, int h, int x, int y, uint16_t cor, uint16_t fundo);
 
+// Os mesmos num sprite, por cima do que já está desenhado nele (a barra sobre a foto).
+void sobre(LGFX_Sprite& s, const uint8_t* d, int x, int y);
+void silhueta(LGFX_Sprite& s, const uint8_t* d, int x, int y, uint16_t cor);  // só a forma, numa cor
+void mascaraSobre(LGFX_Sprite& s, const uint8_t* m, int w, int h, int x, int y, uint16_t cor);
+
+// Uma cópia menor de um ícone, com 'lado' px no lado maior (malloc: quem chama libera).
+uint8_t* reduzir(const uint8_t* d, int lado);
+
 }  // namespace icone_alfa

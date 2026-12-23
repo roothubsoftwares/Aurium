@@ -22,7 +22,7 @@ bool prepararEstrutura() {
         if (!drives::montado(p)) continue;
         fs::FS& fs = drives::de(p);
         if (!drives::existe(p)) {
-            if (fs.mkdir(p)) {
+            if (criarPastas(p)) {
                 criadas++;
             } else {
                 Serial.printf("[arquivos] falha ao criar %s\n", p);
@@ -68,10 +68,10 @@ bool criarPastas(const char* caminho) {
     for (char* b = p + 1; *b; b++) {
         if (*b != '/') continue;
         *b = 0;
-        if (!drives::existe(p)) fs.mkdir(p);
+        if (!drives::existeEm(fs, p)) fs.mkdir(p);  // no disco do destino: /system fica no cartão e /system/lang, no C:
         *b = '/';
     }
-    return drives::existe(p) || fs.mkdir(p);
+    return drives::existeEm(fs, p) || fs.mkdir(p);
 }
 
 void limparTmp() {
@@ -85,7 +85,6 @@ void limparTmp() {
             String tmp = String("/usuarios/") + u.name() + "/tmp";
             if (drives::existe(tmp)) {
                 apagarRecursivo(tmp.c_str());
-                fs.mkdir(tmp);
                 Serial.printf("[arquivos] %s limpa\n", tmp.c_str());
             }
         }

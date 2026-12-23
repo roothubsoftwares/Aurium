@@ -27,7 +27,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 - O Claude Code **não enxerga a tela nem aperta teclas**. Quando o resultado depender disso, pedir ao usuário para olhar e descrever, com uma pergunta objetiva.
 - Todo build deve imprimir na serial: heap livre, maior bloco livre e a menor marca de heap (ver seção 6).
 - **Andamento:** o que já existe, as medições e as pendências ficam em `docs/ANDAMENTO.md`. Atualizar esse arquivo ao terminar uma etapa.
-- **Aurium Remote: acesso ao aparelho pela internet, estilo AnyDesk** (2026-12-19; antes chamado M5Remote, nome que ficou só no repositório `roothubsoftwares/AuriumRemote` e no código do firmware (`m5remote.*`); substitui o espelho da rede local, que saiu). Cada instalação tem um **ID de 9 dígitos** (NVS `remote`, com um segredo que prende o ID ao aparelho; o `fabrica` apaga). O app nativo **Aurium Remote** mostra o ID e só fica conectado ao servidor enquanto está aberto ou com uma sessão ativa (o TLS custa ~45 KB). Todo pedido de acesso passa por um **pop-up de Decisão** no aparelho. O servidor é um Cloudflare Worker com um Durable Object (`servidor/` do repositório M5Remote, fora do Aurium); a ligação é `wss://`, com as raízes GTS R1/R4 e ISRG X1/X2 gravadas no firmware (`firmware/src/core/m5remote.cpp`). A tela vai em faixas de 8 linhas que mudaram (crua ou RLE), uma mensagem WebSocket fragmentada por volta; as teclas do PC entram na matriz (`teclado::remota`), com o mesmo mapa de antes (setas = Fn + ; . , /, Esc = Fn + `, F1 = Fn, Alt esquerdo ou F2 = Opt, F3 = Alt). No PC: `python aurium_remote.py` (repositório `roothubsoftwares/AuriumRemote`; `firmware/tools/m5remote/` fica no `.gitignore`). Serial (modo desenvolvedor): `remote on|off|aceitar|recusar|fim` e `remote servidor <host:porta> ws` (teste com o `wrangler dev`; `padrao` volta). Servidor: `https://aurium-remote.roothubsoftwares.workers.dev` (conta Cloudflare do projeto, plano grátis). **O M5 acessando o PC** (2026-12-19): "Acessar um PC" no app pede o ID do PC; o PC aceita numa janela dele, mostra um aviso vermelho "Controlado por…" com Encerrar e manda a tela em JPEG de 240x135 (~5 KB; um quadro por vez, o próximo só depois do "desenhei" do M5; buffer de 32 KB só na sessão). No M5, tela cheia; toque no Opt troca mouse/teclado; no mouse, `; . , /` movem o ponteiro (acelera segurando), Enter clica, segurar Enter = botão direito, Espaço = duplo clique, G segura o botão, W/S rolam, = e - dão zoom (1x a 8x em volta do ponteiro); Opt + Q encerra, Opt + I mostra os controles. **Na mesma rede e no cabo** (2026-12-20): com o app aberto e pronto, o aparelho manda a cada 2 s um broadcast UDP (porta 41930, só envio, nada escuta) com o ID e o nome; o PC da mesma rede mostra "Na sua rede" e pergunta se quer conectar (o pedido segue pelo servidor e pelo pop-up de Decisão). Os PCs que já se conectaram (nos dois sentidos, até 5, NVS `remote`/`pcs`) aparecem embaixo da caixa em "Acessar um PC"; Del tira da lista. Um Cardputer no cabo USB que não responde ao shell mas responde à ROM (modo de gravar) faz o PC perguntar "Deseja ligar o M5?" e resetar pelo esptool. **Minimiza sozinho** (2026-12-21): quando um PC começa a acessar o M5, o app se minimiza (fica nos abertos, com "Acessado por…"); quando o M5 acessa o PC, a janela do Aurium Remote no PC se minimiza e só o aviso vermelho fica. O app ganhou Minimizar e Fechar na barra (Tab passa por eles; Opt + H e Opt + Q). **O M5 como teclado e mouse do PC** (2026-12-21; `ui/remote_controle.cpp`): depois de escolher o PC, o app pergunta "Acessar a tela do PC" (como acima) ou "Controlar mouse e teclado". Neste, o PC não manda a tela nem troca de resolução. Um desenho (`img/keyboard.svg` 70x51 em x 85, y 50; `img/mouse.svg` 44x63 em x 98, y 44) mostra o que está apertado: qualquer tecla acende uma teclinha qualquer, só o Espaço acende a barra; no mouse, os botões, a rodinha e setas de direção (o eixo menor só conta acima de 20% do movimento). Cor: a de destaque; o apertado é a mesma cor 27% mais perto do branco em HSL (`#008EB5` vira `#0FCBFF`), ou mais escura se não der contraste; cor que some no fundo vira `#505050` (escuro: `#808080`). Embaixo, a conexão pela ida e volta a cada 2 s: estável (verde, até 500 ms), instável (amarelo, até 1 s), ruim ou sem resposta (vermelho); pelo servidor, uma rede boa dá ~300 a 360 ms. Toque no Opt troca teclado/mouse; no mouse, `; . , /` movem (duas juntas = diagonal), A ou Enter = esquerdo, D = direito, E = rodinha (segurar a tecla segura o botão), W/S rolam, Espaço = duplo clique, G prende o esquerdo; Opt + H minimiza sem encerrar. Ao acessar a tela do PC, ele passa para 1280x720 (temporário, `CDS_FULLSCREEN`), o zoom começa em 4x com o ponteiro no meio, e a tela volta no fim, na queda ou após 1 min sem resposta. [ABERTO: trocar pelo `aurium.roothub.com.br`; criptografia de ponta a ponta (hoje o servidor vê a tela e as teclas).]
+- **Aurium Remote: acesso ao aparelho pela internet, estilo AnyDesk** (2026-12-19; antes chamado M5Remote, nome que ficou só no repositório `roothubsoftwares/AuriumRemote` e no código do firmware (`m5remote.*`); substitui o espelho da rede local, que saiu). Cada instalação tem um **ID de 9 dígitos** (NVS `remote`, com um segredo que prende o ID ao aparelho; o `fabrica` apaga). O app nativo **Aurium Remote** mostra o ID e só fica conectado ao servidor enquanto está aberto ou com uma sessão ativa (o TLS custa ~45 KB). Todo pedido de acesso passa por um **pop-up de Decisão** no aparelho. O servidor é um Cloudflare Worker com um Durable Object (`servidor/` do repositório M5Remote, fora do Aurium); a ligação é `wss://`, com as raízes GTS R1/R4 e ISRG X1/X2 gravadas no firmware (`firmware/src/core/m5remote.cpp`). A tela vai em faixas de 8 linhas que mudaram (crua ou RLE), uma mensagem WebSocket fragmentada por volta; as teclas do PC entram na matriz (`teclado::remota`), com o mesmo mapa de antes (setas = Fn + ; . , /, Esc = Fn + `, F1 = Fn, Alt esquerdo ou F2 = Opt, F3 = Alt). No PC: `python aurium_remote.py` (repositório `roothubsoftwares/AuriumRemote`; `firmware/tools/m5remote/` fica no `.gitignore`). Serial (modo desenvolvedor): `remote on|off|aceitar|recusar|fim` e `remote servidor <host:porta> ws` (teste com o `wrangler dev`; `padrao` volta). Servidor: `https://aurium-remote.roothubsoftwares.workers.dev` (conta Cloudflare do projeto, plano grátis). **O M5 acessando o PC** (2026-12-19): "Acessar um PC" no app pede o ID do PC; o PC aceita numa janela dele, mostra um aviso vermelho "Controlado por…" com Encerrar e manda a tela em JPEG de 240x135 (~5 KB; um quadro por vez, o próximo só depois do "desenhei" do M5; buffer de 32 KB só na sessão). No M5, tela cheia; toque no Opt troca mouse/teclado; no mouse, `; . , /` movem o ponteiro (acelera segurando), Enter clica, segurar Enter = botão direito, Espaço = duplo clique, G segura o botão, W/S rolam, = e - dão zoom (1x a 8x em volta do ponteiro); Opt + Q encerra, Opt + I mostra os controles. **Na mesma rede e no cabo** (2026-12-20): com o app aberto e pronto, o aparelho manda a cada 2 s um broadcast UDP (porta 41930, só envio, nada escuta) com o ID e o nome; o PC da mesma rede mostra "Na sua rede" e pergunta se quer conectar (o pedido segue pelo servidor e pelo pop-up de Decisão). Os PCs que já se conectaram (nos dois sentidos, até 5, NVS `remote`/`pcs`) aparecem embaixo da caixa em "Acessar um PC"; Del tira da lista. Um Cardputer no cabo USB que não responde ao shell mas responde à ROM (modo de gravar) faz o PC perguntar "Deseja ligar o M5?" e resetar pelo esptool. **Minimiza sozinho** (2026-12-21): quando um PC começa a acessar o M5, o app se minimiza (fica nos abertos, com "Acessado por…"); quando o M5 acessa o PC, a janela do Aurium Remote no PC se minimiza e só o aviso vermelho fica. O app ganhou Minimizar e Fechar na barra (Tab passa por eles; Opt + H e Opt + Q). **O M5 como teclado e mouse do PC** (2026-12-21; `ui/remote_controle.cpp`): depois de escolher o PC, o app pergunta "Acessar a tela do PC" (como acima) ou "Controlar mouse e teclado". Neste, o PC não manda a tela nem troca de resolução. Um desenho (`img/keyboard.svg` 70x51 em x 85, y 50; `img/mouse.svg` 44x63 em x 98, y 44) mostra o que está apertado: qualquer tecla acende uma teclinha qualquer, só o Espaço acende a barra; no mouse, os botões, a rodinha e setas de direção (o eixo menor só conta acima de 20% do movimento). Cor: a de destaque; o apertado é a mesma cor 27% mais perto do branco em HSL (`#008EB5` vira `#0FCBFF`), ou mais escura se não der contraste; cor que some no fundo vira `#505050` (escuro: `#808080`). Embaixo, a conexão pela ida e volta a cada 2 s: estável (verde, até 500 ms), instável (amarelo, até 1 s), ruim ou sem resposta (vermelho); pelo servidor, uma rede boa dá ~300 a 360 ms. Toque no Opt troca teclado/mouse; no mouse, `; . , /` movem (duas juntas = diagonal), A ou Enter = esquerdo, D = direito, E = rodinha (segurar a tecla segura o botão), W/S rolam, Espaço = duplo clique, G prende o esquerdo; Opt + H minimiza sem encerrar. Ao acessar a tela do PC, ele passa para 1280x720 (temporário, `CDS_FULLSCREEN`), o zoom começa em 4x com o ponteiro no meio, e a tela volta no fim, na queda ou após 1 min sem resposta. **Central no PC, estilo iTunes** (2026-12-22): com um Cardputer no cabo ou na mesma rede, o programa abre no **Início** (aparelho, versão, bateria, espaço do C: e do D:) com a **Loja de apps**, a **Atualização** e o **Acesso remoto** (a tela de antes, que continua sendo a primeira quando não há nenhum por perto). No aparelho é o *modo central* (`core/central.*`): a mesma ligação local e a mesma chave do Remote, sem tela nem teclas. **Toda instalação pede o Sim num pop-up de Decisão no aparelho**, com uma conta de administrador aberta e desbloqueada, e passa por `aup` e `ota` como as outras. O sistema vai direto para a outra parte da flash, sem o cartão. O PC também confere as assinaturas e recusa um catálogo de série menor. [ABERTO: publicar as versões assinadas do sistema; o PC procura `sistema/aurium.bin.sig` no AuriumStore e o `aurium.bin` no Release `sistema-<versão>`.] [ABERTO: trocar pelo `aurium.roothub.com.br`; criptografia de ponta a ponta (hoje o servidor vê a tela e as teclas).]
 
 ## 4. Arquitetura
 
@@ -166,6 +166,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
   - **Wi-Fi:** se ficou ligado da última vez (9.2), começa a buscar e a conectar na rede salva ao alcance. Os 3 s mínimos servem para a conexão ir andando; medido: busca durante a tela, conectado ~1 s depois dela.
   - **Aurium Update (9.11):** uma tarefa à parte espera o Wi-Fi (até 2 min) e procura **uma vez** se há versão nova. Não abre nenhuma tela: se houver, só liga o **ícone de download** da barra, que já aparece na área de trabalho. No setup (sem contas) não roda, porque o passo 7 cuida disso.
   - **Bluetooth com o celular:** [ABERTO: a pilha Bluetooth ainda não existe no firmware, só nas provas de conceito de `poc/`. Quando existir, o boot reconecta o celular se ele ficou conectado da última vez e "Receber mensagens do celular" estiver ligada (9.1).]
+- **Cores** (2026-12-23): o fundo segue o modo claro ou escuro da última conta que entrou (NVS `boot`/`escuro`); sem conta, claro.
 - **Layout** (revisto em 2026-12-19, a partir de uma imagem de referência; aprovado no aparelho). Coordenadas na tela 240×135:
 
   | Elemento | Geometria | Cor (RGB888 → RGB565) |
@@ -174,7 +175,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
   | Logo (o "a" grande com "aurium" embaixo) | imagem 74×73 em x 83, y 22 (centralizada em x = 120) | `#008EB5` → `0x0476` |
   | 4 pontos | raio 3, centros em x 107, 116, 125 e 134 (9 px entre eles), y = 113 | cinza `#B3B3B3` → `0xB596`; o ativo em `#008EB5` |
 
-- **Logo:** vem de `img/Login_Aurium.svg` (CorelDRAW). A CLI (`firmware/tools/gerar_recursos.py`) lê os caminhos do SVG, rasteriza com suavização sobre a cor do fundo e grava o resultado em RGB565 no firmware (`logo_boot`, ~10,6 KB de flash). Não depende do SD.
+- **Logo:** vem de `img/Login_Aurium.svg` (CorelDRAW). A CLI (`firmware/tools/gerar_recursos.py`) lê os caminhos do SVG, rasteriza com suavização e grava uma **máscara** no firmware (`logo_boot`, 5,4 KB de flash), pintada na cor padrão (`cor::DESTAQUE`) ao desenhar. Não depende do SD.
 - **Pontos animados:** o ponto azul anda um ponto para a direita a cada ~300 ms e, do último, volta ao primeiro. Só os 4 pontos são redesenhados; o logo e o fundo ficam parados.
 - Desenhada direto na GRAM, sem framebuffer: custa quase nada de RAM (seção 6).
 - **Desligar e Dormir ainda usam o desenho antigo** (fundo `#008EB5` e o "a" branco desenhado com círculos: anel de raio 24 e miolo de raio 16 com centro em (120, 65), haste x 138, y 59, 5×30), porque as mensagens delas ficam onde agora está o "aurium". [ABERTO: passar essas telas para o visual novo.]
@@ -221,20 +222,11 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
 - **Enter (OK):** escolhe a conta mostrada e abre a tela de senha dela. **Conta sem senha** (9.9): entra direto na área de trabalho.
 - Com **uma conta só**, esta tela é pulada e vai direto para a senha (9.13). Se essa conta não tem senha, o boot vai direto para a área de trabalho.
 
-**Desenhos padrão da foto da conta** (revisto em 2026-12-20; substitui os 9 animais de `img/perfil.png`, que tinham a marca-d'água de um banco de imagens pago)
-- **10 desenhos de 40×40**, um para cada conta possível (9.13), gerados no **DiceBear** (dicebear.com) com sementes aleatórias e guardados em `img/avatares/` (`avatar0.png` a `avatar9.png`; o endereço de cada um em `origem.json`):
-
-  | Nº | Tipo | Estilo do DiceBear |
-  |---|---|---|
-  | 0 a 2 | meninas | Lorelei (cabelos longos) |
-  | 3 a 5 | meninos | Lorelei (cabelos curtos) |
-  | 6 a 9 | robôs | Bottts |
-
-- Cada desenho tem um **fundo liso pastel**. No aparelho, o círculo da foto (raio 33) é pintado na cor desse fundo e o desenho de 40×40 vai no meio, então não há recorte.
-- **Créditos só no código** (`firmware/tools/gerar_avatares.py`, `firmware/src/ui/avatar.cpp`), nunca na tela: Lorelei de Lisa Wischofsky (CC0 1.0) e Bottts de Pablo Stanley ("free for personal and commercial use").
-- **Conversão no PC:** `python tools/gerar_avatares.py` grava os 10 em RGB565 em `src/recursos/gerado/avatares.cpp` (31,2 KB de flash). **Embutidos no firmware**, porque a primeira conta é criada no setup, antes de qualquer download. O desenho vai direto da flash para a tela, linha a linha, sem buffer.
-- **Sorteio:** ao criar a conta, o sistema sorteia um dos 10, evitando os que outras contas já usam (com 10 desenhos e no máximo 10 contas, nenhum se repete). Guarda só o número (0 a 9) na NVS da conta.
-- Contas criadas antes, com os números 0 a 8, ficam com o desenho do mesmo número.
+**Desenhos padrão da foto da conta** (animais de montanha, 2026-12-23; no lugar das pessoas e dos robôs do DiceBear, que não combinavam com quem criava a conta, porque o desenho é sorteado)
+- **5 animais**, no traço dos ícones do sistema: cabra-montesa, águia, urso, raposa e leopardo-das-neves, cada um em **2 fundos** lisos: 10 fotos de 40×40 (os números 0 a 4 são os animais no primeiro fundo; 5 a 9, no segundo).
+- Desenhados por código em `firmware/tools/gerar_avatares.py`, que grava `img/avatares/<animal>.png` (512×512) e `src/recursos/gerado/avatares.cpp` (RGB565, 31,2 KB de flash). Embutidos no firmware, porque a primeira conta é criada antes de qualquer download.
+- O círculo da foto é pintado na cor do fundo, e o desenho vai da flash para a tela, linha a linha, sem buffer.
+- **Sorteio:** primeiro um animal que nenhuma conta tem; depois os mesmos no outro fundo. A NVS da conta guarda só o número (0 a 9).
 
 **2. Tela de senha**
 
@@ -291,6 +283,124 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
   - Esse texto só existe no desbloqueio. Na tela de senha do boot, a seta de voltar e o Esc já levam à escolha de conta.
 
 ### Área de trabalho (dashboard) (layout novo de 2026-12-19, aprovado no aparelho)
+
+> **Visual novo: área de trabalho, Status e janela** [desenhada pelo mantenedor em 2026-12-22, refeita em 240×135 e **programada e testada no clássico** no mesmo dia; falta a aprovação do mantenedor. **Vale por cima** do que esta seção diz abaixo sobre a barra superior, a área de trabalho e o seletor, e da seção 11 sobre a janela de pastas. Substitui a proposta "Relógio e dock".]
+>
+> **Tema: Aurium Mountain** (decidido pelo mantenedor em 2026-12-22): o visual do sistema é de montanha. São **6 papéis de parede próprios**, desenhados por código em `firmware/tools/gerar_montanhas.py` (nada de fotos nem de bancos de imagens) e gravados em `img/wallpaper/mountain/`, 240×135, já arredondados para RGB565 com pontilhado:
+>
+> | Arquivo | Cena | Barra | Dock e nome |
+> |---|---|---|---|
+> | `alvorada.png` (padrão proposto) | pico nevado rosa ao amanhecer | escura | escuro |
+> | `dia.png` | neve, céu azul e campos | clara | claro |
+> | `dourado.png` | pôr do sol | escura | escuro |
+> | `noite.png` | lua e estrelas | escura | escuro |
+> | `nevoa.png` | pinheiros na neblina | clara | escuro |
+> | `aurora.png` | aurora boreal e lago | escura | escuro |
+>
+> - Entram no lugar dos 6 atuais (as duas madeiras, `blocs`, `night`, `sun` e `sugar`), com o mesmo gasto de flash. Padrões: `alvorada` na área de trabalho e `noite` no bloqueio. As imagens antigas continuam em `img/`. [ABERTO: o mantenedor confirmar os dois padrões.]
+>
+> **Texto padrão** (pedido do mantenedor; vale para todas as telas novas):
+>
+> | Estilo | Fonte | Uso |
+> |---|---|---|
+> | **Título** | Roboto Medium 14 (nova no firmware) | nome do app em foco, "Notificações", títulos |
+> | **Informação** | Roboto Medium 12 | hora da barra, data, caminho, nome do item, valores |
+> | **Leitura** | Roboto 12 | listas, mensagens, ajuda |
+>
+> Exceções, só números: a hora grande do Status (Roboto Medium 26, nova, só algarismos e ":") e a porcentagem dentro da bateria (Roboto Medium 8).
+>
+> **Tamanho do texto** (Acessibilidade, 9.7; pedido do mantenedor em 2026-12-22): o texto define a altura do layout. As coordenadas das tabelas abaixo são as do **Pequeno**, que é o padrão.
+>
+> | | Pequeno | Médio | Grande |
+> |---|---|---|---|
+> | Título | Medium 14 | Medium 16 | Medium 18 |
+> | Informação | Medium 12 | Medium 14 | Medium 16 |
+> | Leitura | Roboto 12 | Roboto 14 | Roboto 16 |
+> | **B** = altura da linha de Informação | 15 | 17 | 19 |
+> | **T** = altura da linha de Título | 17 | 19 | 22 |
+> | Itens na lista | 5 | 4 | 4 |
+>
+> - **Contas:** barra superior = B; cabeçalho da janela = B, com a linha em 2B; rodapé dos blocos = B + 3; 3 linhas de blocos dividem o que sobra; linha da lista = B + 5; faixa "Notificações" = T + 3; nome no dock com o topo em 102 − T. Os textos de uma linha ficam centrados na altura dela.
+> - Ícones, dock, bateria e hora grande não mudam de tamanho.
+> - Fontes novas: Medium 14 e 16, Roboto 16 e Medium 26 (só algarismos): 75 KB de flash, com ~455 KB livres na partição (build de 2026-12-22).
+> - A preferência é `texto` (0 pequeno, 1 médio, 2 grande). A antiga `tamanho_texto` guardava 1 sem nenhuma tela usar e é ignorada.
+>
+> **Cores dos modos** (escolhidas pelo mantenedor em 2026-12-22; valem por cima dos `#FFFFFF`, `#E6E6E6` e `#333333` citados como fundo neste documento): **claro `#F7F7F7`** com texto `#333333`; **escuro `#292D32`** com texto `#E6E6E6`. **A barra superior não depende do modo**: segue só a cor de destaque. O setup continua branco.
+> - **Um lugar só:** `cor::CLARO`, `cor::ESCURO` e `cor::DESTAQUE`, em `firmware/src/ui/cores.h`, escritos em `#RRGGBB`. As telas usam `cor::tema(escuro).fundo` (`texto`, `apagado`, `linha`, `trilho`, `faixa`). **Tela nova nunca escreve uma cor de tema direto.** Trocar o valor ali e compilar muda o sistema inteiro, inclusive a logo.
+> - **Cor padrão: `#379DF1`** (azul da marca; escolhida em 2026-12-22, no lugar do `#008EB5` citado no resto do documento; o `#4F1149` foi testado e ficou apagado no escuro). A barra usa a cor pura, com texto branco quando o contraste é de pelo menos 2,8:1. As telas usam **`seletor::cor()`**, que a ajusta ao modo da conta: no escuro, uma cor escura clareia até 4,5:1 de contraste com o fundo; no claro, uma cor clara escurece até 3:1. A logo é só uma máscara, pintada na cor padrão na hora.
+> - A cor padrão não é gravada na conta: quem não escolheu outra em Personalizar → Cores acompanha a mudança.
+>
+> **Linha de lista padrão** (pedido do mantenedor em 2026-12-22; `ui/linha.h`; vale por cima das medidas de ícone, texto e espaço das listas citadas neste documento): a mesma no Lançador, no painel de energia, nas Configurações (menu, submenus, Personalizar, Bateria, Wi-Fi) e no menu ⋮ das pastas. Ícone de **12 px** a 14 px do começo do painel ou da tela, texto a 30 px (14 sem ícone), **16 px** entre as linhas, Roboto 12, com Roboto Medium 12 **só no item em foco**. O painel ⋮ das pastas começa em x 113 e mostra 7 itens. Toda lista nova usa `linha::desenhar`.
+>
+> **Ícones do sistema** (2026-12-22): formas simples, **sem degradê e com no máximo 4 cores**, legíveis com 10 px. São desenhados por `firmware/tools/desenhar_icones.py` (512×512, em `img/Icon/sistema/`), menos o Aurium Remote e o Editar, que são os de `img/Icon/new Icons/`; os originais do mantenedor continuam nessa pasta. Os jogos ficam com os ícones próprios. Na barra, o Remote e as Configurações viram silhueta na cor do texto quando têm pouco contraste com a cor dela.
+>
+> **Seta de seleção:** 4×8 (linhas de 1, 2, 3, 4, 4, 3, 2 e 1 px), **branca** no tema escuro e `#333333` no claro. Deixa de usar a cor de destaque.
+>
+> **Barra superior** (15 px):
+>
+> | Elemento | Geometria |
+> |---|---|
+> | "a" do Launcher | 8×8 em x 4, y 4 |
+> | Apps abertos | ícones pequenos, um a cada 15 px a partir de x = 17; o que está na frente tem um traço verde `#39FF02` de 10×1 em y = 13 |
+> | Hora | Informação, topo em y = 0; termina em x = 235 (na janela, em x = 208) |
+> | Bateria (só na área de trabalho) | corpo 24×10, y = 3, 4 px antes da hora, pino 2×4 à esquerda; não recebe foco |
+> | Minimizar e Fechar (só na janela) | traço 8×2 em x 213, y 10; X de 8×8 em x 228, y 4 |
+>
+> - Na área de trabalho o fundo é a foto com preto a 30% (70% transparente); na janela, a cor de destaque, com o texto em branco se o contraste for de pelo menos 3:1, senão preto.
+> - Foco: contorno de 1 px, como hoje. Enter no "a" abre o Launcher; **Enter na hora abre o Status**, em qualquer tela. Wi-Fi e Volume saem da barra (estão no Status). Bolinha de notificação, download, Fn e Aa continuam, à esquerda da bateria ou da hora, só quando ativos.
+>
+> **1. Área de trabalho**
+>
+> | Elemento | Geometria |
+> |---|---|
+> | Dock | y 105, altura 24, raio 4, largura 15 + 20 × n (n = itens; 195 com 9), centrado em x = 120; preto a 30% |
+> | Itens | caixas de 20 px encostadas, a primeira 5 px depois do começo; ícone com o lado maior de 16 px, centro em y = 117 |
+> | Item em foco | caixa de 25 px, ícone com o lado maior de 20 px, centro em y = 112; os vizinhos não se mexem |
+> | Separador | 1×20, `#999999`, y = 107, 47 px depois do começo; os itens depois dele andam 5 px |
+> | Nome do item em foco | Título, centrado em x = 120, topo em y = 85, branco com sombra preta de 1 px |
+>
+> - **Fixos:** Meu M5 e Lixeira (antes do separador) e **Editar** (o último). Entre eles, até **8** apps que a pessoa escolhe. Conta nova: Configurações, Aurium Remote, Loja, Terminal, Editor de texto e Arquivos.
+> - **Foto clara:** dock e barra em branco a 30% e textos em `#333333`, sem sombra. O sistema mede a foto ao escolher o fundo, **a faixa da barra e a do dock em separado** (uma foto pode ser clara em cima e escura embaixo): em cada uma vale o que der mais contraste.
+> - ← / → andam no dock e dão a volta; ↑ vai à barra; ↓, Esc ou Del voltam. Sem a seta: o foco é o tamanho e o nome.
+>
+> **2. Status** (nome provisório; refeito em 2026-12-22, porque estava entulhado): painel de x 123 a 239, na altura toda, por cima de qualquer tela, que fica escurecida 50%. Medidas a partir do começo do painel; iguais nos três tamanhos de texto.
+>
+> | Elemento | Geometria |
+> |---|---|
+> | Hora | Medium 26, x = 14, algarismos a partir de y = 12 |
+> | Bateria | corpo de 24 px terminando a 8 px da borda, y = 17 (não recebe foco) |
+> | Data ("Ter, 22 dez"; "Tue, Dec 22"; "Mar, 22 dic") | Informação, x = 14, topo em y = 36. Ao mudar o volume ou o brilho, mostra "Volume 40%" por 1,5 s |
+> | Wi-Fi, Bluetooth, Mensagens do celular, Aurium Remote (`hub.svg`) | ícones de 12 px, espalhados de x 14 até 8 px da borda, centros em y = 70. Ligado: cor de destaque; desligado: `#999999` |
+> | Volume e brilho | ícone de 10 px em x = 14, centros em y 96 e 117; barra de 77×4 em x = 32 |
+>
+> - ↑ / ↓ trocam de linha; ← / → andam nos ícones ou mudam o valor em 10%; Enter liga e desliga; Esc ou Del fecham.
+> - **Cada coisa num lugar só:** as notificações ficam no Lançador; o volume e o brilho, no Status. O X, o ▼ e a faixa "Notificações" saíram.
+> - **Animação** (pedido do mantenedor, 2026-12-22): entra deslizando da direita em **0,5 s** e, com Esc, Del ou o X, volta pelo mesmo caminho em 0,5 s. Se um atalho ou o bloqueio abrem outra tela, não há animação de volta. A mesma gaveta (`ui/gaveta.*`) serve o Lançador; custa ~32 KB com o painel aberto (o dobro durante a animação) e, sem essa RAM, abre e fecha na hora.
+>
+> **3. Janela** (o padrão onde tudo se abre; começa pela de pastas)
+>
+> | Elemento | Geometria |
+> |---|---|
+> | Caminho ("/int/Usuários/Ana") | Informação, x = 4, topo em y = 15 |
+> | Lista ou blocos, busca, editar (⋮) | 15 px em x 195, y 15; 13 px em x 211 e 225, y 16; linha em y = 30 |
+> | Blocos | 7 × 3; ícones com o lado maior de 20 px; centros em x 22 + 31 × coluna e y 46 + 28 × linha; a seta 17 px antes do centro |
+> | Nome do item (só em blocos) | linha em y = 117; Informação, centrado em x = 120, topo em y = 119 |
+> | Lista | 5 itens, 20 px entre eles, centros a partir de y = 42; ícone de 16 px com centro em x = 22; nome em Leitura, x = 36; seta em x = 6 |
+> | Rolagem | 3 px, pontas redondas, x = 233, a partir de y = 34 (80 px em blocos, 97 em lista) |
+>
+> - O botão mostra o modo para onde vai: ícone de lista em blocos, e de blocos na lista.
+> - **Pilha de janelas:** um app aberto por cima de outro fica na frente; **ao minimizar ou fechar, volta o que estava embaixo**, e a área de trabalho só aparece quando não há mais nenhum maximizado. O de baixo fica suspenso (seção 7) e é redesenhado do estado salvo.
+> - Os discos se chamam **/int** (memória interna) e **/sd** (cartão) em todas as telas, inclusive no Terminal, no lugar de C: e D: (o resto deste documento ainda usa os nomes antigos).
+> - [ABERTO: o que entra no quinto ícone do Status.]
+>
+> **Como está no firmware** (`firmware/src/ui/`):
+>
+> - `estilo.*`: os três estilos de texto e os tamanhos. **Toda tela nova usa `estilo::titulo()`, `info()` e `leitura()`**, nunca uma fonte fixa. Por enquanto seguem o tamanho do texto a área de trabalho, o Status e a janela padrão; as outras telas têm a barra fixa de 15 px.
+> - `pasta.*`: a **janela padrão**, uma peça só, usada pelo Meu M5, Arquivos, Lixeira e Editar o dock. Quem usa diz quantos itens há, o nome e o ícone de cada um; as setas, os blocos, a lista, a rolagem e o tamanho do texto são da janela. Em blocos, ← e → andam e Esc volta; na lista, → abre e ← volta. O modo escolhido fica na conta.
+> - **Apps em Lua** abrem a mesma janela com `ui.pasta{}` (`docs/api-apps.md`, exemplo em `exemplos/pasta`): dão os itens, ou uma função que desenha o conteúdo na área livre.
+> - `status.*`: Bluetooth, Mensagens e Notificações mostram "Em breve" no lugar da data. O Status abre por cima de qualquer app.
+> - `tela_area.cpp`: o dock e a **pilha de janelas**. **Editar** abre a lista de apps: Enter põe ou tira, ← / → mudam o lugar.
+
 Abre depois do login e ao minimizar um app. Tem **três faixas**: a barra superior (15 px, acima), a **área dos ícones** (100 px, y 15 a 114) e a **faixa do nome** (20 px, y 115 a 134).
 
 - **Wallpaper:** o padrão, `img/dashboard.png` (madeira com "aurium", desde 2026-12-19), convertido pela CLI para `/system/wallpapers/dashboard.raw` (RGB565, 240×135; a imagem original tem 239×135 e é esticada 1 px na conversão).
@@ -308,6 +418,9 @@ Abre depois do login e ao minimizar um app. Tem **três faixas**: a barra superi
   - **Segurar Enter (~0,6 s)** abre o menu de opções do app [ainda não existe].
   - O carrossel de 3 ícones de 2026-12-17 saiu.
 - **Menu do Launcher** (protótipo de 2026-12-20, aprovado no aparelho): **Enter no Launcher da barra** abre um painel à esquerda (x 0 a 119, abaixo da barra; fundo branco, tema escuro `#333333`), com o resto da área escurecido 40%. Itens com ícone de 12 px (Material Symbols preenchidos de `img/launcher/`, x = 14) e texto em Roboto 12 (o em foco em Roboto Medium 12, x = 30): **Apps** (a lista de todos os apps no mesmo painel, em ordem alfabética: ícone de **20 px** em x 16, reduzido dos de 36 px de `img/Icon/`, e o nome em Roboto 12 em x = 46, **4 por tela** com 24 px entre elas e o ▼ em x 60, y 120; Enter abre o app, Esc volta ao menu; apps sem desenho ainda usam o quadrado provisório de 24 px), **Notificações** ("Em breve" por enquanto), **Brilho** (abre Tela e bloqueio), **Volume** (a barra de volume) e **Configurações** (o Wi-Fi/Bluetooth saiu em 2026-12-22: o Wi-Fi abre pela barra e pelas Configurações). Os 5 cabem na tela (topos em y 22, 39, 56, 73 e 89); com mais, a lista rola e um **▼** (6×5, x 57, y 111) avisa. O **⏻** (12×12, x 104, y 119) troca o painel pelo **de energia, no mesmo lugar** (Desligar, Reiniciar, Dormir, Bloquear, Trocar de conta); Esc nele volta ao menu. ↑ / ↓ (ou Tab) andam, → vai ao ⏻, Enter escolhe, Esc, Del ou ← fecham. O toque no Opt continua abrindo direto a grade.
+  - **Menu mais leve** (2026-12-22; vale por cima dos itens e das medidas acima e abaixo): Pesquisar e quatro itens, **Apps, Notificações, Configurações e Energia**, com 22 px entre eles (`linha::PASSO_MENU`), topos em y 46, 68, 90 e 112. Brilho e Volume ficam só no Status, e o ⏻ do canto virou o item Energia. O painel de energia usa o mesmo espaço entre as linhas.
+  - **Gaveta e Pesquisar** (2026-12-22; vale por cima das medidas acima): o painel **desce da barra em 0,5 s** e, com Esc, Del, ← ou o Opt de novo, sobe de volta em 0,5 s; ao escolher um item, não há volta. Acima de **Apps** ficam a lupa (13 px, x 13) e a caixa **Pesquisar** (84×17, x 30, y 19); os itens começam em y 39, com 16 px entre eles, e o foco começa em Apps.
+    - **Busca:** Enter na caixa (↑ a partir de Apps) ou **digitar uma letra** no menu ou na lista de apps. A lista filtra a cada letra, sem diferenciar maiúsculas nem acentos, primeiro os nomes com uma palavra começando pelo texto. `;` e `.` andam na lista sem o Fn, Enter abre o app, Esc (ou Del com a caixa vazia) volta ao menu.
 - **Launcher = todos os apps** (decidido em 2026-12-17): abre a lista com **todos os apps instalados**. Na área de trabalho ela abre com:
   - **Enter no Launcher** da barra (ou no "+", para adicionar);
   - **um toque no Opt** (apertar e soltar sem outra tecla).
@@ -464,7 +577,7 @@ Um só desenho para todos os avisos do sistema e dos apps. O app (ou o sistema) 
 
 Objetivo: o aparelho não pode ser invadido pela rede nem servir de ponte para a rede local ou para o PC ligado nele.
 
-- **Nada escuta na rede**, com uma exceção: depois que um PC foi aceito no aparelho, o Aurium Remote atende na porta TCP 41931, só para a mesma sub-rede e só para PCs que provem ter a chave recebida no aceite (HMAC-SHA256). [ABERTO: a sessão na rede local ainda não é criptografada, a chave passa pelo servidor na primeira vez, e pelo cabo USB o primeiro acesso também pede o pop-up; rever antes de uma versão pública.] O Aurium Remote (seção 3) é uma ligação que **sai** do aparelho para o servidor (`wss://`, com as raízes gravadas no firmware), só com o app aberto ou numa sessão, e **todo acesso passa pelo pop-up de Decisão** no aparelho. O Wi-Fi fica só em modo estação (sem ponto de acesso), e não há mDNS, UPnP nem servidor HTTP. [ABERTO: o servidor vê a tela e as teclas (falta criptografia de ponta a ponta); a ligação do Remote ainda não passa por `rede::conferirDestino`, porque o modo de teste (`remote servidor ... ws`) fala com o `wrangler dev` na rede local.]
+- **Nada escuta na rede**, com uma exceção: depois que um PC foi aceito no aparelho, o Aurium Remote atende na porta TCP 41931, só para a mesma sub-rede e só para PCs que provem ter a chave recebida no aceite (HMAC-SHA256). O modo central (seção 3) usa a mesma porta e a mesma chave. [ABERTO: a sessão na rede local ainda não é criptografada, a chave passa pelo servidor na primeira vez, e pelo cabo USB o primeiro acesso também pede o pop-up; rever antes de uma versão pública.] O Aurium Remote (seção 3) é uma ligação que **sai** do aparelho para o servidor (`wss://`, com as raízes gravadas no firmware), só com o app aberto ou numa sessão, e **todo acesso passa pelo pop-up de Decisão** no aparelho. O Wi-Fi fica só em modo estação (sem ponto de acesso), e não há mDNS, UPnP nem servidor HTTP. [ABERTO: o servidor vê a tela e as teclas (falta criptografia de ponta a ponta); a ligação do Remote ainda não passa por `rede::conferirDestino`, porque o modo de teste (`remote servidor ... ws`) fala com o `wrangler dev` na rede local.]
 - **Pedidos que saem só vão para a internet** (`firmware/src/core/rede.h`): depois de conectar, o sistema confere o IP de verdade da conexão e derruba se for da rede local (privado, loopback, link-local, CGNAT, multicast, reservado). Isso barra também o "DNS rebinding" (um nome público que resolve para o roteador ou o PC). **Toda API de rede futura (a permissão `net` dos apps) tem que passar por aí.** Acesso à rede local, se um dia existir, será uma permissão separada.
 - **Respostas de servidores têm tamanho limitado:** linhas de cabeçalho de até 256 bytes, até 48 linhas, corpo com o máximo do item (`pacotes.cpp`) ou 256 bytes (ip-api). Um servidor ou alguém no meio do caminho não consegue encher a RAM.
 - **Downloads:** HTTPS só com a raiz ISRG Root X1, hostname conferido pelo TLS, SHA-256 gravado no firmware, sem seguir redirecionamentos. O **ip-api** é HTTP sem TLS: a resposta é só uma sugestão, e o fuso tem que estar na tabela do firmware (caracteres e deslocamento conferidos).
@@ -577,7 +690,7 @@ Protótipos de 2026-12-18. Tudo é navegado com o marcador de triângulo, como n
 - Os 13 itens (9.1 a 9.13), **4 por tela**, em Roboto 18, alinhados à esquerda em x = 24, topos em y 22, 48, 74 e 100 (26 px entre linhas). Com mais itens, a lista rola de um em um.
 - **Marcador:** o **seletor padrão** (seção 5, "Seletor"), 4 px antes do texto (x 15 a 19).
 - **Layout de janela** (protótipos de 2026-12-20, aprovados no aparelho; vale por cima das medidas desta subseção): fundo branco (tema escuro `#333333`), no estilo da janela de pastas (seção 11). A barra superior tem **Minimizar** e **Fechar** (`barra::definirJanela`). Embaixo dela, o **caminho** (breadcrumb) em Roboto 12, x = 5, topo em y = 15 ("Configurações/Wi-Fi", com "…/" no começo se não couber), a **busca** (`search.svg`, 14×14, depois de um separador em x = 225; Enter mostra "Em breve") e uma linha em y = 29 (`#999999`, escuro `#7B7D7B`).
-  - **Menu principal:** cada item com um ícone de **9×9** (Material Symbols de `img/`, na cor do texto) em x = 23 e o texto em Roboto Medium 12 em x = 36, 19 px entre linhas; o seletor fica em x ≈ 11, com espaço antes do ícone.
+  - **Menu principal:** na linha de lista padrão (seção 5): ícone de 12 px em x = 14 (Material Symbols de `img/`, na cor do texto), texto em x = 30, 16 px entre linhas, 6 itens por tela.
   - **Teclas da janela:** Tab passa lista → busca → Minimizar → Fechar; ↑ no primeiro item vai à busca, e da busca ao Minimizar. **Opt + H** minimiza (grava o item aberto em `/tmp/configuracoes/state.json` da conta e põe as Configurações nos abertos, com o resumo "Em <item>"; abrir de novo volta para ele) e **Opt + Q** fecha.
   - **Chaves** de 16×8 na **cor de destaque da conta** (`seletor::cor()`), como o ✓ e a barra de valor.
   - **Wi-Fi:** uma tela só: a chave "Wi-Fi" (com o ícone do Wi-Fi) e, com ele ligado, a seção "Redes disponíveis" com as redes em Roboto 12 (12 px entre linhas), cada uma com a **força do sinal** (`signal_1/2/3.svg`, 9×9, x = 20: 3 barras a partir de -60 dBm, 2 a partir de -75, senão 1) e o nome em x = 33; a conectada mostra "Conectada". As **redes salvas não aparecem** (ficam só para o sistema conectar sozinho).
@@ -772,7 +885,7 @@ Menu principal, nesta ordem:
 
 ### 9.11 Aurium Update
 - **Não procura atualização ao entrar nesta tela** (revisto em 2026-12-18). A procura é feita **uma vez a cada boot**, assim que o Wi-Fi conecta: um pedido pequeno ao índice assinado (12.1), sem baixar nada.
-  - **Como está hoje** (provisório, 2026-12-19; `firmware/src/core/atualizacao.cpp`): HTTPS com a raiz ISRG Root X1 para `pacotes/versao.json` do repositório (`{"formato":1,"versao":"0.0.6","notas":{...}}`, até 1 KB), comparado com a `AURIUM_VERSAO` do firmware. Sem RAM para o TLS (maior bloco < 60 KB) fica para o próximo boot. **Com o repositório privado a resposta é 404** e o ícone não aparece. [ABERTO: trocar pelo índice assinado (Ed25519) do `aurium.roothub.com.br`.]
+  - **Como está hoje** (provisório, 2026-12-19; `firmware/src/core/atualizacao.cpp`): HTTPS com a raiz ISRG Root X1 para `pacotes/versao.json` do repositório (`{"formato":1,"versao":"0.0.6","notas":{...}}`, até 1 KB), comparado com a `AURIUM_VERSAO` do firmware. Sem RAM para o TLS (maior bloco < 60 KB) fica para o próximo boot. Com o repositório **público** (desde 2026-12-22) o pedido funciona; enquanto esteve privado a resposta era 404 e o ícone não aparecia. [ABERTO: trocar pelo índice assinado (Ed25519) do `aurium.roothub.com.br`.]
   - **Medido:** depois da procura, o maior bloco livre caiu de ~192 KB para ~144 KB (o TLS deixa a RAM fragmentada) e ficou assim. Ainda cabe o limite dos apps (120–150 KB), mas é pouca folga. [ABERTO: reservar a memória do TLS num bloco fixo, como o do Bluetooth (seção 6).]
   - Se houver versão nova, aparece o **ícone de download** na caixa de status da barra superior (seção 5); Enter nele abre esta tela. Ele some depois de instalar.
   - Opção **Procurar atualizações ao ligar** (chave; padrão: ligada). Desligada, só procura quando a pessoa pede.
@@ -802,8 +915,12 @@ Menu principal, nesta ordem:
   - Para os travamentos: o motivo de cada reinício, a tarefa e o endereço do erro com o firmware exato, as últimas teclas (numa RAM que sobrevive ao reset), as voltas lentas do sistema (1,5 s ou mais) e a memória baixa. Para traduzir os endereços, guardar o `firmware.elf` de cada versão gravada, fora do git.
   - [ABERTO: um jeito de enviar o registro.]
 - **Modo desenvolvedor** (ver 12.3). Só aparece para **administrador** (9.13).
-- **Recuperação** (restaurar padrões de fábrica):
-  - Só **administrador**.
+- **Recuperação** (2026-12-23; `core/recuperacao.*`; vale por cima do resto deste item), só para **administrador**, com duas opções:
+  - **Restaurar só o sistema:** pop-up de Decisão e a senha uma vez. Confere o sistema gravado na flash, volta as configurações e as preferências das contas ao padrão, limpa `/cache`, `/system` e `/tmp` e baixa os pacotes de novo se houver Wi-Fi. **Ficam** as contas, senhas, apps, documentos, redes, idioma, fuso e nome do aparelho. [ABERTO: baixar o sistema assinado, quando houver versões publicadas.]
+  - **Apagar tudo e restaurar:** Alerta, a senha duas vezes e o código de 4 caracteres. Apaga a NVS, a memória interna inteira e as pastas do Aurium no cartão (os outros arquivos do cartão ficam), e volta ao setup.
+  - Conta sem senha pula a senha. As duas mostram o progresso e reiniciam.
+  - **Vigia:** formatar o C: passa dos 5 s do watchdog; `drives::formatarC` tira a tarefa dele enquanto formata.
+  - Como era antes:
   - **Confirmação em passos** (decidido em 2026-12-18), para ninguém apagar tudo sem querer:
     1. pop-up de Alerta explicando que tudo será apagado;
     2. a senha da conta;
@@ -818,7 +935,7 @@ Menu principal, nesta ordem:
   - Local oficial do pacote: o mesmo servidor do Aurium Update e do catálogo (ver 12.1).
 
 ### 9.13 Usuários (decidido em 2026-12-17)
-- O aparelho aceita **várias contas**: no máximo **10** (a conta criada no setup + até **9** criadas depois).
+- O aparelho aceita **várias contas**: no máximo **30** (a do setup + 29; eram 10 até 2026-12-23). Na NVS, cada conta é um registro só, de até 6 das ~500 entradas (30 contas com senha: ~180), para sobrar lugar para as redes Wi-Fi. No C:, só a conta em uso tem todas as pastas; as vazias das outras são apagadas (`contas::enxugar`), porque cada pasta ocupa 8 KB.
 - Dois tipos de conta: **administrador** e **usuário**.
 - **A conta criada no setup (seção 10) é administrador.**
 - **Só um administrador cria contas**, de qualquer um dos dois tipos.
@@ -850,16 +967,23 @@ Menu principal, nesta ordem:
 - **Item "Usuários" no menu de Configurações** (decidido em 2026-12-18): é o **último item** do menu, depois de Sistema.
   - **Minha conta** (todas as contas):
     - **Nome** que aparece na tela (o `<usuario>` interno não muda);
-    - **Foto da conta**: escolher um dos 10 desenhos padrão [ABERTO: usar uma foto própria];
+    - **Foto da conta**: escolher um dos 10 desenhos padrão (5 animais em 2 fundos) [ABERTO: usar uma foto própria];
     - atalho para a senha da conta (Criar, Alterar ou Remover senha, 9.9).
   - **Contas do aparelho** (só administrador):
     - lista das contas, com o tipo (administrador ou usuário);
-    - **Criar conta** (até 10 no total): nome, tipo e senha opcional, com as mesmas telas do setup (seção 10), e o desenho padrão sorteado;
+    - **Criar conta** (até 30 no total): nome, tipo e senha opcional, com as mesmas telas do setup (seção 10), e o desenho padrão sorteado;
     - em cada conta: **trocar o tipo** e **Excluir** (pop-up de Decisão, seção 5). Seguem as regras acima: ninguém exclui a própria conta de administrador e o último administrador não pode ser excluído nem virar usuário.
   - Para um usuário comum, a parte "Contas do aparelho" não aparece.
 - **Limite honesto:** a separação vale **dentro do aparelho**. O SD pode ser lido em outro computador (7.1), e quem tirar o cartão vê os arquivos de todas as contas. Criptografar os arquivos de cada conta fica para depois.
 
 ## 10. Primeira inicialização (setup)
+
+> **Telas refeitas em 2026-12-23** (testadas no clássico; **valem por cima** da ordem, das cores e dos ícones descritos abaixo; as teclas e as regras de cada tela continuam). Código: `ui/tela_setup.cpp`.
+> - **Ordem:** Idioma → boas-vindas → Restaurar (só se houver dados de antes) → **Aparência** → **Cor do sistema** → Wi-Fi → Nome → Senha → Fuso ou hora → Dispositivo → Atualização → área de trabalho.
+> - **Visual:** fundo e textos nas cores do modo escolhido; ícones coloridos `su_*` de `tools/desenhar_icones.py` (48 px; o do aparelho, 56) à esquerda; títulos em Roboto Medium 14; listas na linha padrão (seção 5); embaixo do ícone, **8 pontos** de progresso na cor de destaque.
+> - **Restaurar:** aparece quando o aparelho ou o cartão ainda têm apps ou contas de antes. **Manter arquivos** (o sistema é novo, documentos e apps ficam; a conta com o mesmo nome reencontra os documentos dela) ou **Apagar tudo** (Decisão com o Não em vermelho).
+> - **Aparência:** dois cartões, Claro e Escuro, com uma janela em miniatura; a tela inteira muda com a escolha. **Cor do sistema:** as 18 cores de Personalizar (`cor::PALETA`), com a janela em miniatura na cor escolhida; vale para a barra, os botões e o que está marcado. As duas abrem com o padrão marcado (claro, `#379DF1`): Enter segue com ele. **Sem botão Pular nem Continuar** (decidido pelo mantenedor em 2026-12-23).
+> - **Testar:** `previa idioma|aparencia|cor|restaurar|wifi|nome|senha|fuso|aparelho|atualizacao`. O `tela-ler` manda pela serial o que está na tela. Os dois pedem o modo desenvolvedor; antes de existir uma conta, só num firmware de teste compilado com `AURIUM_TESTE_SERIAL` (nunca nos publicados).
 
 1. **Idioma** (as telas seguintes já aparecem no idioma escolhido; layout abaixo)
    - depois dele, a **tela de boas-vindas** (layout abaixo)
@@ -1031,7 +1155,7 @@ Regras comuns:
 - **Como baixa** (provisório, 2026-12-19): HTTPS direto do repositório público do projeto (`raw.githubusercontent.com/roothubsoftwares/Aurium/main/pacotes/...`). O firmware só confia na raiz **ISRG Root X1** (Let's Encrypt; a mesma do GitHub Pages, 12.1) e confere o **SHA-256** de cada arquivo, gravado no firmware (`firmware/src/core/pacotes.cpp`). Arquivo diferente ou incompleto é apagado. O arquivo baixa em `/cache/pacote.part` e só vai para o destino depois de conferido. [ABERTO: trocar pelo índice assinado (Ed25519) do `aurium.roothub.com.br`.]
   - Mudar um pacote exige mudar o hash no firmware. O `.gitattributes` impede o git de trocar as quebras de linha em `pacotes/`.
   - O TLS custa ~45 KB: medido 165 KB livres durante o download.
-  - **Com o repositório privado, o download falha** (o `raw.githubusercontent.com` só serve repositórios públicos): a tela mostra "Não foi possível baixar Français" e segue. Volta a funcionar com o repositório público ou com o `aurium.roothub.com.br`.
+  - O `raw.githubusercontent.com` só serve repositórios públicos. Com o repositório **público** (desde 2026-12-22) o download funciona; enquanto esteve privado a tela mostrava "Não foi possível baixar Français" e seguia.
 - **Teste:** `previa atualizacao` no shell da serial espera o Wi-Fi das redes salvas e roda esta tela de novo (baixa e reinstala os itens).
 
 ## 11. Apps nativos da versão 1
@@ -1089,6 +1213,8 @@ Regras comuns:
 - **As setas funcionam com ou sem o Fn** nos apps. Numa caixa de texto, o app chama `ui.digitar(true)` e `; . , /` voltam a escrever.
 
 ### Janela de pastas: Meu M5 e Arquivos (2026-12-19; lista nova de 2026-12-20, aprovada no aparelho)
+> **Desde 2026-12-22 a janela é a padrão da seção 5 ("Visual novo"), em blocos ou em lista** (`ui/pasta.*`). Valem dali o layout e as teclas; daqui, o que cada menu faz.
+
 - **Uma janela só** para os dois apps: o **Meu M5** começa no aparelho (o cartão SD aparece como um disco) e o **Arquivos** (também **Opt + E**) começa nos **Documentos** da conta. Código: `firmware/src/ui/app_pastas.cpp`.
 - **Layout** (protótipo de 2026-12-20), fundo branco, linhas `#999999` → `0x9CD3`, textos `#333333`. Sem barra de título nem lateral:
 
@@ -1223,7 +1349,7 @@ Fluxo do Instalador de Pacotes:
   - Receita entra no CNPJ do mantenedor.
 
 ### 12.7 Distribuição e instalação do sistema
-- Repositório **público** no GitHub (hoje **privado**: ficou público em 2026-12-19 só para o teste do passo 7 do setup e voltou a privado no mesmo dia); só o mantenedor faz push. Contribuições por fork + pull request. Branch `main` protegida.
+- Repositório **público** no GitHub (público de vez em 2026-12-22, para os testes de atualização; antes privado, aberto só para o teste do passo 7 em 2026-12-19 e fechado de novo no mesmo dia); só o mantenedor faz push. Contribuições por fork + pull request. Branch `main` protegida.
 - Primeira instalação, sem programa da M5:
   - **ESP Web Tools**: página no GitHub Pages com botão "Instalar Aurium OS" (Chrome/Edge no computador, via Web Serial).
   - **M5Burner**: publicar lá também, o que faz o Aurium aparecer no catálogo do Launcher (bmorcelli).
@@ -1261,10 +1387,10 @@ Fluxo do Instalador de Pacotes:
 - Criar no DNS do `roothub.com.br` o **CNAME `aurium` → GitHub Pages** do projeto, quando o repositório público existir (ver 12.1)
 - Preencher nome do titular, ano e cidade do foro nos textos de `docs/licenca/`
 - **Saúde da bateria** (9.12): confirmar se o carregador do Cardputer-Adv pode ser controlado pelo firmware (no clássico não pode) e medir como o clássico detecta que está carregando.
-- Tela de bloqueio (seção 5): **foto da conta**. Os 10 desenhos padrão do DiceBear estão no firmware (2026-12-20). Falta: a tela de escolher o desenho em Configurações → Usuários → Minha conta (9.13), que ainda mostra "em construção", e se a pessoa pode usar uma foto própria (e como ela chega ao aparelho).
+- Tela de bloqueio (seção 5): **foto da conta**. Os desenhos padrão (5 animais de montanha em 2 fundos) estão no firmware (2026-12-23). Falta: a tela de escolher o desenho em Configurações → Usuários → Minha conta (9.13), que ainda mostra "em construção", e se a pessoa pode usar uma foto própria (e como ela chega ao aparelho).
 - **Dormir** (seção 5): medir quanto de bateria o Cardputer clássico gasta dormindo e confirmar como o Cardputer-Adv dorme e acorda.
 - Confirmar se o **Cardputer-Adv tem relógio com bateria** (9.5). Se tiver, a "hora não acertada" só acontece no clássico.
-- **`img/perfil.png`** (os 9 animais com a marca-d'água do Dreamstime) saiu do uso em 2026-12-20, trocado pelos desenhos do DiceBear. Não pôr a imagem no repositório nem no firmware.
+- **`img/perfil.png`** (os 9 animais com a marca-d'água do Dreamstime) saiu do uso em 2026-12-20, trocado por outros desenhos (hoje, os animais). Não pôr a imagem no repositório nem no firmware.
 - Testar pelo Gadgetbridge o play/pause e a chegada do nome da música, a resposta a mensagens e o envio de arquivos (as notificações, a hora e os comandos de música já funcionam; ver 9.1).
 
 ## 15. Estado do desenvolvimento (levantado em 2026-12-19)
@@ -1272,7 +1398,7 @@ Fluxo do Instalador de Pacotes:
 Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvimento M5" (firmware), "Descrição do projeto" (especificação) e "M5Remote" (acesso remoto), do git e do código. **Atualizar esta seção a cada marco.**
 
 - **Versão:** 0.0.7 (`AURIUM_VERSAO` no `platformio.ini`), testada no Cardputer clássico (COM5). Cerca de 10.700 linhas de C++ em `firmware/src/` (`hal/`, `core/`, `ui/`, `app/`).
-- **Repositório:** `roothubsoftwares/Aurium` no GitHub, privado (12.7). O programa do PC e o servidor do Aurium Remote ficam no repositório à parte `roothubsoftwares/AuriumRemote` (privado).
+- **Repositório:** `roothubsoftwares/Aurium` no GitHub, público (2026-12-22; 12.7). O programa do PC e o servidor do Aurium Remote ficam no repositório à parte `roothubsoftwares/AuriumRemote` (também público desde 2026-12-22).
 - **Quem faz o quê:** a conversa "Descrição do projeto" define as regras neste arquivo, a "Desenvolvimento M5" implementa e testa no aparelho, e a "M5Remote" cuida do acesso remoto. As três editam este arquivo: reler antes de mudar.
 
 ### Histórico de commits (2026-12-19)
@@ -1314,9 +1440,9 @@ Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvi
 - Detalhes e medições em `docs/PLANO_ARMAZENAMENTO.md`.
 
 ### Provisório ou incompleto
-- **Fotos das contas:** os 10 desenhos do DiceBear já aparecem (2026-12-20), mas a escolha em Usuários → Minha conta ainda mostra "em construção".
+- **Fotos das contas:** os 5 animais de montanha já aparecem (2026-12-23), mas a escolha em Usuários → Minha conta ainda mostra "em construção".
 - **Configurações:** Bluetooth só mostra a chave ("em construção"); em Aplicativos, Buscar atualização, Desinstalar e Idioma do app ainda não fazem nada; em Armazenamento, o Gerenciador de tarefas e o Armazenamento USB não existem.
-- **Aurium Update e downloads do setup:** HTTPS direto do GitHub com o SHA-256 gravado no firmware. Com o repositório privado, os dois falham (404). Falta o índice assinado do `aurium.roothub.com.br`.
+- **Aurium Update e downloads do setup:** HTTPS direto do GitHub com o SHA-256 gravado no firmware. Com o repositório agora público (2026-12-22) os dois voltam a funcionar; falta o índice assinado do `aurium.roothub.com.br`.
 - **Área de trabalho:** o menu de opções do app (segurar Enter) e a lista de notificações (Opt + N) não existem; a bolinha de notificação e o ícone de download só são testados pelo comando `barra`.
 - **Visão de tarefas:** o Opt + Q ainda não roda o `on_close()` nem pergunta "Deseja salvar?".
 - **Atalhos ainda sem destino:** Opt + ← (Del) e Opt + N aparecem como "(em breve)" na ajuda do sistema.

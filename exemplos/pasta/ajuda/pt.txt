@@ -1,0 +1,5 @@
+Montanhas do mundo, em pastas.
+
+Enter abre uma pasta ou uma montanha. Esc volta.
+
+Este é um app de exemplo do Aurium OS: mostra a janela padrão do sistema (ui.pasta).

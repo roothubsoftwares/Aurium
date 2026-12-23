@@ -10,6 +10,9 @@ enum class Origem { Serial, Tela };
 
 // Executa uma linha ("ls /documentos"). Devolve false se o comando não existe aqui (a serial
 // ainda tem os dela: envio de arquivos e o Aurium Remote). A linha é alterada.
+// Modo desenvolvedor ligado (ou um build de teste).
+bool liberado();
+
 bool executar(char* linha, Print& out, Origem origem);
 
 }  // namespace shell

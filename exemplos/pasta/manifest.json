@@ -1,0 +1,10 @@
+{
+  "id": "montanhas",
+  "nome": { "pt": "Montanhas", "en": "Mountains", "es": "Montañas" },
+  "versao": "1.0.0",
+  "autor": "Aurium",
+  "permissoes": [],
+  "idiomas": ["pt", "en", "es"],
+  "memoria_kb": 30,
+  "cor": "#008EB5"
+}

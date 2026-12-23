@@ -17,6 +17,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "assinatura.h"
 
 namespace ota {
 
@@ -39,12 +40,21 @@ typedef void (*Progresso)(int fase, uint32_t feito, uint32_t total);
 // quem chama mostra o fim e chama reiniciar().
 Resultado instalar(const char* arquivo, Progresso p = nullptr);
 
+// O mesmo, com a imagem chegando aos pedaços (do PC, core/central.h), sem passar pelo cartão.
+// O manifesto já foi conferido. A parte nova só vira a de boot se o SHA-256 bater no fim.
+Resultado fluxoComecar(const assinatura::Manifesto& m);
+bool fluxoEscrever(const uint8_t* p, size_t n);
+Resultado fluxoTerminar();
+void fluxoCancelar();
+
 // A versão que está na outra parte (vazio se não há uma imagem válida lá).
 bool versaoAnterior(char* out, size_t tam);
 bool voltarAnterior();
 
 // Nome da parte que está rodando ("app0" / "app1").
 const char* parteAtual();
+// Confere o SHA-256 da imagem que está rodando (~1 s).
+bool imagemIntegra();
 
 void reiniciar();
 

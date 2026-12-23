@@ -100,7 +100,7 @@ O lançador separado deixa de ser necessário: o ESP32-S3 já sabe trocar entre 
 - Os wallpapers do sistema são lidos direto da flash; as cópias deles no cartão não são mais usadas.
 - A Recuperação e o `fabrica` formatam o C: também.
 - **Testado sem o cartão** (firmware de teste com `-DAURIUM_TESTE_SEM_SD`): o boot sobe em português, com o fuso e o nome do aparelho; a RAM livre sobe de 198 para 225 KB (sem o cartão montado).
-- **Medido:** 60 KB usados no C: com 1 conta (84 KB depois dos Documentos do C:). [Falta: medir com 10 contas.]
+- **Medido:** 60 KB usados no C: com 1 conta (84 KB depois dos Documentos do C:). Com 30 contas (2026-12-23): 104 KB, porque só a conta em uso tem as pastas.
 
 ### Etapa 3: os dois drives para a pessoa
 

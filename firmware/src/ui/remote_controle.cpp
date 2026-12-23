@@ -1,3 +1,4 @@
+#include "cores.h"
 #include "remote_controle.h"
 
 #include <Arduino.h>
@@ -77,10 +78,10 @@ constexpr float SUBIDA = 0.27f;
 Cores cores() {
     Cores c;
     const bool escuro = config::conta().temaEscuro;
-    c.fundo = escuro ? 0x3186 : 0xE73C;
-    c.texto = escuro ? 0xE73C : 0x3186;
-    c.apagado = escuro ? 0xA514 : 0x83EF;
-    c.normal = config::conta().corBarra;
+    c.fundo = cor::tema(escuro).fundo;
+    c.texto = cor::tema(escuro).texto;
+    c.apagado = cor::tema(escuro).apagado;
+    c.normal = seletor::cor();
     // Cor que some no fundo (o branco no tema claro): #505050; no escuro, #808080.
     if (contraste(c.normal, c.fundo) < 1.3f) c.normal = escuro ? 0x8410 : 0x528A;
     c.apertado = claridade(c.normal, SUBIDA);

@@ -23,6 +23,8 @@ FonteCarregada g_fontes[] = {
     FonteCarregada(fonte_roboto_18), FonteCarregada(fonte_roboto_40), FonteCarregada(fonte_roboto_22),
     FonteCarregada(fonte_poppins_12), FonteCarregada(fonte_roboto_m12), FonteCarregada(fonte_roboto_m8),
     FonteCarregada(fonte_roboto_34), FonteCarregada(fonte_ubuntu_12), FonteCarregada(fonte_ubuntu_b12),
+    FonteCarregada(fonte_roboto_m14), FonteCarregada(fonte_roboto_16), FonteCarregada(fonte_roboto_m16),
+    FonteCarregada(fonte_roboto_26),
 };
 
 const lgfx::IFont* obter(Fonte f) {
@@ -106,6 +108,30 @@ Caixa trocar(const Fundo& fundo, const Caixa& antiga, Fonte f, const char* utf8,
             fundo::restaurar(fundo, antiga.x, antiga.y, antiga.w, antiga.h);
     }
     return desenhar(fundo, f, utf8, x, y, cor, alinha);
+}
+
+void faixa(const Fundo& fundo, Fonte f, const char* utf8, int x, int y, int w, int h, uint16_t cor,
+           Alinha alinha, int32_t sombra, int dy) {
+    LGFX_Sprite s(&hal::tela());
+    s.setColorDepth(16);
+    if (!s.createSprite(w, h)) {  // sem RAM: o caminho de sempre
+        fundo::restaurar(fundo, x, y, w, h);
+        desenhar(fundo, f, utf8, alinha == Alinha::Centro ? x + w / 2 : alinha == Alinha::Direita ? x + w : x, y + dy, cor, alinha);
+        return;
+    }
+    fundo::ler(fundo, x, y, w, h, (uint16_t*)s.getBuffer());
+    s.setFont(obter(f));
+    s.setTextDatum(top_left);
+    const int tw = s.textWidth(utf8);
+    const int tx = alinha == Alinha::Centro ? (w - tw) / 2 : alinha == Alinha::Direita ? w - tw : 0;
+    if (sombra >= 0) {
+        s.setTextColor((uint16_t)sombra);
+        s.drawString(utf8, tx + 1, dy + 1);
+    }
+    s.setTextColor(cor);
+    s.drawString(utf8, tx, dy);
+    s.pushSprite(x, y);
+    s.deleteSprite();
 }
 
 }  // namespace texto

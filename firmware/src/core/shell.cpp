@@ -1,5 +1,7 @@
 #include "shell.h"
 
+#include <nvs.h>
+
 #include <Arduino.h>
 #include <SD.h>
 #include <Preferences.h>
@@ -16,6 +18,7 @@
 #include "../ui/tela_setup.h"
 #include "../ui/popup.h"
 #include "../ui/barra.h"
+#include "recuperacao.h"
 #include "registro.h"
 
 namespace shell {
@@ -23,11 +26,15 @@ namespace shell {
 namespace {
 
 void cmdLs(Print& out, const char* caminho) {
-    // "ls c:/config" lista a memória interna (C:, core/drives.h); sem "c:", o cartão.
-    const bool c = !strncasecmp(caminho, "c:", 2);
-    if (c) caminho = caminho[2] ? caminho + 2 : "/";
-    if (c ? !drives::cMontado() : !hal::sdMontado()) { out.println(c ? "c: nao montado" : "sd: nao montado"); return; }
-    if (c && !drives::existeEm(drives::c(), caminho)) { out.printf("ls: c:%s: nao existe\n", caminho); return; }
+    // "ls /int/config" lista a memória interna (core/drives.h); "/sd/..." ou sem nada, o cartão.
+    // "c:/config", o nome antigo, ainda vale.
+    const bool i = !strncmp(caminho, "/int", 4) && (!caminho[4] || caminho[4] == '/');
+    const bool c = i || !strncasecmp(caminho, "c:", 2);
+    if (c) caminho += i ? 4 : 2;
+    else if (!strncmp(caminho, "/sd", 3) && (!caminho[3] || caminho[3] == '/')) caminho += 3;
+    if (!*caminho) caminho = "/";
+    if (c ? !drives::cMontado() : !hal::sdMontado()) { out.println(c ? "int: nao montado" : "sd: nao montado"); return; }
+    if (c && !drives::existeEm(drives::c(), caminho)) { out.printf("ls: /int%s: nao existe\n", caminho); return; }
     File d = c ? drives::c().open(caminho) : SD.open(caminho);
     if (!d) { out.printf("ls: %s: nao existe\n", caminho); return; }
     if (!d.isDirectory()) { out.printf("%s %u\n", d.name(), (unsigned)d.size()); d.close(); return; }
@@ -71,6 +78,9 @@ char* proximoArg(char*& p) {
 // lançar, só valer no modo desenvolvedor (qualquer um com um cabo USB criaria contas).
 void cmdContas(Print& out) {
     int n = contas::quantidade();
+    nvs_stats_t e;
+    if (nvs_get_stats(nullptr, &e) == ESP_OK)
+        out.printf("nvs: %u de %u entradas em uso\n", (unsigned)e.used_entries, (unsigned)e.total_entries);
     if (!n) { out.println("nenhuma conta"); return; }
     for (int i = 0; i < n; i++) {
         const auto& c = contas::conta(i);
@@ -87,7 +97,7 @@ void cmdCriarConta(Print& out, char* arg) {
     if (senha && !strcmp(senha, "-")) senha = nullptr;
     bool admin = tipo && !strcmp(tipo, "admin");
     int i = contas::criar(nome, senha, admin);
-    if (i < 0) out.println("conta-criar: falhou (limite de 10 contas?)");
+    if (i < 0) out.println("conta-criar: falhou (limite ou falta de espaco?)");
     else cmdContas(out);
 }
 
@@ -119,6 +129,14 @@ static bool apagarNoCartao(const char* caminho) {
     return SD.rmdir(caminho) && ok;
 }
 
+bool liberado() {
+#ifdef AURIUM_TESTE_SERIAL  // só em builds de teste (nunca nos publicados): testar a instalação pelo cabo
+    return true;
+#else
+    return config::aparelho().modoDesenvolvedor;
+#endif
+}
+
 bool executar(char* linha, Print& out, Origem origem) {
     while (*linha == ' ') linha++;
     char* arg = strchr(linha, ' ');
@@ -131,7 +149,7 @@ bool executar(char* linha, Print& out, Origem origem) {
     static const char* const LIVRES[] = {"help", "ver", "free", "uptime", "df", "reboot"};
     bool livre = false;
     for (const char* c : LIVRES) livre = livre || !strcmp(linha, c);
-    if (!livre && !config::aparelho().modoDesenvolvedor) {
+    if (!livre && !liberado()) {
         out.printf("%s: so com o modo desenvolvedor ligado (Configuracoes > Sistema)\n", linha);
         return true;
     }
@@ -219,30 +237,19 @@ bool executar(char* linha, Print& out, Origem origem) {
     } else if (!strcmp(linha, "previa")) {
         // Teste de desenvolvimento: reinicia e mostra a tela de idioma do setup antes do
         // login, sem apagar nada.
-        const int qual = arg && !strcmp(arg, "idioma") ? 1 : arg && !strcmp(arg, "wifi") ? 2
-                       : arg && !strcmp(arg, "nome") ? 3 : arg && !strcmp(arg, "senha") ? 4
-                       : arg && !strcmp(arg, "aparelho") ? 5
-                       : arg && !strcmp(arg, "fuso") ? 6
-                       : arg && !strcmp(arg, "atualizacao") ? 7 : 0;
-        if (!qual) { out.println("uso: previa idioma|wifi|nome|senha|aparelho|fuso|atualizacao"); return true; }
+        const int qual = arg ? tela_setup::numeroDaPrevia(arg) : 0;
+        if (!qual) { out.println("uso: previa idioma|wifi|nome|senha|aparelho|fuso|atualizacao|aparencia|cor|restaurar"); return true; }
         tela_setup::g_previaPedida = qual;
         out.printf("previa: reiniciando para mostrar a tela de %s...\n", arg);
         out.flush();
         delay(200);
         ESP.restart();
     } else if (!strcmp(linha, "fabrica")) {
-        // PROVISÓRIO (só para testar o setup): apaga contas, redes, configurações e
-        // /usuarios, e reinicia na primeira inicialização. A Recuperação de verdade (9.12)
-        // vem com as Configurações. Exige "fabrica sim" para não ser digitado sem querer.
-        if (!arg || strcmp(arg, "sim")) { out.println("uso: fabrica sim  (apaga TUDO e reinicia no setup)"); return true; }
-        Preferences p;
-        for (const char* ns : {"contas", "wifi", "remote"}) { p.begin(ns, false); p.clear(); p.end(); }
-        if (hal::sdMontado()) {
-            arquivos::apagarRecursivo("/usuarios");
-            SD.remove("/config/settings.json");
-        }
-        drives::formatarC();  // configurações e preferências ficam no C: (core/drives.h)
-        out.println("fabrica: tudo apagado; reiniciando no setup...");
+        // O mesmo que Configurações → Recuperação → Apagar tudo, sem as perguntas (teste).
+        // Exige "fabrica sim" para não ser digitado sem querer.
+        if (!arg || strcmp(arg, "sim")) { out.println("uso: fabrica sim  (apaga TUDO e reinicia na instalacao)"); return true; }
+        recuperacao::apagarTudo([](float, const char*) {});
+        out.println("fabrica: tudo apagado; reiniciando na instalacao...");
         out.flush();
         delay(200);
         ESP.restart();

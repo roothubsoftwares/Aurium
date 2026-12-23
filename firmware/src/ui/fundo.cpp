@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <SD.h>
+#include <math.h>
 #include "../hal/hal.h"
 #include "../core/drives.h"
 #include "../recursos/gerado/recursos.h"
@@ -13,8 +14,8 @@ namespace {
 constexpr size_t TAM_RAW = LARGURA * ALTURA * 2;
 constexpr int LINHAS_POR_FAIXA = 10;  // 240 x 10 x 2 = 4,8 KB por faixa
 
-const char* const LOCKED_SD = "/system/wallpapers/locked.raw";
-const char* const DASHBOARD_SD = "/system/wallpapers/dashboard.raw";
+const char* const NOITE_SD = "/system/wallpapers/noite.raw";
+const char* const ALVORADA_SD = "/system/wallpapers/alvorada.raw";
 
 // Abre o .raw do fundo se ele existir e tiver o tamanho certo.
 // Os wallpapers do sistema vêm direto da flash (mais rápido que o cartão e sem depender
@@ -48,12 +49,12 @@ bool limitar(int& x, int& y, int& w, int& h) {
 
 struct Wall { const char* sd; const uint8_t* flash; const uint8_t* mini; size_t tam; };
 const Wall WALLS[N_WALLPAPERS] = {
-    {DASHBOARD_SD, wallpaper_dashboard, mini_dashboard, 0},
-    {LOCKED_SD, wallpaper_locked, mini_locked, 0},
-    {"/system/wallpapers/blocs.raw", wallpaper_blocs, mini_blocs, 0},
-    {"/system/wallpapers/night.raw", wallpaper_night, mini_night, 0},
-    {"/system/wallpapers/sun.raw", wallpaper_sun, mini_sun, 0},
-    {"/system/wallpapers/sugar.raw", wallpaper_sugar, mini_sugar, 0},
+    {ALVORADA_SD, wallpaper_alvorada, mini_alvorada, 0},
+    {NOITE_SD, wallpaper_noite, mini_noite, 0},
+    {"/system/wallpapers/dia.raw", wallpaper_dia, mini_dia, 0},
+    {"/system/wallpapers/dourado.raw", wallpaper_dourado, mini_dourado, 0},
+    {"/system/wallpapers/nevoa.raw", wallpaper_nevoa, mini_nevoa, 0},
+    {"/system/wallpapers/aurora.raw", wallpaper_aurora, mini_aurora, 0},
 };
 
 Fundo wallpaper(int i) {
@@ -89,19 +90,8 @@ Fundo daConta(int32_t pref, bool bloqueio, const char* idConta) {
     return padrao;
 }
 
-Fundo bloqueioPadrao() {
-    Fundo f;
-    f.caminhoSD = LOCKED_SD;
-    f.flash = wallpaper_locked;
-    return f;
-}
-
-Fundo areaDeTrabalhoPadrao() {
-    Fundo f;
-    f.caminhoSD = DASHBOARD_SD;
-    f.flash = wallpaper_dashboard;
-    return f;
-}
+Fundo bloqueioPadrao() { return wallpaper(1); }
+Fundo areaDeTrabalhoPadrao() { return wallpaper(0); }
 
 void instalarPadroes() {
     // Desde 2026-12-20 os wallpapers padrão são lidos da flash: as cópias antigas do cartão
@@ -128,11 +118,50 @@ void aplicarGradiente(const Fundo& f, int y, int w, int h, uint16_t* buf) {
     }
 }
 
+// As placas da barra e do dock (área de trabalho).
+void aplicarMesa(const Fundo& f, int x, int y, int w, int h, uint16_t* buf) {
+    constexpr int OPACO = 77;  // 30%, em 1/256
+    // Quanto cobre cada pixel do canto de raio 4 (o resto do quadro é inteiro).
+    static const uint8_t CANTO[4][4] = {{0, 15, 53, 74}, {15, 74, 77, 77}, {53, 77, 77, 77}, {74, 77, 77, 77}};
+    for (int l = 0; l < h; l++) {
+        const int yy = y + l;
+        const bool barra = yy < f.barraAltura;
+        const int dy = yy - DOCK_Y;
+        if (!barra && (!f.dockL || dy < 0 || dy >= DOCK_ALTURA)) continue;
+        const int alvo = (barra ? f.barraClara : f.dockClaro) ? 1 : 0;
+        const int cl = dy < DOCK_ALTURA / 2 ? dy : DOCK_ALTURA - 1 - dy;
+        uint16_t* p = buf + (size_t)l * w;
+        for (int i = 0; i < w; i++) {
+            int k = OPACO;
+            if (!barra) {
+                const int dx = x + i - f.dockX;
+                if (dx < 0 || dx >= f.dockL) continue;
+                const int cc = dx < f.dockL / 2 ? dx : f.dockL - 1 - dx;
+                if (cl < 4 && cc < 4) k = CANTO[cl][cc];
+            }
+            const uint16_t v = (uint16_t)(p[i] << 8 | p[i] >> 8);
+            int r = v >> 11, g = (v >> 5) & 63, b = v & 31;
+            r += ((alvo * 31 - r) * k) / 256;
+            g += ((alvo * 63 - g) * k) / 256;
+            b += ((alvo * 31 - b) * k) / 256;
+            const uint16_t n = (uint16_t)(r << 11 | g << 5 | b);
+            p[i] = (uint16_t)(n << 8 | n >> 8);
+        }
+    }
+}
+
 void lerSemGradiente(const Fundo& f, int x, int y, int w, int h, uint16_t* destino);
+
+// O gradiente ou as placas mudam alguma coisa entre estas linhas?
+bool temEfeito(const Fundo& f, int y, int h) {
+    return (f.gradiente && y + h > inicioGradiente(f)) ||
+           (f.barraAltura && (y < f.barraAltura || (f.dockL && y + h > DOCK_Y && y < DOCK_Y + DOCK_ALTURA)));
+}
 
 void ler(const Fundo& f, int x, int y, int w, int h, uint16_t* destino) {
     lerSemGradiente(f, x, y, w, h, destino);
     if (f.gradiente && y + h > inicioGradiente(f)) aplicarGradiente(f, y, w, h, destino);
+    if (f.barraAltura) aplicarMesa(f, x, y, w, h, destino);
 }
 
 void lerSemGradiente(const Fundo& f, int x, int y, int w, int h, uint16_t* destino) {
@@ -154,11 +183,11 @@ void lerSemGradiente(const Fundo& f, int x, int y, int w, int h, uint16_t* desti
 void restaurar(const Fundo& f, int x, int y, int w, int h) {
     if (!limitar(x, y, w, h)) return;
     auto& t = hal::tela();
-    const bool comGradiente = f.gradiente && y + h > inicioGradiente(f);
-    if (f.solido && !comGradiente) { t.fillRect(x, y, w, h, f.corSolida); return; }
+    const bool comEfeito = temEfeito(f, y, h);
+    if (f.solido && !comEfeito) { t.fillRect(x, y, w, h, f.corSolida); return; }
 
     File arq = f.solido ? File() : abrirRaw(f);
-    if (!arq && f.flash && !comGradiente) {
+    if (!arq && f.flash && !comEfeito) {
         // Direto da flash, linha a linha: não precisa de buffer.
         t.startWrite();
         for (int l = 0; l < h; l++) {
@@ -184,5 +213,33 @@ void restaurar(const Fundo& f, int x, int y, int w, int h) {
 }
 
 void desenhar(const Fundo& f) { restaurar(f, 0, 0, LARGURA, ALTURA); }
+
+namespace {
+// A faixa de y0 a y1 é clara? (a luminância média, medida em 1 de cada 3 linhas)
+bool faixaClara(const Fundo& f, int y0, int y1) {
+    float lin[64];
+    for (int i = 0; i < 64; i++) {
+        const float v = i / 63.0f;
+        lin[i] = v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f);
+    }
+    uint16_t linha[LARGURA];
+    float soma = 0;
+    int n = 0;
+    for (int y = y0; y < y1; y += 3) {
+        lerSemGradiente(f, 0, y, LARGURA, 1, linha);
+        for (int x = 0; x < LARGURA; x += 2, n++) {
+            const uint16_t v = (uint16_t)(linha[x] << 8 | linha[x] >> 8);
+            soma += 0.2126f * lin[(v >> 11) * 63 / 31] + 0.7152f * lin[(v >> 5) & 63] + 0.0722f * lin[(v & 31) * 63 / 31];
+        }
+    }
+    return soma / n > 0.245f;  // a partir daí o #333333 contrasta mais que o branco
+}
+}  // namespace
+
+void medirMesa(Fundo& f, int barraAltura) {
+    f.barraAltura = barraAltura;
+    f.barraClara = faixaClara(f, 0, barraAltura);
+    f.dockClaro = faixaClara(f, 85, DOCK_Y + DOCK_ALTURA);  // o nome do app em foco e o dock
+}
 
 }  // namespace fundo

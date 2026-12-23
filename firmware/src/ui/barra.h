@@ -1,14 +1,17 @@
 #pragma once
-// Barra superior (CLAUDE.md, seção 5; layout novo de 2026-12-19): faixa de 240x15 na cor da
-// barra (padrão #008EB5) com, da esquerda para a direita, o botão do Launcher, os apps
-// abertos, o Fn e o Aa, a caixa de status (notificação, atualização, volume, Wi-Fi), a bateria
-// e a hora. Os itens que recebem foco (área de trabalho, Tab) ganham um contorno de 1 px.
+// Barra superior (CLAUDE.md, seção 5, "Visual novo"; 2026-12-22). Da esquerda para a direita:
+// o "a" do Launcher, os apps abertos (o da frente com um traço verde embaixo), o Fn, o Aa, a
+// notificação e a atualização (só quando ativos) e a hora, que abre o Status. Na área de
+// trabalho ela é uma placa sobre a foto e mostra a bateria; numa janela tem a cor de destaque
+// e, no fim, o Minimizar e o Fechar. Os itens em foco ganham um contorno de 1 px.
 
 #include <stdint.h>
 
+struct Fundo;
+
 namespace barra {
 
-enum class Item : uint8_t { Nenhum, Launcher, App, Notificacao, Atualizacao, Volume, Wifi, Minimizar, Fechar };
+enum class Item : uint8_t { Nenhum, Launcher, App, Notificacao, Atualizacao, Hora, Minimizar, Fechar };
 
 struct Foco {
     Item item = Item::Nenhum;
@@ -18,6 +21,9 @@ struct Foco {
 // Desenha a barra inteira (relê a lista de apps abertos).
 void desenhar();
 
+// Branco ou preto: a cor dos textos e ícones sobre uma barra desta cor.
+uint16_t corDoTexto(uint16_t corBarra);
+
 // Redesenha se algo mudou (minuto, bateria, Fn, Caps, Wi-Fi...). Chamar no loop das telas.
 void atualizar();
 
@@ -25,10 +31,20 @@ void atualizar();
 void definirFoco(Foco f);
 Foco foco();
 
-// Janela de pastas (2026-12-20): Minimizar e Fechar no fim da barra, depois da hora (a
-// bateria e a hora vão 32 px para a esquerda). O foco neles vem por definirFoco.
-void definirJanela(bool sim);
+// Uma janela está aberta: Minimizar e Fechar no fim da barra, depois da hora. O foco neles vem
+// por definirFoco. textoDaConta: a barra cresce com o tamanho do texto (só as telas que contam
+// com isso; as outras têm a barra fixa de 15 px).
+void definirJanela(bool sim, bool textoDaConta = false);
 bool emJanela();
+
+// Área de trabalho: a barra vira uma placa sobre esta foto (medida por fundo::medirMesa).
+// nullptr = a barra na cor de destaque. Guarda uma cópia.
+void definirMesa(const Fundo* f);
+
+int altura();  // 15, 17 ou 19
+
+// O desenho da bateria (24x10, com o pino em x - 2) direto na tela, para o Status.
+void bateriaEm(int x, int y, uint16_t cor, uint16_t fundo);
 
 // O app que está na tela agora (com a bolinha embaixo), ou nullptr na área de trabalho.
 void definirAppNaTela(const char* id);
@@ -38,13 +54,14 @@ const char* appNaTela();  // "" na área de trabalho
 int quantidadeAbertos();
 const char* aberto(int i);
 
-// Caixa de status: a bolinha verde (notificação nova) e o ícone de download (atualização
+// A bolinha verde (notificação nova) e o ícone de download (atualização
 // do sistema, 9.11) ainda não têm quem os ligue; por enquanto só o shell ("barra notif on").
 void definirNotificacao(bool sim);
 void definirAtualizacao(bool sim);
 
-// Itens visíveis da caixa de status, da esquerda para a direita. Devolve quantos.
-constexpr int MAX_STATUS = 4;
-int itensStatus(Item* out, int max);
+// O que recebe foco na barra, da esquerda para a direita, sem o Minimizar e o Fechar: Launcher,
+// apps abertos, notificação, atualização e hora. Devolve quantos.
+constexpr int MAX_ITENS = 10;
+int itens(Foco* out);
 
 }  // namespace barra

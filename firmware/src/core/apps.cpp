@@ -168,6 +168,22 @@ const App& app(int i) {
 
 const char* nome(int i) { return app(i).nome[idioma::indice()]; }
 
+int casa(int i, const char* texto) {
+    int melhor = 0;
+    bool comeco = true;
+    for (const unsigned char* p = (const unsigned char*)nome(i); *p;) {
+        const unsigned char *a = p, *b = (const unsigned char*)texto;
+        char cb;
+        while ((cb = proximo(b)) && proximo(a) == cb) {}
+        if (!cb) {
+            if (comeco) return 2;
+            melhor = 1;
+        }
+        comeco = proximo(p) == ' ';
+    }
+    return melhor;
+}
+
 bool nativo(const char* id) {
     for (const App& a : NATIVOS)
         if (!strcmp(a.id, id)) return true;

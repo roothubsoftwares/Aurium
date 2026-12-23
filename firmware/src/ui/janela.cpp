@@ -1,3 +1,4 @@
+#include "cores.h"
 #include "janela.h"
 
 #include <ArduinoJson.h>
@@ -41,10 +42,10 @@ const char* L(const char* pt, const char* en, const char* es) {
 }
 
 bool escuro() { return config::conta().temaEscuro; }
-uint16_t corFundo() { return escuro() ? 0x3186 : 0xFFFF; }
-uint16_t corTexto() { return escuro() ? 0xE73C : 0x3186; }
-uint16_t corValor() { return escuro() ? 0xA514 : 0x83EF; }
-uint16_t corLinha() { return escuro() ? 0x7BEF : 0x9CD3; }
+uint16_t corFundo() { return cor::tema(escuro()).fundo; }
+uint16_t corTexto() { return cor::tema(escuro()).texto; }
+uint16_t corValor() { return cor::tema(escuro()).apagado; }
+uint16_t corLinha() { return cor::tema(escuro()).linha; }
 uint16_t corVermelho() { return escuro() ? 0xFBEF : 0xB800; }
 uint16_t corVerde() { return escuro() ? 0xAF55 : 0x3666; }
 
@@ -126,7 +127,7 @@ void telaProgresso(const char* nome, const char* msg) {
     char b[64];
     cortar(Fonte::M12, nome, b, sizeof(b), 220);
     texto::desenhar(Fundo::cor(corFundo()), Fonte::M12, b, 120, 52, corTexto(), Alinha::Centro);
-    hal::tela().fillRoundRect(30, 76, 180, 8, 4, escuro() ? 0x528A : 0xE73C);
+    hal::tela().fillRoundRect(30, 76, 180, 8, 4, cor::tema(escuro()).trilho);
     texto::desenhar(Fundo::cor(corFundo()), Fonte::R12, msg, 120, 92, corValor(), Alinha::Centro);
     g_larguraFeita = -1;
 }

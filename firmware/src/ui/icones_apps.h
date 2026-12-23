@@ -15,6 +15,8 @@ const uint8_t* grande(const char* id);
 const uint8_t* pequeno(const char* id);
 const uint8_t* lista(const char* id);  // 20 px, para a lista de apps do menu do Launcher
 
+const uint8_t* dock(const char* id, bool foco);  // o do dock (16 px) e o em foco (20 px); só dos apps nativos
+
 // Os apps mudaram (instalou, removeu, trocou de disco): relê os ícones.
 void esquecer();
 

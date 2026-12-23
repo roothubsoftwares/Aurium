@@ -1,8 +1,10 @@
 #include "tela_boot.h"
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include "../hal/hal.h"
 #include "cores.h"
+#include "icone_alfa.h"
 #include "../recursos/gerado/recursos.h"
 
 namespace tela_boot {
@@ -20,14 +22,15 @@ constexpr int PONTO_X[PONTOS] = {107, 116, 125, 134};
 uint32_t g_inicio = 0;
 uint32_t g_ultimoPasso = 0;
 int g_passo = 0;
+bool g_escuro = false;  // o modo da última conta usada
 
 void desenharPontos() {
     auto& t = hal::tela();
     t.startWrite();
-    // Um ponto azul anda para a direita a cada passo; do último volta ao primeiro.
+    // O ponto na cor padrão anda para a direita a cada passo; do último volta ao primeiro.
     for (int i = 0; i < PONTOS; i++)
         t.fillCircle(PONTO_X[i], PONTO_Y, PONTO_R,
-                     i == g_passo % PONTOS ? cor::CARREGA_ATIVO : cor::CARREGA_PONTO);
+                     i == g_passo % PONTOS ? cor::DESTAQUE : cor::tema(g_escuro).trilho);
     t.endWrite();
 }
 
@@ -48,12 +51,26 @@ void mostrar() {
     g_inicio = millis();
     g_ultimoPasso = g_inicio;
     g_passo = 0;
+    Preferences n;
+    n.begin("boot", false);
+    g_escuro = n.getBool("escuro", false);
+    n.end();
+    const uint16_t f = cor::tema(g_escuro).fundo;
     auto& t = hal::tela();
     t.startWrite();
-    t.fillScreen(cor::CARREGA_FUNDO);
-    t.pushImage(LOGO_X, LOGO_Y, LOGO_W, LOGO_H, (const lgfx::swap565_t*)logo_boot);
+    t.fillScreen(f);
+    icone_alfa::mascara(logo_boot, LOGO_W, LOGO_H, LOGO_X, LOGO_Y, cor::DESTAQUE, f);
     t.endWrite();
     desenharPontos();
+}
+
+void lembrarModo(bool escuro) {
+    if (escuro == g_escuro) return;
+    g_escuro = escuro;
+    Preferences n;
+    n.begin("boot", false);
+    n.putBool("escuro", escuro);
+    n.end();
 }
 
 void animar() {

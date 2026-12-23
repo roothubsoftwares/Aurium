@@ -7,6 +7,7 @@
 #include "drives.h"
 #include "../hal/hal.h"
 #include "../ui/popup.h"
+#include "../ui/tela_boot.h"
 #include "apps.h"
 #include "fusos.h"
 #include "sistema.h"
@@ -118,6 +119,8 @@ void salvar() {
 const char* idConta() { return g_idConta; }
 Aparelho& aparelho() { return g_aparelho; }
 
+bool fixoNaArea(const char* id) { return !strcmp(id, "meu_m5") || !strcmp(id, "lixeira"); }
+
 Conta lerConta(const char* id) {
     Conta c;
     c.idioma = g_aparelho.idioma;
@@ -134,15 +137,23 @@ Conta lerConta(const char* id) {
     // "barra_cor" (2026-12-19): a chave antiga "cor_barra" guardava o branco de antes como
     // padrão; ela é ignorada para todas as contas começarem na cor padrão nova.
     c.corBarra = doc["barra_cor"] | c.corBarra;
-    if (doc["area_trabalho"].is<JsonArrayConst>()) {
-        c.nArea = 0;
-        for (const char* id : doc["area_trabalho"].as<JsonArrayConst>()) {
-            if (!id || c.nArea >= Conta::MAX_AREA) continue;
-            strlcpy(c.area[c.nArea++], id, sizeof(c.area[0]));
-        }
+    // Antes de 2026-12-22 a cor padrão (#008EB5) era gravada como se fosse uma escolha.
+    if (!doc["cor_escolhida"].is<bool>() && c.corBarra == cor::rgb(0x008EB5)) c.corBarra = cor::DESTAQUE;
+    // "dock" (2026-12-22). Uma conta de antes tem a grade antiga em "area_trabalho": começa
+    // com os apps padrão do dock, mais os que ela tinha posto lá, até caber.
+    const bool temDock = doc["dock"].is<JsonArrayConst>();
+    if (temDock) c.nArea = 0;
+    for (const char* a : doc[temDock ? "dock" : "area_trabalho"].as<JsonArrayConst>()) {
+        if (!a || fixoNaArea(a) || c.nArea >= Conta::MAX_AREA) continue;
+        bool ja = false;
+        for (int i = 0; i < c.nArea; i++) ja |= !strcmp(c.area[i], a);
+        if (!ja) strlcpy(c.area[c.nArea++], a, sizeof(c.area[0]));
     }
     c.bordaGrossa = doc["borda_grossa"] | c.bordaGrossa;
-    c.tamanhoTexto = doc["tamanho_texto"] | c.tamanhoTexto;
+    // "texto" (2026-12-22): a chave antiga "tamanho_texto" guardava o Médio sem nenhuma tela usar.
+    c.tamanhoTexto = doc["texto"] | c.tamanhoTexto;
+    if (c.tamanhoTexto > 2) c.tamanhoTexto = 0;
+    c.pastasEmLista = doc["pastas_em_lista"] | c.pastasEmLista;
     return c;
 }
 
@@ -155,11 +166,13 @@ void gravarConta(const char* id, const Conta& c) {
     doc["porcentagem_bateria"] = c.porcentagem;
     doc["fundo_area"] = c.fundoArea;
     doc["fundo_bloqueio"] = c.fundoBloqueio;
-    doc["barra_cor"] = c.corBarra;
-    JsonArray area = doc["area_trabalho"].to<JsonArray>();
+    // A cor padrão não é gravada: quem não escolheu uma acompanha cor::DESTAQUE se ela mudar.
+    if (c.corBarra != cor::DESTAQUE) { doc["barra_cor"] = c.corBarra; doc["cor_escolhida"] = true; }
+    JsonArray area = doc["dock"].to<JsonArray>();
     for (int i = 0; i < c.nArea; i++) area.add(c.area[i]);
     doc["borda_grossa"] = c.bordaGrossa;
-    doc["tamanho_texto"] = c.tamanhoTexto;
+    doc["texto"] = c.tamanhoTexto;
+    doc["pastas_em_lista"] = c.pastasEmLista;
     if (!gravarJson(caminho, doc)) Serial.printf("[config] falha ao gravar %s\n", caminho);
 }
 
@@ -169,6 +182,7 @@ void entrarNaConta(const char* id) {
     if (!id) g_conta.idioma = g_aparelho.idioma;
     aplicarIdioma(g_conta.idioma);
     popup::temaEscuro(g_conta.temaEscuro);
+    if (g_idConta[0]) tela_boot::lembrarModo(g_conta.temaEscuro);
 }
 
 Conta& conta() { return g_conta; }
@@ -181,11 +195,11 @@ int casaNaArea(const char* id) {
 }
 }  // namespace
 
-bool naArea(const char* id) { return casaNaArea(id) >= 0; }
+bool naArea(const char* id) { return fixoNaArea(id) || casaNaArea(id) >= 0; }
 
 bool porNaArea(const char* id) {
     if (naArea(id)) return true;
-    if (g_conta.nArea >= Conta::MAX_AREA || g_conta.nArea >= CASAS_AREA) return false;
+    if (g_conta.nArea >= Conta::MAX_AREA) return false;
     strlcpy(g_conta.area[g_conta.nArea++], id, sizeof(g_conta.area[0]));
     salvarConta();
     return true;
@@ -204,6 +218,7 @@ void salvarConta() {
     gravarConta(g_idConta, g_conta);
     aplicarIdioma(g_conta.idioma);
     popup::temaEscuro(g_conta.temaEscuro);
+    if (g_idConta[0]) tela_boot::lembrarModo(g_conta.temaEscuro);
 }
 
 }  // namespace config

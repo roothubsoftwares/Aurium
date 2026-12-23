@@ -38,33 +38,10 @@ constexpr uint16_t AMARELO_CLARO = 0xFD2A, AMARELO_ESCURO = 0xFED7;  // #F9A454 
 constexpr uint16_t VERMELHO_CLARO = 0xB800, VERMELHO_ESCURO = 0xFBEF;  // #BA0000 / #FF7D7D
 constexpr uint16_t VERDE_CLARO = 0x3666, VERDE_ESCURO = 0xAF55;  // #33CC33 / #ADEBAD
 
-uint16_t corCaixa() { return g_escuro ? 0x3186 : cor::BRANCO; }   // #333 / #FFF
-uint16_t corTexto() { return g_escuro ? 0xE73C : 0x3186; }        // #E6E6E6 / #333
+uint16_t corCaixa() { return cor::tema(g_escuro).fundo; }
+uint16_t corTexto() { return cor::tema(g_escuro).texto; }
 uint16_t corX() { return corTexto(); }  // [ABERTO] cor do × no tema escuro
 uint16_t vermelho() { return g_escuro ? VERMELHO_ESCURO : VERMELHO_CLARO; }
-
-// A cor no tema escuro: a mesma subida de claridade (HSL) do vermelho #BA0000 → #FF7D7D,
-// ~60% do caminho até o branco. Para cores que a conta pode trocar (o azul padrão).
-uint16_t clarear(uint16_t c) {
-    float r = (c >> 11) / 31.0f, g = ((c >> 5) & 63) / 63.0f, b = (c & 31) / 31.0f;
-    const float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b));
-    float h = 0, s = 0, l = (mx + mn) / 2;
-    const float d = mx - mn;
-    if (d > 0) {
-        s = d / (1 - fabsf(2 * l - 1));
-        if (mx == r) h = fmodf((g - b) / d, 6);
-        else if (mx == g) h = (b - r) / d + 2;
-        else h = (r - g) / d + 4;
-    }
-    l += 0.5988f * (1 - l);
-    const float C = (1 - fabsf(2 * l - 1)) * s, X = C * (1 - fabsf(fmodf(h, 2) - 1)), m = l - C / 2;
-    float rr = 0, gg = 0, bb = 0;
-    if (h < 0) h += 6;
-    if (h < 1) { rr = C; gg = X; } else if (h < 2) { rr = X; gg = C; } else if (h < 3) { gg = C; bb = X; }
-    else if (h < 4) { gg = X; bb = C; } else if (h < 5) { rr = X; bb = C; } else { rr = C; bb = X; }
-    const int R = (int)((rr + m) * 31 + 0.5f), G = (int)((gg + m) * 63 + 0.5f), B = (int)((bb + m) * 31 + 0.5f);
-    return (uint16_t)((R << 11) | (G << 5) | B);
-}
 
 // RGB565 nativo → bytes trocados (a ordem da tela, swap565).
 inline uint16_t troca(uint16_t v) { return (uint16_t)((v << 8) | (v >> 8)); }
@@ -99,7 +76,7 @@ void escurecerTela() {
     const int W = t.width(), H = t.height();
     uint16_t* buf = (uint16_t*)malloc(W * FAIXA * 2);
     if (!buf) {  // sem memória: um cinza escuro liso, como antes
-        t.fillScreen(0x3186);
+        t.fillScreen(cor::ESCURO.fundo);
         return;
     }
     for (int y = 0; y < H; y += FAIXA) {
@@ -124,7 +101,7 @@ void desenharIcone(Categoria cat) {
             desenharMascara(ICONE_X, ICONE_Y, 32, 32, pop_sucesso, g_escuro ? VERDE_ESCURO : VERDE_CLARO, f);
             break;
         case Categoria::Info:
-            desenharMascara(ICONE_X, ICONE_Y, 33, 33, pop_info, g_escuro ? clarear(seletor::cor()) : seletor::cor(), f);
+            desenharMascara(ICONE_X, ICONE_Y, 33, 33, pop_info, seletor::cor(), f);
             break;
     }
 }

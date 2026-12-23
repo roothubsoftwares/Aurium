@@ -1,0 +1,5 @@
+Mountains of the world, in folders.
+
+Enter opens a folder or a mountain. Esc goes back.
+
+This is a sample Aurium OS app: it shows the standard system window (ui.pasta).

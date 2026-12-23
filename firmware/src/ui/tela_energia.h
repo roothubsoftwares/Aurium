@@ -22,8 +22,8 @@ Escolha menuEsquerda(bool temaEscuro, bool comBloquear);
 // Só volta se a pessoa cancelou o aviso ou escolheu Bloquear ou TrocarConta (quem chamou cuida disso).
 void executar(Escolha e, const char* contaAberta);
 
-// Escurece 40% um pedaço da tela (lendo os pixels de volta pela SPI).
-void escurecerArea(int x, int y, int w, int h);
+// Escurece um pedaço da tela (lendo os pixels de volta pela SPI).
+void escurecerArea(int x, int y, int w, int h, int porcento = 40);
 
 // Fecha de verdade os apps da conta: apaga o estado suspenso deles (/usuarios/<conta>/tmp).
 void fecharProgramas(const char* conta);

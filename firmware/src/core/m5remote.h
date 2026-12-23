@@ -105,6 +105,10 @@ bool pedidoLocal(const char*& id, const char*& nome);
 void responderLocal(bool aceitar);
 void quem();  // "remote quem": imprime "aurium-remote <id> <nome>" (o PC procura o aparelho no cabo)
 
+// Modo central (core/central.h): respostas ao PC pela ligação local.
+void mandarCentral(const char* json);
+void mandarCentral(const uint8_t* dados, size_t n);
+
 // Chamado pelo sistema::tick().
 void atualizar();
 void imprimirEstado();

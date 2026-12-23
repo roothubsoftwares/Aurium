@@ -42,7 +42,14 @@ const char* nomeModelo() {
     }
 }
 
-M5GFX& tela() { return M5Cardputer.Display; }
+static LGFX_Sprite* g_desvio = nullptr;
+LovyanGFX& tela() {
+    if (g_desvio) return *g_desvio;
+    return M5Cardputer.Display;
+}
+void desviar(LGFX_Sprite* s) { g_desvio = s; }
+
+void dormirTela() { M5Cardputer.Display.sleep(); }
 
 void brilho(uint8_t valor) { M5Cardputer.Display.setBrightness(valor); }
 

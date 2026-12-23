@@ -30,6 +30,9 @@ void ordenar();
 int quantidade();
 const App& app(int i);
 const char* nome(int i);  // no idioma atual
+// O nome tem o texto (sem diferenciar maiúsculas nem acentos)? 0 = não, 1 = no meio de uma
+// palavra, 2 = no começo de uma.
+int casa(int i, const char* texto);
 bool nativo(const char* id);   // o id é de um app do sistema?
 int procurar(const char* id);  // índice na lista, ou -1
 

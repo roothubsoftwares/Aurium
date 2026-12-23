@@ -2,7 +2,7 @@
 
 Resumo do que já foi feito, medido e decidido, montado a partir de todas as conversas de desenvolvimento (17 a 19/12/2026). As regras e o desenho de cada tela estão no [`CLAUDE.md`](../CLAUDE.md); este arquivo conta **o que existe hoje** e **o que falta**.
 
-Última atualização: 2026-12-22.
+Última atualização: 2026-12-23.
 
 ## Em uma frase
 
@@ -23,7 +23,12 @@ O Aurium já liga, faz o setup completo, entra em contas com senha, tem área de
 | 21/12 | **Etapas 2 a 5 do plano de armazenamento.** Drive **C:** (LittleFS na parte `spiffs` de 1,5 MB, `core/drives`): configurações, idioma baixado e as preferências, `tmp` e `sessao` das contas saem do cartão (cópia no 1.º boot, 4 arquivos em 558 ms); **o aparelho sobe igual sem o cartão** (testado com um firmware de teste). Meu M5 e Arquivos com **Memória interna (C:)** e **Cartão SD (D:)**, Colar/Mover/Restaurar entre os dois, Armazenamento com os dois discos. **Atualização pelas partes A e B** (`core/ota`): instalar um sistema assinado do cartão, volta automática depois de 3 boots sem login, Voltar para a versão anterior. **Apps em Lua no C: ou no D:**, com Mover nas Configurações. `tools/aurium_enviar.py` manda arquivos grandes pela serial com repetição. **Terminal** no aparelho (Opt + T), com a fonte Ubuntu Mono, comandos estilo Linux e os aliases do Windows; o shell foi separado em `core/shell` para a serial e o Terminal usarem os mesmos comandos. **Bateria** com o tempo na bateria, o gráfico da carga, a previsão de quando acaba e o Consumo da bateria (partes e apps, estimado pelo tempo de cada parte; `core/bateria`, no C:). Avisos da Saúde da bateria (20% e 80%) como pop-up por cima da tela, uma vez por cruzamento; falta a notificação. **Aurium Remote:** o app se minimiza quando começa um acesso (no M5 e no PC) e o M5 pode ser só o teclado e o mouse do PC, com o desenho do que está apertado e a qualidade da conexão (medido pelo servidor: ~300 a 360 ms de ida e volta). |
 | 22/12 | **Volume:** no menu do Launcher, Volume e Brilho abriam o item errado das Configurações (índices fixos, trocados quando a Bateria entrou no menu); agora usam nomes conferidos na compilação. Som virou **Volume**. Ícone de volume na barra, à esquerda do Wi-Fi. O Wi-Fi/Bluetooth saiu do menu do Launcher. |
 | 22/12 | **Atalhos novos** (um filtro só, `ui/navegar`), barra inteira com ← / → dentro dos apps, **Ctrl + C, X, V, Z, Y, A** nas caixas de texto, pastas e Terminal, **print da tela** (Opt + Espaço, 0,3 s) e **registro de uso** no C: (`core/registro`, até ~96 KB, sai como `.csv` em Configurações → Sistema). Pilha principal de 10 para **12 KB** (a ajuda com o bloqueio por cima deixava 2,7 KB). Corrigido: no Terminal, `cat` e `cp` diziam "não existe" para qualquer arquivo. Para testar pela serial: `tecla <combinação>`, `arq-ler` (baixa um print), `registro [n]` e `travar [laco]`. **Trocar de conta** no painel de energia (compilado; falta testar no aparelho). |
+| 22/12 | **Central no PC (estilo iTunes):** o Aurium Remote do Windows ganhou Início, Loja de apps e Atualização antes do Acesso remoto. No aparelho, o modo central (`core/central`), pela ligação local do Remote (cabo ou rede), com Sim num pop-up para instalar. Medido: ler o aparelho leva ~0,3 s pelo cabo e ~0,45 s pela rede. Testado: leitura pelos dois caminhos, chave errada, sem conta aberta, arquivo do sistema alterado e sem assinatura. **Falta testar com a conta aberta:** instalar um app e atualizar o sistema. |
 | 22/12 | **Projetos do UIFlow2 (MicroPython) no aparelho:** prova de conceito (`poc/micropython/`) e, aprovada, a entrada no firmware (`app/py/`, `lib/mpy/`). Um app com `main.py` abre numa janela com Minimizar e Fechar. Testado no clássico, com Wi-Fi ligado. Uso e limites em `docs/apps-uiflow.md`. O **Instalador** abre o `.py` copiado do site e o transforma em app (C: ou cartão). |
+| 22/12 | **Visual novo (Aurium Mountain), gravado e testado no clássico pela serial (teclas simuladas e prints), falta a aprovação do mantenedor:** barra superior nova, dock no lugar da grade, painel de Status, janela padrão em blocos ou lista (`ui/pasta`), três estilos de texto em três tamanhos (`ui/estilo`), pilha de janelas, 6 papéis de parede de montanha no lugar dos antigos, e `ui.pasta` na API dos apps em Lua (`exemplos/pasta`: pico de 24 KB). Conferidos os três tamanhos de texto, foto clara e escura, o Status por cima de um app e a volta do app de baixo. Não testados: ligar e desligar o Wi-Fi e o Remote pelo Status. Firmware: 2,98 MB dos 3,34 MB da partição. Discos com os nomes **/int** e **/sd**. |
+| 22/12 | **Animações e busca no Lançador:** o Status entra pela direita e o Lançador desce da barra, 0,5 s para abrir e para fechar (`ui/gaveta`). Medido: 88 a 96 quadros em 0,5 s; com um app em Lua aberto, 125 KB livres com o Status na tela. Caixa Pesquisar acima de Apps, filtrando pelo nome. Testado no clássico pela serial. |
+| 22/12 | **Padrão de lista e ícones novos:** uma linha só (`ui/linha.h`: ícone de 12 px, Roboto 12, 16 px entre linhas) no Lançador, energia, Configurações e menu das pastas; ícones do sistema redesenhados com poucas cores (`tools/desenhar_icones.py`), inclusive Instalador, Gerenciador de tarefas e Gravador, que não tinham. Gravado e testado no clássico pela serial (prints, tema claro e parte do escuro). Fundos escolhidos e aplicados: claro `#F7F7F7`, escuro `#292D32`, com as cores dos temas num lugar só (`ui/cores.h`). Cor padrão nova: `#379DF1` (`cor::DESTAQUE`), na barra, nos destaques e na logo; ajustada sozinha ao modo claro e ao escuro. Lançador (4 itens, 22 px entre eles) e Status refeitos com menos coisas. |
+| 23/12 | **Instalação refeita**, do logo à atualização: ícones coloridos novos, pontos de progresso, escolha do modo claro ou escuro e da cor, e a pergunta Manter arquivos ou Apagar tudo quando há dados de antes. **Recuperação** com duas opções (só o sistema, ou apagar tudo). **Fotos das contas:** 5 animais de montanha. Corrigido: a limpeza total passava dos 5 s do vigia e o aparelho reiniciava no meio. Também corrigido: com a memória interna vazia, a pasta `/system/lang` não era criada e o pacote de idioma não seria instalado (falta conferir o download num aparelho recém-apagado, com Wi-Fi). **Até 30 contas** (eram 10): testado com 30 contas com senha e nomes longos: 326 de 630 entradas da NVS em uso, entrar numa conta custa ~40 ms a mais, e o C: não cresce com contas sem nada guardado. Excluir uma conta agora apaga também os Documentos dela no C: (antes ficavam). As contas do formato antigo são convertidas no boot (não testado: o aparelho já estava vazio). Testado no clássico pela serial: instalação completa sem Wi-Fi no modo escuro, a tela de atualização com o download, as duas recuperações e as duas respostas do Restaurar. |
 
 ## O que já funciona no aparelho
 
@@ -38,7 +43,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - Comandos de teste sem apagar nada: `previa idioma|wifi|nome|senha|fuso|aparelho|atualizacao`, `popup <categoria>`, `barra notif|update on|off`, `data`, `fabrica sim`.
 
 **Contas e bloqueio**
-- Até 10 contas na NVS, senha opcional em PBKDF2-SHA256 com sal, **20.000 repetições** desde 2026-12-20 (medido: 946 ms para conferir; antes 4.096 em 372 ms). O PBKDF2 foi reescrito com os estados do HMAC calculados uma vez (`pbkdf2Rapido` em `core/contas.cpp`, 2 vezes mais rápido que o do mbedtls e com o mesmo resultado). Hashes antigos são refeitos no próximo login certo (testado: 194 ms no login antigo, 946 ms depois).
+- Até 30 contas na NVS, senha opcional em PBKDF2-SHA256 com sal, **20.000 repetições** desde 2026-12-20 (medido: 946 ms para conferir; antes 4.096 em 372 ms). O PBKDF2 foi reescrito com os estados do HMAC calculados uma vez (`pbkdf2Rapido` em `core/contas.cpp`, 2 vezes mais rápido que o do mbedtls e com o mesmo resultado). Hashes antigos são refeitos no próximo login certo (testado: 194 ms no login antigo, 946 ms depois).
 - Escolha de conta, tela de senha, bloqueio pós-login (hora 40 px, data, `--°C`, ▲), apagar a tela e bloquear por inatividade.
 - Menu de energia: Trocar de conta, **Dormir** (G0 acorda, a hora continua) e Desligar.
 
@@ -50,7 +55,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - Pop-up do sistema com 6 categorias, fundo escurecido de verdade (a tela devolve os pixels pela SPI), ícones dos SVGs, texto longo com ▼/▲ e atalhos sublinhados.
 - Barra superior nova: cor `#008EB5`, Launcher, apps abertos, caixa de status (notificação, download, Wi-Fi), bateria colorida com a porcentagem dentro, hora.
 - Área de trabalho em grade 4×2 (ícones de 36 px) com o "+" à parte, gradiente embaixo, Tab entre ícones e barra. Grade de todos os apps 3×3 com o ⏻.
-- Configurações: Wi-Fi, Personalizar, Data e hora, Idioma, Acessibilidade, Som, Tela e bloqueio, Armazenamento, Sistema (com Recuperação em 4 passos) e Usuários. Tudo é gravado na hora.
+- Configurações: Wi-Fi, Personalizar, Data e hora, Idioma, Acessibilidade, Som, Tela e bloqueio, Armazenamento, Sistema (com Recuperação: só o sistema, ou apagar tudo) e Usuários. Tudo é gravado na hora.
 - Português, inglês e espanhol embutidos; pacotes de idioma do SD (`/system/lang/<código>.json`) aparecem no fim da lista (teste: francês).
 
 **Apps em Lua**
@@ -70,7 +75,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - ID de 9 dígitos por instalação, servidor em Cloudflare Workers (`aurium-remote.roothubsoftwares.workers.dev`), ligação `wss://` só com as raízes gravadas no firmware.
 - PC acessando o Cardputer: tela em faixas que mudaram, teclas do PC entram na matriz do teclado; todo pedido passa por um pop-up de Decisão no aparelho.
 - Cardputer acessando o PC: tela do PC em JPEG 240×135, mouse e teclado pelo teclado do M5, zoom de 1x a 8x.
-- O programa do PC e o servidor ficam no repositório separado **M5Remote** (privado); no Aurium fica só o lado do aparelho.
+- O programa do PC e o servidor ficam no repositório separado **AuriumRemote** (público desde 22/12); no Aurium fica só o lado do aparelho.
 
 - **Ajustes da Loja (21/12):** fundo do tema, nome do app na cor do texto, "Onde você quer instalar?" (C: ou D:) na Loja e no Instalador, Desinstalar embaixo do Abrir, e a tela do app em Configurações → Apps com as ações uma por linha. Visto por fotos da tela; Instalar e Desinstalar pelos botões ainda não foram testados com a conta aberta.
 - **API para jogos (0.0.7, 21/12):** `ui.quadro` (redesenha sem piscar, numa faixa de 30 linhas), `ui.pixels`, `sys.ritmo`, `sys.apertada` e `sys.tom`. O coletor de lixo do Lua ficou mais apertado (ciclo com +30%).
@@ -114,7 +119,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - PlatformIO chamado por `python -m platformio` (não está no PATH). Porta COM5. `upload_flags = --after=watchdog_reset` (o reset padrão deixava o chip no bootloader).
 - `firmware/tools/gerar_recursos.py` converte fontes, wallpapers, ícones PNG/SVG (inclusive com alfa e máscaras) em recursos dentro do firmware.
 - `firmware/tools/serial_log.py` para ler a serial; `aurium_push.py` para mandar apps.
-- Repositórios: `roothubsoftwares/Aurium` (privado; ficou público só para o teste do passo 7 em 19/12) e `roothubsoftwares/M5Remote` (privado). Push por HTTPS com o login do `gh`.
+- Repositórios: `roothubsoftwares/Aurium` (público desde 22/12; antes privado, aberto só para o teste do passo 7 em 19/12) e `roothubsoftwares/AuriumRemote` (público desde 22/12). Push por HTTPS com o login do `gh`.
 - **Loja** (21/12): `roothubsoftwares/AuriumStore`, **público**, em `D:\AuriumStore`. `ferramentas/loja.py` confere os apps, gera o `.aup` e o catálogo e assina (só com a chave de teste). Primeiro app: o `dado` (12 KB). 13 testes, com pacotes adulterados; um clone limpo gera o mesmo pacote, byte a byte. O `dado` de `exemplos/` é uma cópia: a versão da loja é a que vale.
 
 ## Lições aprendidas (bugs que já custaram tempo)
@@ -155,12 +160,12 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 
 ## Pendências e riscos abertos
 
-- **Repositório privado:** o download do francês e o ícone de atualização só funcionam com o repositório público ou com o `aurium.roothub.com.br` (falta o CNAME no DNS).
+- **Repositório público (22/12):** o download do francês e o ícone de atualização voltam a funcionar; antes, com o repositório privado, só funcionavam com o `aurium.roothub.com.br` (falta o CNAME no DNS).
 - **Aurium Remote:** falta criptografia de ponta a ponta (o servidor vê a tela e as teclas) e passar a ligação por `rede::conferirDestino`; trocar o `workers.dev` pelo domínio próprio.
 - **Segurança física:** decidido em 20/12 não usar criptografia da flash nem Secure Boot (queimam eFuses); o que protege as senhas é o PBKDF2 lento.
 - **Precisa ser visto na tela** (feito em 21/12 sem olhar): Meu M5 com os dois discos, Colar entre C: e D:, Armazenamento com ← / →, Aurium Update com "Instalar do cartão SD" e "Voltar para a…", e a linha Armazenamento do app com "(C:)"/"(D:)" e o Mover.
 - **Chaves de verdade** da assinatura (duas, em pendrives, com frase-senha): falta a aprovação do mantenedor; hoje só a de teste está no firmware.
-- **Licenças:** preencher titular, ano e foro em `docs/licenca/`; `img/perfil.png` (marca-d'água do Dreamstime) saiu: as fotos das contas agora são 10 desenhos do DiceBear (Lorelei CC0 e Bottts, créditos em `tools/gerar_avatares.py`); ícones do Icons8 não podem ser redistribuídos sem licença; `device.png` parece arte oficial da M5Stack.
+- **Licenças:** preencher titular, ano e foro em `docs/licenca/`; `img/perfil.png` (marca-d'água do Dreamstime) saiu: as fotos das contas agora são os 5 animais de montanha, desenhados pelo projeto (`gerar_avatares.py`); ícones do Icons8 não podem ser redistribuídos sem licença; `device.png` parece arte oficial da M5Stack.
 - **Gadgetbridge:** confirmar play/pause, nome da música, resposta a mensagens e envio de arquivos.
 - **Hardware:** medir o consumo no Dormir, como o clássico detecta que está carregando, se o Cardputer-Adv tem relógio com bateria e se o carregador dele pode ser controlado.
 - **Memória:** medir o peso real do sistema para fixar o limite de 120–150 KB por app.

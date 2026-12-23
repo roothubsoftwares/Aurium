@@ -18,6 +18,7 @@ void tick();
 // Configurações.) A tecla que acende a tela não faz mais nada.
 
 bool telaApagada();
+bool bloqueado();  // a tela de bloqueio está aberta por cima
 
 // true quando a conta aberta deve ser bloqueada (a tela apagou). A tela de área de
 // trabalho consulta isto e volta; a tela de bloqueio chama limparBloqueio().

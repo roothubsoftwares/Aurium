@@ -21,6 +21,12 @@ struct Fundo {
     uint8_t gradAltura = 25;
     uint8_t gradMax = 51;  // escurecimento na última linha, em 1/256 (51 = 20%)
 
+    // Área de trabalho (2026-12-22): a barra e o dock são placas 30% opacas por cima da foto,
+    // pretas ou, numa foto clara, brancas (o texto fica #333333). Medidas em fundo::medirMesa.
+    uint8_t barraAltura = 0;  // 0 = sem placas
+    bool barraClara = false, dockClaro = false;
+    int16_t dockX = 0, dockL = 0;
+
     static Fundo cor(uint16_t c) {
         Fundo f;
         f.corSolida = c;
@@ -61,6 +67,11 @@ Fundo daConta(int32_t pref, bool bloqueio, const char* idConta);
 
 // Copia para o SD os wallpapers embutidos que faltarem (primeiro boot, seção 10).
 void instalarPadroes();
+
+// O dock da área de trabalho: 24 px de altura a partir de y = 105, cantos de raio 4.
+constexpr int DOCK_Y = 105, DOCK_ALTURA = 24;
+// Liga as placas da barra e do dock e mede a foto embaixo de cada uma (podem dar diferente).
+void medirMesa(Fundo& f, int barraAltura);
 
 // Desenha o fundo na tela inteira, em faixas.
 // Preferência da conta (config::COR_PADRAO = o padrão; senão, uma cor sólida RGB565).

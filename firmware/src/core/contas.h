@@ -10,7 +10,7 @@
 
 namespace contas {
 
-constexpr int MAXIMO = 10;
+constexpr int MAXIMO = 30;
 
 struct Conta {
     char id[24];      // identificador interno, sem espaço nem acento
@@ -25,12 +25,14 @@ void carregar();
 
 // Cria as pastas da conta que faltarem (no C: e no cartão).
 void criarPastas(const char* id);
+// Tira do C: as pastas vazias das outras contas (nullptr = de todas).
+void enxugar(const char* menos);
 
 int quantidade();
 const Conta& conta(int i);
 
 // Cria uma conta. A primeira é sempre administrador. senha vazia ou nullptr = sem senha.
-// Devolve o índice ou -1 (limite de 10, nome vazio ou erro de gravação).
+// Devolve o índice ou -1 (limite de MAXIMO, sem espaço na NVS, nome vazio ou erro de gravação).
 int criar(const char* nome, const char* senha, bool admin);
 
 bool apagar(int i);

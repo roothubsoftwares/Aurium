@@ -1,6 +1,6 @@
 #pragma once
-// Área de trabalho (CLAUDE.md, seção 5, "Área de trabalho (dashboard)"): barra superior,
-// carrossel de 3 ícones, a grade com todos os apps (☰), o botão ⏻ e o menu de energia.
+// Área de trabalho (CLAUDE.md, seção 5, "Visual novo"): a barra superior e o dock sobre a foto,
+// o menu do Lançador, e a pilha de janelas (ao sair de um app volta o que estava embaixo).
 
 namespace tela_area {
 

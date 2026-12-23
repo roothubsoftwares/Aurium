@@ -12,6 +12,7 @@
 #include "barra.h"
 #include "captura.h"
 #include "popup.h"
+#include "status.h"
 #include "tela_guardada.h"
 
 namespace navegar {
@@ -24,7 +25,7 @@ using teclado::Tecla;
 using teclado::Tipo;
 
 // O que abre por cima da tela atual, sem sair dela (feito no tick(), fora da tela).
-enum class Aviso : uint8_t { Nenhum, Print, Ajuda, Gerenciador, Notificacoes };
+enum class Aviso : uint8_t { Nenhum, Print, Ajuda, Status, Gerenciador, Notificacoes };
 
 bool g_liberado = false, g_tarefas = false, g_ocupado = false;
 int g_pausado = 0;
@@ -74,24 +75,11 @@ Filtro avisar(Aviso a) {
 }
 
 // --- A barra dentro das janelas ---------------------------------------------------------
-// Fila: Launcher, apps abertos, caixa de status e, no fim, o Minimizar e o Fechar da janela.
-
-int itens(barra::Foco* out) {
-    int n = 0;
-    out[n++].item = barra::Item::Launcher;
-    for (int i = 0; i < barra::quantidadeAbertos() && n < 12; i++) {
-        out[n].item = barra::Item::App;
-        out[n++].indice = i;
-    }
-    barra::Item st[barra::MAX_STATUS];
-    const int k = barra::itensStatus(st, barra::MAX_STATUS);
-    for (int i = 0; i < k && n < 16; i++) out[n++].item = st[i];
-    return n;
-}
+// Fila: os itens da barra (barra::itens) e, no fim, o Minimizar e o Fechar da janela.
 
 void focar(int pos) {
-    barra::Foco f[16];
-    const int n = itens(f);
+    barra::Foco f[barra::MAX_ITENS];
+    const int n = barra::itens(f);
     g_pos = pos < 0 ? 0 : pos >= n ? n - 1 : pos;
     barra::definirFoco(f[g_pos]);
 }
@@ -116,8 +104,7 @@ Filtro abrirItem(const barra::Foco& f) {
         }
         case barra::Item::Notificacao: barra::definirNotificacao(false); devolver(); return avisar(Aviso::Notificacoes);
         case barra::Item::Atualizacao: return pedirItem(configuracoes::ITEM_UPDATE);
-        case barra::Item::Volume: return pedirItem(configuracoes::ITEM_VOLUME);
-        case barra::Item::Wifi: return pedirItem(configuracoes::ITEM_WIFI);
+        case barra::Item::Hora: devolver(); return avisar(Aviso::Status);
         default: return Filtro::Engolir;
     }
 }
@@ -151,9 +138,9 @@ Filtro filtroBarra(Evento& ev) {
         focar(esquerda ? 99 : 0);
         return Filtro::Engolir;
     }
-    barra::Foco f[16];
-    const int n = itens(f);
-    if (g_pos >= n) g_pos = n - 1;  // o Wi-Fi caiu com o foco nele
+    barra::Foco f[barra::MAX_ITENS];
+    const int n = barra::itens(f);
+    if (g_pos >= n) g_pos = n - 1;  // um item sumiu com o foco nele
     switch (t) {
         case Tecla::Esquerda: focar(g_pos - 1); return Filtro::Engolir;
         case Tecla::Tab:
@@ -258,6 +245,8 @@ void pausar(bool sim) {
     if (sim) { tomar(); g_aviso = Aviso::Nenhum; }
 }
 
+void irParaArea() { pedir(Destino::Area); }
+
 bool pendente() { return g_pedido.destino != Destino::Nenhum; }
 
 Destino destino() { return g_pedido.destino; }
@@ -306,6 +295,12 @@ void verificar() {
             if (i >= 0 && apps::app(i).lua) ajuda::doApp(id, apps::nome(i));
             else ajuda::doSistema();
             tela_guardada::restaurar("sistema");
+        }
+    } else if (a == Aviso::Status) {
+        if (tela_guardada::guardar("sistema")) {
+            const status::Saida s = status::abrir();
+            tela_guardada::restaurar("sistema");
+            if (s == status::Saida::Wifi) pedirItem(configuracoes::ITEM_WIFI);
         }
     } else {
         porCima(a == Aviso::Gerenciador ? L("Gerenciador de tarefas", "Task manager", "Administrador de tareas")

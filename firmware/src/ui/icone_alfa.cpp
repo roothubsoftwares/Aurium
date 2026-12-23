@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include "icone_alfa.h"
 
+#include <Arduino.h>
 #include <M5GFX.h>
 #include "../hal/hal.h"
 
@@ -21,9 +22,9 @@ inline uint16_t troca(uint16_t v) { return (uint16_t)(v << 8 | v >> 8); }
 
 void desenhar(const uint8_t* d, int x, int y, const Fundo& f) {
     const int w = d[0], h = d[1];
-    if (w > 40) return;  // ícones de até 40 px (os de img/Icon/ passaram a 36 em 2026-12-20)
+    if (w > 64) return;
     auto& t = hal::tela();
-    // O fundo atrás do ícone inteiro numa leitura só (até 40 x 40 x 2 = 3,2 KB): antes era
+    // O fundo atrás do ícone inteiro numa leitura só (36 x 36 x 2 = 2,6 KB): antes era
     // uma leitura por linha, e cada uma abria o .raw do wallpaper no SD de novo (2026-12-20:
     // a área de trabalho abria o arquivo mais de 300 vezes e os ícones apareciam devagar).
     uint16_t* bloco = (uint16_t*)malloc((size_t)w * h * 2);
@@ -39,7 +40,7 @@ void desenhar(const uint8_t* d, int x, int y, const Fundo& f) {
         return;
     }
     // Sem RAM para o bloco: linha a linha, como antes.
-    uint16_t linha[40];
+    uint16_t linha[64];
     for (int l = 0; l < h; l++) {
         fundo::ler(f, x, y + l, w, 1, linha);  // big-endian
         const uint8_t* p = d + 4 + (size_t)l * w * 3;
@@ -69,7 +70,7 @@ void mascara(const uint8_t* m, int w, int h, int x, int y, uint16_t cor, uint16_
 }
 
 void mascara(const uint8_t* m, int w, int h, int x, int y, uint16_t cor, const Fundo& f) {
-    if (w > 40) return;
+    if (w > 64) return;
     auto& t = hal::tela();
     // O fundo numa leitura só, como no desenhar acima.
     uint16_t* bloco = (uint16_t*)malloc((size_t)w * h * 2);
@@ -80,7 +81,7 @@ void mascara(const uint8_t* m, int w, int h, int x, int y, uint16_t cor, const F
         free(bloco);
         return;
     }
-    uint16_t linha[40];
+    uint16_t linha[64];
     for (int l = 0; l < h; l++) {
         fundo::ler(f, x, y + l, w, 1, linha);  // big-endian
         for (int c = 0; c < w; c++) linha[c] = troca(misturar(troca(linha[c]), cor, m[l * w + c]));
@@ -92,6 +93,53 @@ void mascara(LGFX_Sprite& s, const uint8_t* m, int w, int h, int x, int y, uint1
     for (int l = 0; l < h; l++)
         for (int c = 0; c < w; c++)
             if (m[l * w + c]) s.drawPixel(x + c, y + l, misturar(fundo, cor, m[l * w + c]));
+}
+
+void sobre(LGFX_Sprite& s, const uint8_t* d, int x, int y) {
+    const int w = d[0], h = d[1];
+    const uint8_t* p = d + 4;
+    for (int l = 0; l < h; l++)
+        for (int c = 0; c < w; c++, p += 3)
+            if (p[2]) s.drawPixel(x + c, y + l, misturar((uint16_t)s.readPixel(x + c, y + l), (uint16_t)(p[0] << 8 | p[1]), p[2]));
+}
+
+void silhueta(LGFX_Sprite& s, const uint8_t* d, int x, int y, uint16_t cor) {
+    const uint8_t* p = d + 4;
+    for (int l = 0; l < d[1]; l++)
+        for (int c = 0; c < d[0]; c++, p += 3)
+            if (p[2]) s.drawPixel(x + c, y + l, misturar((uint16_t)s.readPixel(x + c, y + l), cor, p[2]));
+}
+
+void mascaraSobre(LGFX_Sprite& s, const uint8_t* m, int w, int h, int x, int y, uint16_t cor) {
+    for (int l = 0; l < h; l++)
+        for (int c = 0; c < w; c++)
+            if (m[l * w + c]) s.drawPixel(x + c, y + l, misturar((uint16_t)s.readPixel(x + c, y + l), cor, m[l * w + c]));
+}
+
+uint8_t* reduzir(const uint8_t* d, int lado) {
+    const int w = d[0], h = d[1], maior = w > h ? w : h;
+    const int nw = maior ? (w * lado + maior / 2) / maior : 0, nh = maior ? (h * lado + maior / 2) / maior : 0;
+    uint8_t* o = nw && nh ? (uint8_t*)malloc(4 + (size_t)nw * nh * 3) : nullptr;
+    if (!o) return nullptr;
+    o[0] = nw; o[1] = nh; o[2] = o[3] = 0;
+    uint8_t* q = o + 4;
+    // Média da área, pesada pelo alfa e por quanto de cada pixel cai dentro (em 1/16).
+    for (int y = 0; y < nh; y++)
+        for (int x = 0; x < nw; x++, q += 3) {
+            const int x0 = x * w * 16 / nw, x1 = (x + 1) * w * 16 / nw, y0 = y * h * 16 / nh, y1 = (y + 1) * h * 16 / nh;
+            uint32_t r = 0, g = 0, b = 0, a = 0, area = 0;
+            for (int py = y0 / 16; py * 16 < y1 && py < h; py++)
+                for (int px = x0 / 16; px * 16 < x1 && px < w; px++) {
+                    const int cx = min(x1, px * 16 + 16) - max(x0, px * 16), cy = min(y1, py * 16 + 16) - max(y0, py * 16);
+                    const uint8_t* p = d + 4 + (size_t)(py * w + px) * 3;
+                    const uint16_t c = (uint16_t)(p[0] << 8 | p[1]);
+                    const uint32_t k = cx * cy, ka = k * p[2];
+                    r += (c >> 11) * ka; g += ((c >> 5) & 63) * ka; b += (c & 31) * ka; a += ka; area += k;
+                }
+            const uint16_t c = a ? (uint16_t)((r / a) << 11 | (g / a) << 5 | (b / a)) : 0;
+            q[0] = c >> 8; q[1] = c & 255; q[2] = area ? a / area : 0;
+        }
+    return o;
 }
 
 }  // namespace icone_alfa

@@ -1,3 +1,4 @@
+#include "cores.h"
 #include "app_remote.h"
 
 #include <Arduino.h>
@@ -37,11 +38,10 @@ const char* L(const char* pt, const char* en, const char* es) {
 }
 
 // Cores das Configurações (seção 9), pelo tema da conta.
-constexpr uint16_t AZUL = 0x0476;
 bool escuro() { return config::conta().temaEscuro; }
-uint16_t corFundo() { return escuro() ? 0x3186 : 0xE73C; }
-uint16_t corTexto() { return escuro() ? 0xE73C : 0x3186; }
-uint16_t corValor() { return escuro() ? 0xA514 : 0x83EF; }
+uint16_t corFundo() { return cor::tema(escuro()).fundo; }
+uint16_t corTexto() { return cor::tema(escuro()).texto; }
+uint16_t corValor() { return cor::tema(escuro()).apagado; }
 
 constexpr int X = 10;
 constexpr int Y_TITULO = 20, Y_ROTULO = 44, Y_ID = 58, Y_STATUS = 88, Y_ITEM = 110;
@@ -91,7 +91,7 @@ void desenharTudo() {
     texto::desenhar(f, Fonte::R12, L("Seu ID", "Your ID", "Tu ID"), X, Y_ROTULO, corValor());
     char idf[12];
     m5remote::idFormatado(idf);
-    texto::desenhar(f, Fonte::R22, idf, X, Y_ID, AZUL);
+    texto::desenhar(f, Fonte::R22, idf, X, Y_ID, seletor::cor());
     g_status = {};
     g_item = {};
     desenharDinamico();

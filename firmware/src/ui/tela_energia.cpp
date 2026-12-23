@@ -15,6 +15,7 @@
 #include "fundo.h"
 #include "icone_alfa.h"
 #include "popup.h"
+#include "linha.h"
 #include "seletor.h"
 #include "navegar.h"
 #include "../core/registro.h"
@@ -28,14 +29,15 @@ using teclado::Tecla;
 using texto::Fonte;
 
 // Painel (protótipo de 2026-12-20): x 136 a 239, a tela de trás escurecida 40%.
-constexpr int PAINEL_X = 136, ICONE_X = 150, TEXTO_X = 164, ITEM_Y0 = 6, PASSO = 19;
+constexpr int PAINEL_X = 136, ITEM_Y0 = 10;
 // Tela de desligar: fundo #333333, letreiro e mensagem em #999999.
 constexpr uint16_t COR_FUNDO = 0x3186, COR_TEXTO = 0x9CD3;
 constexpr int LETREIRO_Y = 59, MSG_Y = 116;
 
 inline uint16_t troca(uint16_t v) { return (uint16_t)(v << 8 | v >> 8); }
 
-void escurecer(int x, int y, int w, int h) {
+void escurecer(int x, int y, int w, int h, int porcento = 40) {
+    const int fica = 100 - porcento;
     auto& t = hal::tela();
     constexpr int FAIXA = 8;
     uint16_t* buf = (uint16_t*)malloc(w * FAIXA * 2);
@@ -45,7 +47,7 @@ void escurecer(int x, int y, int w, int h) {
         t.readRect(x, yy, w, hh, buf);  // swap565
         for (int i = 0; i < w * hh; i++) {
             const uint16_t v = troca(buf[i]);
-            const uint16_t r = ((v >> 11) * 3) / 5, g = (((v >> 5) & 63) * 3) / 5, b = ((v & 31) * 3) / 5;
+            const uint16_t r = (v >> 11) * fica / 100, g = ((v >> 5) & 63) * fica / 100, b = (v & 31) * fica / 100;
             buf[i] = troca((uint16_t)(r << 11 | g << 5 | b));
         }
         t.pushImage(x, yy, w, hh, (const lgfx::swap565_t*)buf);
@@ -125,24 +127,21 @@ namespace {
 
 Escolha painel(bool escuro, bool comBloquear, bool comTrocar, int px, int py, int pw, bool escurecerResto) {
     auto& t = hal::tela();
-    const uint16_t fundo = escuro ? 0x3186 : cor::BRANCO;
-    const uint16_t corTexto = escuro ? 0xE73C : 0x3186;
+    const uint16_t fundo = cor::tema(escuro).fundo;
+    const uint16_t corTexto = cor::tema(escuro).texto;
     if (escurecerResto) escurecer(0, 0, px, t.height());
     t.fillRect(px, py, pw, t.height() - py, fundo);
-    const int textoX = px + (TEXTO_X - PAINEL_X), iconeX = px + (ICONE_X - PAINEL_X), y0 = py + ITEM_Y0;
+    const int y0 = py + ITEM_Y0;
     const uint8_t* icones[5] = {en_desligar, en_reiniciar, en_dormir};
     Escolha itens[5] = {Escolha::Desligar, Escolha::Reiniciar, Escolha::Dormir};
     int n = 3;
     if (comBloquear) { icones[n] = en_bloquear; itens[n++] = Escolha::Bloquear; }
     if (comTrocar) { icones[n] = en_conta; itens[n++] = Escolha::TrocarConta; }
-    const Fundo f = Fundo::cor(fundo);
     int foco = 0;
     auto desenhar = [&](int i, bool emFoco) {
-        const int y = y0 + i * PASSO;
-        t.fillRect(iconeX - seletor::RECUO, y, px + pw - iconeX + seletor::RECUO, PASSO - 1, fundo);
-        icone_alfa::mascara(icones[i], 10, 10, iconeX, y + 1, corTexto, fundo);
-        texto::desenhar(f, emFoco ? Fonte::M12 : Fonte::R12, rotulo(itens[i]), textoX, y, corTexto);
-        seletor::desenhar(iconeX, y, Fonte::R12, emFoco, fundo);
+        const int y = y0 + i * linha::PASSO_MENU;
+        t.fillRect(px, y, pw, linha::PASSO, fundo);
+        linha::desenhar(icones[i], rotulo(itens[i]), px, y, emFoco, corTexto, fundo);
     };
     for (int i = 0; i < n; i++) desenhar(i, i == foco);
     Serial.println("[energia] menu");
@@ -174,14 +173,14 @@ Escolha painel(bool escuro, bool comBloquear, bool comTrocar, int px, int py, in
 Escolha menu(bool escuro, bool comBloquear, bool comTrocar) {
     // "Trocar de conta" é mais largo que o painel de antes: ele cresce para a esquerda.
     int w = 240 - PAINEL_X;
-    const int preciso = TEXTO_X - PAINEL_X + texto::largura(Fonte::M12, rotulo(Escolha::TrocarConta)) + 6;
+    const int preciso = linha::TEXTO_X + texto::largura(Fonte::M12, rotulo(Escolha::TrocarConta)) + 6;
     if (comTrocar && preciso > w) w = preciso;
     return painel(escuro, comBloquear, comTrocar, 240 - w, 0, w, true);
 }
 
 Escolha menuEsquerda(bool escuro, bool comBloquear) { return painel(escuro, comBloquear, true, 0, 15, 120, false); }
 
-void escurecerArea(int x, int y, int w, int h) { escurecer(x, y, w, h); }
+void escurecerArea(int x, int y, int w, int h, int porcento) { escurecer(x, y, w, h, porcento); }
 
 void fecharProgramas(const char* conta) {
     if (!conta || !*conta) return;
@@ -243,7 +242,7 @@ void dormir() {
         while (teclado::proximo(ev)) {}
     }
     hal::brilho(0);
-    hal::tela().sleep();
+    hal::dormirTela();
     Serial.println("[energia] sono profundo (G0 acorda)");
     Serial.flush();
     delay(50);

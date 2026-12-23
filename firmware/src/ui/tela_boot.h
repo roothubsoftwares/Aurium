@@ -12,6 +12,9 @@ void mostrar();
 // Anda a animação dos pontos (~300 ms por passo). Chamar no loop enquanto carrega.
 void animar();
 
+// O modo claro ou escuro da conta aberta: a próxima tela de carregamento já sai nele.
+void lembrarModo(bool escuro);
+
 // Mantém a tela até completar o tempo mínimo de 3 s desde mostrar(), animando.
 void esperarMinimo();
 bool minimoCumprido();  // já passaram os 3 s mínimos

@@ -172,9 +172,9 @@ void mostrar(Origem o, const char* titulo) {
     Visor v;
     v.o = o;
     const bool escuro = config::conta().temaEscuro;
-    v.fundo = escuro ? cor::ESCURO_FUNDO : cor::CLARO_FUNDO;
-    v.cor = escuro ? cor::CLARO_FUNDO : cor::ESCURO_FUNDO;
-    v.corRolagem = escuro ? 0x528A : 0xC618;
+    v.fundo = cor::tema(escuro).fundo;
+    v.cor = cor::tema(escuro).texto;
+    v.corRolagem = cor::tema(escuro).trilho;
     const uint32_t t0 = millis();
     quebrar(v);
     Serial.printf("[ajuda] %s: %d linha(s), %u bytes, quebrado em %lu ms\n", titulo, v.n, (unsigned)o.tam,

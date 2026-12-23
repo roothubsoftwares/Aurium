@@ -250,6 +250,7 @@ bool proximo(Evento& ev) {
     return false;
 }
 
+void marcarAtividade() { g_ultimaAtividade = millis(); }
 uint32_t ultimaAtividade() { return g_ultimaAtividade; }
 
 void ignorarAteSoltar() {

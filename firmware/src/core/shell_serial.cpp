@@ -49,7 +49,7 @@ void criarPastas(const char* caminho) {
 }
 
 void cmdArquivo(const char* cmd, const char* arg) {
-    if (!config::aparelho().modoDesenvolvedor) { Serial.println("erro: ligue o modo desenvolvedor"); return; }
+    if (!shell::liberado()) { Serial.println("erro: ligue o modo desenvolvedor"); return; }
     if (!hal::sdMontado()) { Serial.println("erro: sd nao montado"); return; }
     if (!strcmp(cmd, "arq-abrir")) {
         if (!caminhoPermitido(arg)) { Serial.println("erro: caminho fora de /apps/"); return; }
@@ -196,8 +196,8 @@ void executar(char* linha) {
     }
     const bool soSerial = !strcmp(cmd, "arq-abrir") || !strcmp(cmd, "arq-b64") || !strcmp(cmd, "arq-fechar") ||
                           !strcmp(cmd, "arq-bin") || !strcmp(cmd, "rm") || !strcmp(cmd, "remote") || !strcmp(cmd, "tecla") || !strcmp(cmd, "arq-ler") ||
-                          !strcmp(cmd, "travar");
-    if (soSerial && !config::aparelho().modoDesenvolvedor) {
+                          !strcmp(cmd, "travar") || !strcmp(cmd, "tela-ler");
+    if (soSerial && !shell::liberado()) {
         Serial.printf("%s: so com o modo desenvolvedor ligado (Configuracoes > Sistema)\n", cmd);
         return;
     }
@@ -228,6 +228,21 @@ void executar(char* linha) {
         delay(50);
         if (arg && !strcmp(arg, "laco")) for (;;) {}
         *(volatile int*)4 = 1;
+    }
+    if (!strcmp(cmd, "tela-ler")) {  // teste: a tela de agora em base64 (RGB565), mesmo sem conta
+        uint16_t px[120];
+        uint8_t t[324];
+        size_t k;
+        Serial.println("tela 240 135");
+        for (int i = 0; i < 270; i++) {
+            hal::tela().readRect(i % 2 * 120, i / 2, 120, 1, px);
+            mbedtls_base64_encode(t, sizeof(t), &k, (uint8_t*)px, sizeof(px));
+            Serial.printf(":%s\n", (char*)t);
+            esp_task_wdt_reset();
+            delay(1);
+        }
+        Serial.println("fim");
+        return;
     }
     if (!strcmp(cmd, "arq-ler")) {  // teste: um print da tela em base64 (só da pasta prints)
         if (!arg || !strstr(arg, "/prints/") || strstr(arg, "..")) { Serial.println("erro: so da pasta prints"); return; }

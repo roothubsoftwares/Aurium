@@ -11,7 +11,7 @@ namespace {
 uint32_t g_fundo = 0, g_cor = 0xFFFFFF, g_corFundo = 0;
 int g_fonte = 2, g_x = 0, g_y = 0;
 float g_tam = 1;
-M5GFX& T() { return hal::tela(); }
+LovyanGFX& T() { return hal::tela(); }
 uint32_t c(uint32_t rgb) { return lgfx::color888(rgb >> 16, rgb >> 8, rgb); }
 struct Ocupado { Ocupado() { cm_ocupado = true; } ~Ocupado() { cm_ocupado = false; } };
 

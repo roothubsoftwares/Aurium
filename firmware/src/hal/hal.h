@@ -18,7 +18,10 @@ Modelo modelo();
 const char* nomeModelo();
 
 // A tela desenha direto na GRAM do ST7789, sem framebuffer (seção 6).
-M5GFX& tela();
+LovyanGFX& tela();
+// Tudo o que se desenha vai para o sprite até desviar(nullptr) (ui/gaveta). Sem tick() no meio.
+void desviar(LGFX_Sprite* s);
+void dormirTela();
 void brilho(uint8_t valor);  // 0 a 255
 void volume(uint8_t porcento);  // 0 a 100 (9.8)
 void bip();

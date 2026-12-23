@@ -29,6 +29,8 @@ bool pendente();
 Destino destino();
 Pedido tomar();            // tira o pedido: quem chama vai cumprir
 
+void irParaArea();         // a tela em uso guarda o estado e sai, como no Minimizar
+
 void naVisaoDeTarefas(bool sim);  // lá, Opt + Tab fecha e Alt + Tab anda pelos cartões
 
 void verificar();          // no tick(): o print, a ajuda e os avisos, por cima da tela atual

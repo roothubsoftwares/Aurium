@@ -1,9 +1,12 @@
+#include "../ui/cores.h"
+#include "../ui/seletor.h"
 #include "lua_app.h"
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <M5GFX.h>
 #include <SD.h>
+#include <vector>
 #include "../core/drives.h"
 #include "esp_task_wdt.h"
 #include "../core/tarefas.h"
@@ -29,6 +32,8 @@ extern "C" {
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
 #include "../ui/barra.h"
+#include "../ui/janela.h"
+#include "../ui/pasta.h"
 #include "../ui/popup.h"
 #include "../ui/texto.h"
 
@@ -67,9 +72,27 @@ bool g_python = false;      // o app aberto é em Python
 bool g_digitando = false;  // ui.digitar(true): ; . , / escrevem em vez de serem setas
 
 bool escuro() { return config::conta().temaEscuro; }
-uint16_t corFundo() { return escuro() ? 0x3186 : 0xE73C; }
-uint16_t corTexto() { return escuro() ? 0xE73C : 0x3186; }
-uint16_t corSecundaria() { return escuro() ? 0xA514 : 0x83EF; }
+
+// ui.pasta{}: a janela padrão do sistema aberta pelo app (ui/pasta.h). Os itens são copiados
+// da tabela na chamada; os nomes continuam no Lua, presos por 'nomes'.
+struct ItemPasta { const char* nome; pasta::Icone icone; bool marcado; };
+struct Pasta {
+    bool aberta = false;
+    pasta::Janela j;
+    std::vector<ItemPasta> itens;
+    char titulo[96] = "", vazio[64] = "";
+    int opcoes = LUA_NOREF, nomes = LUA_NOREF;  // no registro do Lua
+} g_pasta;
+
+uint16_t corFundo() { return g_pasta.aberta ? janela::corFundo() : cor::tema(escuro()).fundo; }
+
+// O app não desenha na barra nem, com a janela aberta, no cabeçalho dela.
+void recortar() {
+    const int y = g_pasta.aberta ? pasta::conteudoY(g_pasta.j) : TOPO;
+    hal::tela().setClipRect(0, y, LARGURA, TOPO + ALTURA - y);
+}
+uint16_t corTexto() { return cor::tema(escuro()).texto; }
+uint16_t corSecundaria() { return cor::tema(escuro()).apagado; }
 
 // ==========================================================================================
 // Memória: alocador com limite (seção 6). Conta só o que o Lua do app aloca.
@@ -412,7 +435,7 @@ int ui_popup(lua_State* l) {
     // Sem framebuffer: limpa a área e pede ao app para redesenhar (seção 5, "Pop-up").
     barra::desenhar();
     hal::tela().fillRect(0, TOPO, LARGURA, ALTURA, corFundo());
-    hal::tela().setClipRect(0, TOPO, LARGURA, ALTURA);
+    recortar();
     g_redesenhar = true;
     lua_pushstring(l, e == popup::Escolha::Sim ? "sim" : e == popup::Escolha::Nao ? "nao"
                       : e == popup::Escolha::Cancelar ? "cancelar" : "ok");
@@ -422,6 +445,130 @@ int ui_popup(lua_State* l) {
 // ==========================================================================================
 // API: sys
 // ==========================================================================================
+
+void esquecerPasta() {
+    g_pasta.aberta = false;
+    g_pasta.j = pasta::Janela();
+    std::vector<ItemPasta>().swap(g_pasta.itens);
+    g_pasta.titulo[0] = 0;
+    g_pasta.opcoes = g_pasta.nomes = LUA_NOREF;
+}
+
+// O campo da tabela no topo da pilha é uma função?
+bool temFuncao(lua_State* l, const char* campo) {
+    lua_getfield(l, 1, campo);
+    const bool f = lua_isfunction(l, -1);
+    lua_pop(l, 1);
+    return f;
+}
+
+// ui.pasta{titulo=, itens={"nome" | {nome=, icone=, marcado=}}, modo="blocos"|"lista", foco=, vazio=,
+//          ao_abrir=f(i, item), ao_voltar=f(), ao_menu=f(i, item), ao_buscar=f()}
+// ui.pasta{titulo=, desenhar=f(x, y, w, h)}: a mesma janela, com o conteúdo desenhado pelo app.
+// ui.pasta(): fecha a janela.
+int ui_pasta(lua_State* l) {
+    if (g_noQuadro) return luaL_error(l, "ui.pasta dentro do ui.quadro");
+    constexpr int MAX_ITENS = 1000;
+    const bool abrir = !lua_isnoneornil(l, 1);
+    if (abrir) {
+        luaL_checktype(l, 1, LUA_TTABLE);
+        lua_settop(l, 1);
+        lua_getfield(l, 1, "titulo");
+        const char* tit = luaL_optstring(l, -1, g_nome);
+        // Chamar de novo com o mesmo título atualiza a janela: o foco e o modo ficam.
+        const bool mesma = g_pasta.aberta && !strncmp(tit, g_pasta.titulo, sizeof(g_pasta.titulo) - 1);
+        pasta::Janela j;
+        j.livre = temFuncao(l, "desenhar");
+        j.botaoModo = !j.livre;
+        j.botaoBuscar = !j.livre && temFuncao(l, "ao_buscar");
+        j.botaoMais = !j.livre && temFuncao(l, "ao_menu");
+        if (mesma) { j.lista = g_pasta.j.lista; j.foco = g_pasta.j.foco; j.topo = g_pasta.j.topo; j.zona = g_pasta.j.zona; }
+        else {
+            lua_getfield(l, 1, "modo");
+            j.lista = lua_isstring(l, -1) && !strcmp(lua_tostring(l, -1), "lista");
+            lua_pop(l, 1);
+        }
+        lua_getfield(l, 1, "foco");
+        if (lua_isinteger(l, -1)) j.foco = lua_tointeger(l, -1) - 1;
+        lua_pop(l, 1);
+        lua_getfield(l, 1, "vazio");
+        const char* vazio = luaL_optstring(l, -1, janela::L("Pasta vazia", "Empty folder", "Carpeta vacía"));
+        lua_getfield(l, 1, "itens");
+        if (!lua_isnil(l, -1)) luaL_checktype(l, -1, LUA_TTABLE);
+        const int itens = lua_gettop(l);
+        const int n = lua_istable(l, itens) ? (int)lua_rawlen(l, itens) : 0;
+        if (n > MAX_ITENS) return luaL_error(l, "ui.pasta: no maximo %d itens", MAX_ITENS);
+        lua_createtable(l, n, 0);
+        const int nomes = itens + 1;
+        g_pasta.aberta = false;  // daqui em diante um erro deixa o app sem janela
+        g_pasta.itens.clear();
+        g_pasta.itens.reserve(n);
+        for (int i = 1; i <= n; i++) {
+            ItemPasta it{"", pasta::Icone::Arquivo, false};
+            lua_rawgeti(l, itens, i);
+            if (lua_istable(l, -1)) {
+                lua_getfield(l, -1, "icone");
+                const char* ic = luaL_optstring(l, -1, "arquivo");
+                it.icone = !strcmp(ic, "pasta") ? pasta::Icone::Pasta : !strcmp(ic, "pasta_vazia") ? pasta::Icone::PastaVazia
+                         : !strcmp(ic, "texto") ? pasta::Icone::Texto : !strcmp(ic, "disco") ? pasta::Icone::Disco
+                                                : pasta::Icone::Arquivo;
+                lua_getfield(l, -2, "marcado");
+                it.marcado = lua_toboolean(l, -1);
+                j.marcando |= !lua_isnil(l, -1);
+                lua_getfield(l, -3, "nome");
+            } else {
+                lua_pushvalue(l, -1);
+            }
+            it.nome = lua_tostring(l, -1);
+            if (!it.nome) return luaL_error(l, "ui.pasta: o item %d nao tem nome", i);
+            lua_rawseti(l, nomes, i);
+            g_pasta.itens.push_back(it);
+            lua_settop(l, nomes);
+        }
+        j.n = n;
+        j.vazio = g_pasta.vazio;
+        j.nome = [](int i) { return g_pasta.itens[i].nome; };
+        j.icone = [](int i, int lado) { return pasta::icone(g_pasta.itens[i].icone, lado); };
+        j.marcado = [](int i) { return g_pasta.itens[i].marcado; };
+        strlcpy(g_pasta.titulo, tit, sizeof(g_pasta.titulo));
+        strlcpy(g_pasta.vazio, vazio, sizeof(g_pasta.vazio));
+        luaL_unref(l, LUA_REGISTRYINDEX, g_pasta.nomes);
+        g_pasta.nomes = luaL_ref(l, LUA_REGISTRYINDEX);
+        luaL_unref(l, LUA_REGISTRYINDEX, g_pasta.opcoes);
+        lua_pushvalue(l, 1);
+        g_pasta.opcoes = luaL_ref(l, LUA_REGISTRYINDEX);
+        g_pasta.j = j;
+        g_pasta.aberta = true;
+    } else {
+        luaL_unref(l, LUA_REGISTRYINDEX, g_pasta.nomes);
+        luaL_unref(l, LUA_REGISTRYINDEX, g_pasta.opcoes);
+        esquecerPasta();
+    }
+    barra::definirFoco({});
+    barra::definirJanela(true, abrir);  // com a janela, a barra segue o tamanho do texto
+    if (abrir) pasta::ajustar(g_pasta.j);
+    lua_getglobal(l, "ui");  // o fundo da janela não é o dos apps
+    if (lua_istable(l, -1)) {
+        lua_getfield(l, -1, "cores");
+        if (lua_istable(l, -1)) { lua_pushinteger(l, corFundo()); lua_setfield(l, -2, "fundo"); }
+    }
+    recortar();
+    g_redesenhar = true;
+    return 0;
+}
+
+// ui.pasta_foco([i]) -> o item em foco (1 = o primeiro) ou nil; com i, muda o foco.
+int ui_pasta_foco(lua_State* l) {
+    pasta::Janela& j = g_pasta.j;
+    if (!g_pasta.aberta || !j.n) { lua_pushnil(l); return 1; }
+    if (!lua_isnoneornil(l, 1)) {
+        j.foco = luaL_checkinteger(l, 1) - 1;
+        pasta::ajustar(j);
+        g_redesenhar = true;
+    }
+    lua_pushinteger(l, j.foco + 1);
+    return 1;
+}
 
 int ui_digitar(lua_State* l) { g_digitando = lua_toboolean(l, 1); return 0; }
 
@@ -625,6 +772,7 @@ void montarAmbiente() {
         {"altura_texto", ui_altura_texto}, {"retangulo", ui_retangulo}, {"circulo", ui_circulo},
         {"linha", ui_linha}, {"triangulo", ui_triangulo}, {"cor", ui_cor}, {"popup", ui_popup},
         {"digitar", ui_digitar}, {"pixels", ui_pixels}, {"quadro", ui_quadro},
+        {"pasta", ui_pasta}, {"pasta_foco", ui_pasta_foco},
         {nullptr, nullptr}};
     luaL_newlib(L, UI);
     lua_pushinteger(L, LARGURA); lua_setfield(L, -2, "LARGURA");
@@ -633,7 +781,7 @@ void montarAmbiente() {
     lua_pushinteger(L, corFundo()); lua_setfield(L, -2, "fundo");
     lua_pushinteger(L, corTexto()); lua_setfield(L, -2, "texto");
     lua_pushinteger(L, corSecundaria()); lua_setfield(L, -2, "secundario");
-    lua_pushinteger(L, 0x0476); lua_setfield(L, -2, "destaque");
+    lua_pushinteger(L, seletor::cor()); lua_setfield(L, -2, "destaque");
     lua_pushinteger(L, 0xFFFF); lua_setfield(L, -2, "branco");
     lua_pushinteger(L, 0x0000); lua_setfield(L, -2, "preto");
     lua_setfield(L, -2, "cores");
@@ -680,6 +828,18 @@ void carregarTextos() {
 enum class Res { Ok, NaoExiste, Erro, Memoria };
 char g_erro[160] = "";
 
+// Roda a função que está na pilha, com 'nargs' argumentos (e 'nret' resultados).
+Res rodar(int nargs, int nret) {
+    g_inicioCb = millis();
+    recortar();
+    int st = lua_pcall(L, nargs, nret, 0);
+    hal::tela().clearClipRect();
+    if (st == LUA_OK) return Res::Ok;
+    strlcpy(g_erro, lua_tostring(L, -1) ? lua_tostring(L, -1) : "?", sizeof(g_erro));
+    lua_pop(L, 1);
+    return st == LUA_ERRMEM ? Res::Memoria : Res::Erro;
+}
+
 // Chama a função global 'nome' com 'nargs' argumentos já na pilha (e 'nret' resultados).
 Res chamar(const char* nome, int nargs = 0, int nret = 0) {
     lua_getglobal(L, nome);
@@ -688,14 +848,41 @@ Res chamar(const char* nome, int nargs = 0, int nret = 0) {
         return Res::NaoExiste;
     }
     lua_insert(L, -1 - nargs);
-    g_inicioCb = millis();
-    hal::tela().setClipRect(0, TOPO, LARGURA, ALTURA);  // o app não desenha na barra
-    int st = lua_pcall(L, nargs, nret, 0);
-    hal::tela().clearClipRect();
-    if (st == LUA_OK) return Res::Ok;
-    strlcpy(g_erro, lua_tostring(L, -1) ? lua_tostring(L, -1) : "?", sizeof(g_erro));
-    lua_pop(L, 1);
-    return st == LUA_ERRMEM ? Res::Memoria : Res::Erro;
+    return rodar(nargs, nret);
+}
+
+// Uma função da tabela do ui.pasta: ao_abrir, ao_voltar... Com 'item', passa o número e o item.
+Res chamarPasta(const char* campo, bool item = false) {
+    lua_rawgeti(L, LUA_REGISTRYINDEX, g_pasta.opcoes);
+    lua_pushstring(L, campo);
+    lua_rawget(L, -2);
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 2); return Res::NaoExiste; }
+    lua_remove(L, -2);
+    if (!item || !g_pasta.j.n) return rodar(0, 0);
+    lua_pushinteger(L, g_pasta.j.foco + 1);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, g_pasta.opcoes);
+    lua_pushstring(L, "itens");
+    lua_rawget(L, -2);
+    lua_remove(L, -2);
+    if (lua_istable(L, -1)) { lua_rawgeti(L, -1, g_pasta.j.foco + 1); lua_remove(L, -2); }
+    return rodar(2, 0);
+}
+
+// A tela do app: a janela, se houver, ou o on_draw().
+Res redesenhar() {
+    if (!g_pasta.aberta) {
+        const Res r = chamar("on_draw");
+        return r == Res::NaoExiste ? Res::Ok : r;
+    }
+    pasta::desenhar(g_pasta.j, g_pasta.titulo);
+    if (!g_pasta.j.livre) return Res::Ok;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, g_pasta.opcoes);
+    lua_pushstring(L, "desenhar");
+    lua_rawget(L, -2);
+    lua_remove(L, -2);
+    const int y = pasta::conteudoY(g_pasta.j) - TOPO;
+    for (int v : {0, y, LARGURA, ALTURA - y}) lua_pushinteger(L, v);
+    return rodar(4, 0);
 }
 
 void telaInicial() {
@@ -1184,7 +1371,7 @@ Saida executar(const char* id, int conta) {
     free(codigo);
     Res r = Res::Ok;
     if (st == LUA_OK) {
-        hal::tela().setClipRect(0, TOPO, LARGURA, ALTURA);
+        recortar();
         st = lua_pcall(L, 0, 0, 0);
         hal::tela().clearClipRect();
     }
@@ -1198,7 +1385,7 @@ Saida executar(const char* id, int conta) {
     lua_gc(L, LUA_GCCOLLECT, 0);
     registrar("aberto: %u KB de %u KB", (unsigned)(g_usado / 1024), (unsigned)LIMITE_KB);
 
-    barra::definirJanela(true);
+    barra::definirJanela(true, g_pasta.aberta);
     telaInicial();
     // Volta da suspensão (com o estado) ou começa do zero.
     if (r == Res::Ok) {
@@ -1219,8 +1406,8 @@ Saida executar(const char* id, int conta) {
         }
         if (r == Res::NaoExiste) r = Res::Ok;
         if (r == Res::Ok) {
-            r = chamar("on_draw");
-            if (r == Res::NaoExiste) r = Res::Ok;
+            g_redesenhar = false;
+            r = redesenhar();
         }
     }
 
@@ -1244,6 +1431,25 @@ Saida executar(const char* id, int conta) {
                 else if (c == 'q') { fechar(); saida = Saida::Fechou; acabou = true; }
                 continue;
             }
+            if (g_pasta.aberta && !g_pasta.j.livre && !g_digitando) {
+                // A janela anda sozinha; o app só recebe o que ela não usa.
+                pasta::Acao a = pasta::Acao::Nada;
+                if (ev.tipo == teclado::Tipo::MenuOpcoes) a = pasta::Acao::Menu;
+                else if (ev.tipo == teclado::Tipo::Tecla && !ev.ctrl)
+                    a = pasta::tecla(g_pasta.j, ev.ehEsc() ? Tecla::Esc : teclaDe(ev));
+                if (a == pasta::Acao::Minimizar) { suspender(); saida = Saida::Suspendeu; acabou = true; continue; }
+                if (a == pasta::Acao::Fechar) { fechar(); saida = Saida::Fechou; acabou = true; continue; }
+                const bool abre = a == pasta::Acao::Abrir || a == pasta::Acao::Entrar;
+                const char* f = abre ? "ao_abrir" : a == pasta::Acao::Menu ? "ao_menu"
+                              : a == pasta::Acao::Buscar ? "ao_buscar"
+                              : a == pasta::Acao::Voltar || a == pasta::Acao::Subir ? "ao_voltar" : nullptr;
+                if (a == pasta::Acao::Usou || a == pasta::Acao::Modo) continue;
+                if (f) {
+                    r = chamarPasta(f, abre || a == pasta::Acao::Menu);
+                    if (r != Res::NaoExiste) { if (g_redesenhar) break; continue; }
+                    r = Res::Ok;
+                }
+            }
             empurrarTecla(ev);
             r = chamar("on_key", 1, 1);
             bool usou = false;
@@ -1262,8 +1468,7 @@ Saida executar(const char* id, int conta) {
         }
         if (r == Res::Ok && g_redesenhar) {
             g_redesenhar = false;
-            r = chamar("on_draw");
-            if (r == Res::NaoExiste) r = Res::Ok;
+            r = redesenhar();
         }
         if (r == Res::Ok && g_pedirFechar) { fechar(); saida = Saida::Fechou; break; }
     }
@@ -1281,6 +1486,7 @@ Saida executar(const char* id, int conta) {
     }
 
     hal::tela().clearClipRect();
+    esquecerPasta();
     lua_close(L);
     L = nullptr;
     delete g_faixa;

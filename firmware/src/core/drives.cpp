@@ -160,6 +160,7 @@ bool copiarPasta(fs::FS& fo, const char* origem, fs::FS& fd, const char* destino
 }
 
 bool apagarPasta(fs::FS& fs, const char* caminho) {
+    esp_task_wdt_reset();  // uma pasta grande passa dos 5 s do vigia
     File d = fs.open(caminho);
     if (!d) return false;
     if (!d.isDirectory()) { d.close(); return fs.remove(caminho); }
@@ -232,8 +233,12 @@ void migrarDoCartao() {
 
 bool formatarC() {
     if (!g_c) return false;
+    // Apagar a parte inteira leva mais que os 5 s do vigia, e não há como avisá-lo no meio.
+    const bool vigiado = esp_task_wdt_delete(nullptr) == ESP_OK;
+    const uint32_t t0 = millis();
     const bool ok = LittleFS.format();
-    Serial.printf("[drives] C: formatado: %s\n", ok ? "ok" : "FALHOU");
+    if (vigiado) esp_task_wdt_add(nullptr);
+    Serial.printf("[drives] C: formatado: %s (%lu ms)\n", ok ? "ok" : "FALHOU", millis() - t0);
     return ok;
 }
 

@@ -1,6 +1,4 @@
-// Fotos padrão das contas. Desenhos do DiceBear (https://www.dicebear.com/):
-// "Lorelei" de Lisa Wischofsky (CC0 1.0) e "Bottts" de Pablo Stanley (free for personal and
-// commercial use). Créditos só no código: a pessoa que usa o aparelho não vê.
+// Fotos padrão das contas (tools/gerar_avatares.py).
 #include "avatar.h"
 
 #include <stddef.h>

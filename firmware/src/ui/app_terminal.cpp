@@ -173,27 +173,28 @@ private:
 Escritor g_out;
 
 // --- Caminhos -----------------------------------------------------------------------------
-// No Terminal: "/" tem os dois discos, "/c" (memória interna) e "/d" (cartão). Na janela de
+// No Terminal: "/" tem os dois discos, "/int" (memória interna) e "/sd" (cartão). Na janela de
 // pastas (app_pastas::caminhos), o cartão é "/..." e a memória interna "/.c/...".
 constexpr size_t TAM_CAM = 160;
 char g_cwd[TAM_CAM] = "/";
 char g_home[TAM_CAM] = "/";
 
 void janelaParaVirtual(const char* j, char* out, size_t tam) {
-    if (!strncmp(j, "/.c", 3) && (j[3] == 0 || j[3] == '/')) snprintf(out, tam, "/c%s", j + 3);
-    else snprintf(out, tam, "/d%s", strcmp(j, "/") ? j : "");
+    if (!strncmp(j, "/.c", 3) && (j[3] == 0 || j[3] == '/')) snprintf(out, tam, "/int%s", j + 3);
+    else snprintf(out, tam, "/sd%s", strcmp(j, "/") ? j : "");
 }
 
 // "" = a raiz do Terminal (os dois discos). false = fora dos discos.
 bool paraJanela(const char* v, char* out, size_t tam) {
     if (!strcmp(v, "/")) { out[0] = 0; return true; }
-    if (v[0] != '/' || (v[1] != 'c' && v[1] != 'd') || (v[2] && v[2] != '/')) return false;
-    if (v[1] == 'c') snprintf(out, tam, "/.c%s", v + 2);
-    else snprintf(out, tam, "%s", v[2] ? v + 2 : "/");
+    if (!strncmp(v, "/int", 4) && (!v[4] || v[4] == '/')) snprintf(out, tam, "/.c%s", v + 4);
+    else if (!strncmp(v, "/sd", 3) && (!v[3] || v[3] == '/')) snprintf(out, tam, "%s", v[3] ? v + 3 : "/");
+    else return false;
     return true;
 }
 
-// Junta o argumento ao diretório atual e resolve ".", ".." e "~". Aceita "C:\..." e "D:/...".
+// Junta o argumento ao diretório atual e resolve ".", ".." e "~". "C:\..." e "D:/..."
+// (os nomes antigos) ainda levam ao disco certo.
 bool resolver(const char* arg, char* out, size_t tam) {
     char tmp[TAM_CAM * 2];
     if (!arg || !*arg) arg = "~";
@@ -203,7 +204,7 @@ bool resolver(const char* arg, char* out, size_t tam) {
         if (*p == '\\') *p = '/';
     if (a[0] == '~') snprintf(tmp, sizeof(tmp), "%s/%s", g_home, a + 1);
     else if ((a[0] == 'c' || a[0] == 'C' || a[0] == 'd' || a[0] == 'D') && a[1] == ':')
-        snprintf(tmp, sizeof(tmp), "/%c/%s", tolower(a[0]), a + 2);
+        snprintf(tmp, sizeof(tmp), "/%s/%s", tolower(a[0]) == 'c' ? "int" : "sd", a + 2);
     else if (a[0] == '/') strlcpy(tmp, a, sizeof(tmp));
     else snprintf(tmp, sizeof(tmp), "%s/%s", g_cwd, a);
     // Monta de novo, parte por parte.
@@ -456,8 +457,8 @@ int lerPasta(const char* v, Item* it, int max) {
     if (!paraJanela(v, j, sizeof(j))) return -1;
     if (!j[0]) {  // a raiz: os dois discos
         int n = 0;
-        if (drives::cMontado()) { strlcpy(it[n].nome, "c", 64); it[n].pasta = true; it[n++].tam = 0; }
-        if (hal::sdMontado()) { strlcpy(it[n].nome, "d", 64); it[n].pasta = true; it[n++].tam = 0; }
+        if (drives::cMontado()) { strlcpy(it[n].nome, "int", 64); it[n].pasta = true; it[n++].tam = 0; }
+        if (hal::sdMontado()) { strlcpy(it[n].nome, "sd", 64); it[n].pasta = true; it[n++].tam = 0; }
         return n;
     }
     File d = cam::abrir(j, FILE_READ);
@@ -771,8 +772,8 @@ void cmdLocate(int argc, char** argv) {
         else b.padrao = argv[i];
     }
     if (!b.padrao) { erro("locate", L("falta o que procurar", "no pattern", "falta qué buscar")); return; }
-    if (drives::cMontado()) procurar(b, "/c", 0);
-    if (hal::sdMontado()) procurar(b, "/d", 0);
+    if (drives::cMontado()) procurar(b, "/int", 0);
+    if (hal::sdMontado()) procurar(b, "/sd", 0);
     if (b.achados >= 40) { g_out.attr = Cinza; g_out.println(L("(mostrando os 40 primeiros)", "(first 40 shown)", "(se muestran los 40 primeros)")); g_out.attr = Branco; }
 }
 
@@ -818,7 +819,7 @@ void cmdInstall(int argc, char** argv) {
 void cmdApps() {
     for (int i = 0; i < apps::quantidade(); i++) {
         const auto& a = apps::app(i);
-        g_out.printf("%-14s %s%s\n", a.id, apps::nome(i), a.lua ? (a.noC ? " (C:)" : " (D:)") : "");
+        g_out.printf("%-14s %s%s\n", a.id, apps::nome(i), a.lua ? (a.noC ? " (int)" : " (sd)") : "");
     }
 }
 
@@ -837,18 +838,18 @@ void cmdHelp() {
     g_out.attr = Cinza;
     g_out.println(L("Windows: dir cls type copy move del ren md\n"
                     "         Get-Process Stop-Process\n"
-                    "Discos: /c (interna) e /d (cartão); ~ são\n"
-                    "os seus Documentos. Fn + ; e .: histórico;\n"
+                    "/int: memória interna. /sd: cartão.\n"
+                    "~: Documentos. Fn + ; e .: histórico;\n"
                     "Shift junto: rolar. Tab completa.",
                     "Windows: dir cls type copy move del ren md\n"
                     "         Get-Process Stop-Process\n"
-                    "Disks: /c (internal) and /d (SD card); ~ is\n"
-                    "your Documents. Fn + ; and .: history;\n"
+                    "/int: internal storage. /sd: SD card.\n"
+                    "~: Documents. Fn + ; and .: history;\n"
                     "with Shift: scroll. Tab completes.",
                     "Windows: dir cls type copy move del ren md\n"
                     "         Get-Process Stop-Process\n"
-                    "Discos: /c (interna) y /d (tarjeta); ~ son\n"
-                    "tus Documentos. Fn + ; y .: historial;\n"
+                    "/int: memoria interna. /sd: tarjeta.\n"
+                    "~: Documentos. Fn + ; y .: historial;\n"
                     "con Shift: desplazar. Tab completa."));
     g_out.attr = Branco;
 }

@@ -122,7 +122,7 @@ void seletorFoco(Estado& e, bool ligado) {
         default: return;
     }
     if (ligado) seletor::triangulo(x, cy);
-    else fundo::restaurar(e.fundo, x - seletor::RECUO, cy - 3, seletor::LARGURA, seletor::ALTURA);
+    else fundo::restaurar(e.fundo, x - seletor::RECUO, cy - seletor::ALTURA / 2, seletor::LARGURA, seletor::ALTURA);
 }
 
 void mudarFoco(Estado& e, Foco f) {

@@ -5,6 +5,7 @@
 // Redes Wi-Fi, senhas e pareamentos ficam na NVS, nunca aqui.
 // Tudo é salvo na hora (seção 9): quem muda um valor chama salvar() / salvarConta().
 
+#include "../ui/cores.h"
 #include <stdint.h>
 #include "idioma.h"
 
@@ -34,14 +35,15 @@ struct Conta {
     bool porcentagem = true;                   // 9.3: porcentagem + desenho da bateria
     int32_t fundoArea = COR_PADRAO;            // ou uma cor sólida RGB565
     int32_t fundoBloqueio = COR_PADRAO;
-    uint16_t corBarra = 0x0476;                // cor padrão #008EB5 (revisto em 2026-12-19)
+    uint16_t corBarra = cor::DESTAQUE;         // a cor padrão (ui/cores.h)
     bool bordaGrossa = false;                  // 9.7
-    uint8_t tamanhoTexto = 1;                  // 0 pequeno, 1 médio, 2 grande
-    // Apps da área de trabalho (2026-12-19), na ordem da grade (de cima para baixo, coluna
-    // por coluna). Cabem 17; a última casa é a do "+" (MoreAppDashboard).
-    static constexpr int MAX_AREA = 17;
-    char area[MAX_AREA][24] = {"meu_m5", "lixeira", "arquivos", "terminal"};
-    int nArea = 4;
+    uint8_t tamanhoTexto = 0;                  // 0 pequeno, 1 médio, 2 grande (ui/estilo.h)
+    bool pastasEmLista = false;                // a janela de pastas: blocos ou lista
+    // Apps escolhidos do dock (2026-12-22), na ordem. O Meu M5, a Lixeira e o Editar são fixos
+    // e não entram aqui.
+    static constexpr int MAX_AREA = 8;
+    char area[MAX_AREA][24] = {"configuracoes", "remote", "loja", "terminal", "editor", "arquivos"};
+    int nArea = 6;
 };
 
 // --- Aparelho ----------------------------------------------------------------------------
@@ -54,8 +56,8 @@ Aparelho& aparelho();
 void entrarNaConta(const char* idConta);
 Conta& conta();
 
-// Os apps na área de trabalho da conta aberta (cabem 8, mais o "+"). Já gravam.
-constexpr int CASAS_AREA = 8;
+// Os apps no dock da conta aberta. Já gravam.
+bool fixoNaArea(const char* id);  // Meu M5 e Lixeira: sempre lá
 bool naArea(const char* id);
 bool porNaArea(const char* id);  // falso se não cabe mais nenhum
 void tirarDaArea(const char* id);

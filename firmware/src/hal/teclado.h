@@ -69,6 +69,8 @@ bool digitando();
 
 // millis() da última vez em que alguma tecla foi apertada, segurada ou solta.
 uint32_t ultimaAtividade();
+// Conta como uso: a tela não apaga nem bloqueia (uma atualização em andamento).
+void marcarAtividade();
 
 // Descarta os eventos pendentes e ignora o teclado até todas as teclas serem soltas
 // (usado ao acordar a tela: a tecla que acorda não faz mais nada).

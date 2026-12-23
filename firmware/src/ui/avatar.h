@@ -1,6 +1,6 @@
 #pragma once
-// Fotos padrão das contas (2026-12-20): 10 desenhos de 40x40 dentro de um círculo da cor do
-// fundo deles. Origem e créditos em tools/gerar_avatares.py (não aparecem no aparelho).
+// Fotos padrão das contas (2026-12-23): 5 animais de montanha, cada um em 2 fundos, 40x40, num
+// círculo da cor do fundo. Desenhados por tools/gerar_avatares.py.
 
 namespace avatar {
 

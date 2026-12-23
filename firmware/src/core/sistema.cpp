@@ -6,6 +6,7 @@
 #include "esp_task_wdt.h"
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
+#include "central.h"
 #include "config.h"
 #include "m5remote.h"
 #include "memoria.h"
@@ -47,6 +48,7 @@ void tick() {
     shell_serial::atualizar();
     wifi::atualizar();
     m5remote::atualizar();
+    central::verificar();        // o PC (modo central) instalando um app ou o sistema
     pedido_remoto::verificar();  // um PC pedindo pelo cabo: pop-up em qualquer tela
     bateria::atualizar();
     aviso_bateria::verificar();  // 20% e 80% (9.12), por cima de qualquer tela
@@ -94,6 +96,7 @@ void tick() {
 }
 
 bool telaApagada() { return g_apagada; }
+bool bloqueado() { return g_dentro; }
 bool bloqueioPendente() { return g_bloqueio || g_saida; }
 void definirSaida(bool sim) { g_saida = sim; }
 void limparBloqueio() { g_bloqueio = false; g_troca = false; }

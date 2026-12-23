@@ -102,8 +102,8 @@ void desenharPermissoes(uint8_t permissoes, int y) {
 }
 
 const char* nomeDisco(bool noC) {
-    return noC ? L("Memória interna (C:)", "Internal storage (C:)", "Memoria interna (C:)")
-               : L("Cartão SD (D:)", "SD card (D:)", "Tarjeta SD (D:)");
+    return noC ? L("Memória interna (int)", "Internal storage (int)", "Memoria interna (int)")
+               : L("Cartão SD (sd)", "SD card (sd)", "Tarjeta SD (sd)");
 }
 
 void textoLivre(bool noC, char* out, size_t tam) {
@@ -237,16 +237,6 @@ void avisarErro(const char* titulo, aup::Resultado r, const aup::Info& a) {
     popup::mostrar(c, titulo, m);
 }
 
-// O estado suspenso da versão antiga pode não servir para a nova.
-void esquecerEstado(const char* id) {
-    char p[96];
-    for (int i = 0; i < contas::quantidade(); i++) {
-        snprintf(p, sizeof(p), "/usuarios/%s/tmp/%s", contas::conta(i).id, id);
-        if (drives::montado(p) && drives::existe(p)) arquivos::apagarRecursivo(p);
-        tarefas::remover(contas::conta(i).id, id);
-    }
-}
-
 // --- A lista de /instalar/ ---------------------------------------------------------------
 constexpr const char* PASTA = "/instalar";
 constexpr int MAX_LISTA = 16, VIS = 4, PASSO = 20, LISTA_Y = 40;
@@ -267,6 +257,16 @@ void listar() {
 }
 
 }  // namespace
+
+// O estado suspenso da versão antiga pode não servir para a nova.
+void esquecerEstado(const char* id) {
+    char p[96];
+    for (int i = 0; i < contas::quantidade(); i++) {
+        snprintf(p, sizeof(p), "/usuarios/%s/tmp/%s", contas::conta(i).id, id);
+        if (drives::montado(p) && drives::existe(p)) arquivos::apagarRecursivo(p);
+        tarefas::remover(contas::conta(i).id, id);
+    }
+}
 
 void listaPermissoes(uint8_t permissoes, char* out, size_t tam) {
     const char* const NOMES[aup::N_PERMISSOES] = {

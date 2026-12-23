@@ -15,17 +15,22 @@ struct Par {
     const uint8_t* grande;
     const uint8_t* pequeno;
     const uint8_t* lista;  // 20 px (menu do Launcher)
+    const uint8_t* dock;   // área de trabalho (16 px)
+    const uint8_t* dockFoco;  // 20 px
 };
 // A Lixeira usa o desenho cheio quando tem algo dentro (app_pastas::lixeiraCheia).
 const Par PARES[] = {
-    {"meu_m5", ic_meu_m5, ic_meu_m5_p, ic_meu_m5_20},
-    {"terminal", ic_terminal, ic_terminal_p, ic_terminal_20},
-    {"lixeira", ic_lixeira, ic_lixeira_p, ic_lixeira_20},
-    {"arquivos", ic_arquivos, ic_arquivos_p, ic_arquivos_20},
-    {"remote", ic_remote, ic_remote_p, ic_remote_20},
-    {"configuracoes", ic_config, ic_config_p, ic_config_20},
-    {"loja", ic_loja, ic_loja_p, ic_loja_20},
-    {"editor", ic_editor, ic_editor_p, ic_editor_20},
+    {"meu_m5", ic_meu_m5, ic_meu_m5_p, ic_meu_m5_20, dk_meu_m5, dk_meu_m5_f},
+    {"terminal", ic_terminal, ic_terminal_p, ic_terminal_20, dk_terminal, dk_terminal_f},
+    {"lixeira", ic_lixeira, ic_lixeira_p, ic_lixeira_20, dk_lixeira, dk_lixeira_f},
+    {"arquivos", ic_arquivos, ic_arquivos_p, ic_arquivos_20, dk_arquivos, dk_arquivos_f},
+    {"remote", ic_remote, ic_remote_p, ic_remote_20, dk_remote, dk_remote_f},
+    {"configuracoes", ic_config, ic_config_p, ic_config_20, dk_config, dk_config_f},
+    {"loja", ic_loja, ic_loja_p, ic_loja_20, dk_loja, dk_loja_f},
+    {"editor", ic_editor, ic_editor_p, ic_editor_20, dk_editor, dk_editor_f},
+    {"instalador", ic_instalador, ic_instalador_p, ic_instalador_20, dk_instalador, dk_instalador_f},
+    {"tarefas", ic_tarefas, ic_tarefas_p, ic_tarefas_20, dk_tarefas, dk_tarefas_f},
+    {"gravador", ic_gravador, ic_gravador_p, ic_gravador_20, dk_gravador, dk_gravador_f},
 };
 const Par* achar(const char* id) {
     for (const Par& p : PARES)
@@ -87,6 +92,12 @@ const uint8_t* lista(const char* id) {
     if (!strcmp(id, "lixeira") && app_pastas::lixeiraCheia()) return ic_lixeira_cheia_20;
     const Par* p = achar(id);
     return p ? p->lista : instalado(g_20, 20, id);
+}
+
+const uint8_t* dock(const char* id, bool foco) {
+    if (!strcmp(id, "lixeira") && app_pastas::lixeiraCheia()) return foco ? dk_lixeira_cheia_f : dk_lixeira_cheia;
+    const Par* p = achar(id);
+    return p ? (foco ? p->dockFoco : p->dock) : nullptr;
 }
 
 const uint8_t* pequeno(const char* id) {

@@ -16,7 +16,7 @@ permissões do manifesto e o aviso "Este app não tem manual".
 
 Por enquanto nenhum app é assinado: eles só aparecem e rodam com o **modo desenvolvedor** ligado
 (Configurações → Sistema). Para mandar um app do PC: `python firmware/tools/aurium_push.py <pasta> COM5`.
-Exemplos: `exemplos/dado` e `exemplos/teste_memoria`.
+Exemplos: `exemplos/dado`, `exemplos/pasta` (a janela padrão) e `exemplos/teste_memoria`.
 
 ## Ciclo de vida
 
@@ -58,7 +58,50 @@ Funções globais que o app pode definir (todas opcionais):
 | `ui.quadro(f)` | redesenha a área toda sem piscar, para jogos e animações. O sistema chama `f(y0, y1)` uma vez por faixa da tela; `f` desenha o quadro inteiro, e pode pular o que não toca as linhas `y0` a `y1`. Dentro dela, `ui.texto` não pinta fundo e `ui.popup` não vale (desde a 0.0.7) |
 | `ui.cor(r, g, b)` ou `ui.cor("#RRGGBB")` | cor em RGB565 |
 | `ui.popup{categoria, titulo, mensagem}` | pop-up do sistema (seção 5); devolve `"sim"`, `"nao"`, `"cancelar"` ou `"ok"`; depois dele o sistema chama `on_draw()` |
+| `ui.pasta{...}`, `ui.pasta_foco([i])` | a janela padrão do sistema: veja abaixo |
 | `ui.LARGURA`, `ui.ALTURA`, `ui.cores` | `ui.cores.fundo`, `texto`, `secundario`, `destaque`, `branco`, `preto` (do tema da conta) |
+
+### `ui.pasta`: a janela padrão do sistema
+
+É a mesma janela do Meu M5 e do Arquivos: caminho em cima, itens em blocos ou em lista, o nome do item em foco
+embaixo e a barra de rolagem. O app diz o que há dentro; o sistema desenha, anda com as setas, rola, troca entre
+blocos e lista e segue o tema e o tamanho do texto da conta.
+
+```lua
+function on_start()
+  ui.pasta {
+    titulo = "Receitas",
+    itens = {
+      { nome = "Doces", icone = "pasta" },
+      { nome = "Pão caseiro", icone = "texto" },
+      "Lista de compras",                     -- só o nome: ícone de arquivo
+    },
+    ao_abrir = function(i, item) print("abrir", i) end,
+    ao_voltar = function() sys.fechar() end,
+  }
+end
+```
+
+| Campo | O que é |
+|---|---|
+| `titulo` | o caminho, no alto (padrão: o nome do app). Use `/` entre as pastas: `"Receitas/Doces"` |
+| `itens` | lista de nomes ou de tabelas `{nome=, icone=, marcado=}`, até 1000. `icone`: `"pasta"`, `"pasta_vazia"`, `"arquivo"`, `"texto"` ou `"disco"`. Com `marcado` em algum item, todos ganham uma caixinha |
+| `modo` | como abre: `"blocos"` (padrão) ou `"lista"`. A pessoa troca no botão do alto |
+| `foco` | o item em foco ao abrir (1 é o primeiro) |
+| `vazio` | o texto quando não há itens (padrão: "Pasta vazia") |
+| `ao_abrir(i, item)` | Enter no item (na lista, também →) |
+| `ao_voltar()` | Esc ou Del (na lista, também ←) |
+| `ao_menu(i, item)` | o botão ⋮ ou segurar o Enter. O ⋮ só aparece com esta função |
+| `ao_buscar()` | o botão da lupa, que só aparece com esta função |
+| `desenhar(x, y, w, h)` | no lugar de `itens`: o app desenha o conteúdo na área livre, com as funções de sempre. Guie-se por `y` e `h`, que mudam com o tamanho do texto |
+
+- **Para mudar a janela, chame `ui.pasta` de novo.** Com o mesmo `titulo`, o foco e o modo ficam; com outro, é uma
+  pasta nova. Mudar a tabela de itens sem chamar não muda a tela.
+- `ui.pasta()` fecha a janela e volta ao `on_draw()`. Com ela aberta, o `on_draw()` não é chamado.
+- `ui.pasta_foco()` devolve o item em foco (ou `nil`); `ui.pasta_foco(i)` muda.
+- `on_key(t)` recebe só o que a janela não usa: letras e, sem `ao_voltar`, o Esc e o Del. Com `desenhar`, recebe tudo.
+- Ao voltar da suspensão, abra a janela de novo no `on_resume(estado)`; guarde o foco no `on_suspend()`.
+- Um app que usa `ui.pasta` só roda em versões que a têm: ainda não há número de versão para pôr no `aurium_min`.
 
 ## `sys`
 

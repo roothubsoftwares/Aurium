@@ -30,6 +30,9 @@ bool escolherDisco(const char* nome, uint8_t permissoes, bool& noC);
 // Desinstala para todas as contas, com as perguntas (administrador). true = saiu.
 bool desinstalar(const char* id, const char* nome);
 
+// Apaga o estado suspenso de um app em todas as contas (a versão nova pode não entender o velho).
+void esquecerEstado(const char* id);
+
 // "Internet, Bluetooth": os nomes das permissões (bit i = aup::PERMISSOES[i]).
 void listaPermissoes(uint8_t permissoes, char* out, size_t tam);
 

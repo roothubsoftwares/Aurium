@@ -97,25 +97,33 @@ const char* texto(Resultado r) {
     return "?";
 }
 
-Resultado instalar(const char* arquivo, Progresso prog) {
-    char sig[128];
-    snprintf(sig, sizeof(sig), "%s.sig", arquivo);
-    if (!SD.exists(arquivo) || !SD.exists(sig)) return Resultado::SemArquivo;
+// --- A gravação, aos pedaços ----------------------------------------------------------------
+namespace {
+struct Fluxo {
+    mbedtls_sha256_context sha;
     assinatura::Manifesto m;
-    const assinatura::Resultado ra = assinatura::conferirManifesto(sig, &m);
-    if (ra != assinatura::Resultado::Ok) {
-        Serial.printf("[ota] manifesto: %s\n", assinatura::texto(ra));
-        return Resultado::AssinaturaInvalida;
-    }
+    const esp_partition_t* destino;
+    uint32_t feito;
+    uint32_t t0;
+};
+Fluxo* g_fluxo = nullptr;
+}  // namespace
+
+void fluxoCancelar() {
+    if (!g_fluxo) return;
+    Update.abort();
+    mbedtls_sha256_free(&g_fluxo->sha);
+    delete g_fluxo;
+    g_fluxo = nullptr;
+}
+
+Resultado fluxoComecar(const assinatura::Manifesto& m) {
+    fluxoCancelar();
     if (strcmp(m.tipo, "sistema")) return Resultado::TipoErrado;
     const esp_partition_t* destino = outra();
-    if (!destino || m.tamanho > destino->size) return Resultado::Grande;
-    File f = SD.open(arquivo, FILE_READ);
-    if (!f) return Resultado::ErroLeitura;
-    if (f.size() != m.tamanho) { f.close(); return Resultado::ErroLeitura; }
+    if (!destino || !m.tamanho || m.tamanho > destino->size) return Resultado::Grande;
     Serial.printf("[ota] gravando %s %s (%u bytes, chave %s) em %s\n", m.nome, m.versao, (unsigned)m.tamanho,
                   m.chaveTeste ? "de TESTE" : "oficial", destino->label);
-    const uint32_t t0 = millis();
     g_outraValida = -1;
     // A gravação apaga a versão que estava nesta parte (a "anterior"): o registro dela sai
     // já, para "Voltar para a versão anterior" não oferecer uma imagem pela metade.
@@ -127,36 +135,35 @@ Resultado instalar(const char* arquivo, Progresso prog) {
         n.remove(k);
         n.end();
     }
-    if (!Update.begin(m.tamanho, U_FLASH)) { f.close(); return Resultado::ErroGravacao; }
-    // Uma passada só: o SHA-256 é calculado sobre os mesmos bytes que vão para a flash, e
-    // a parte nova só vira a de boot se ele bater com o assinado. Trocar o arquivo no meio
-    // do caminho não adianta.
-    mbedtls_sha256_context ctx;
-    mbedtls_sha256_init(&ctx);
-    mbedtls_sha256_starts(&ctx, 0);
-    constexpr size_t BLOCO = 4096;
-    uint8_t* buf = (uint8_t*)malloc(BLOCO);
-    bool ok = buf != nullptr;
-    uint32_t feito = 0;
-    while (ok && feito < m.tamanho) {
-        const size_t q = m.tamanho - feito < BLOCO ? m.tamanho - feito : BLOCO;
-        if (f.read(buf, q) != (int)q) { ok = false; break; }
-        mbedtls_sha256_update(&ctx, buf, q);
-        if (Update.write(buf, q) != q) { ok = false; break; }
-        feito += q;
-        esp_task_wdt_reset();
-        if (prog && (feito & 0xFFFF) < BLOCO) prog(1, feito, m.tamanho);
-    }
-    free(buf);
-    f.close();
+    if (!Update.begin(m.tamanho, U_FLASH)) return Resultado::ErroGravacao;
+    g_fluxo = new Fluxo{{}, m, destino, 0, millis()};
+    mbedtls_sha256_init(&g_fluxo->sha);
+    mbedtls_sha256_starts(&g_fluxo->sha, 0);
+    return Resultado::Ok;
+}
+
+bool fluxoEscrever(const uint8_t* p, size_t n) {
+    if (!g_fluxo || n > g_fluxo->m.tamanho - g_fluxo->feito) return false;
+    mbedtls_sha256_update(&g_fluxo->sha, p, n);
+    if (Update.write((uint8_t*)p, n) != n) return false;
+    g_fluxo->feito += n;
+    return true;
+}
+
+Resultado fluxoTerminar() {
+    if (!g_fluxo) return Resultado::ErroGravacao;
     uint8_t hash[32];
-    mbedtls_sha256_finish(&ctx, hash);
-    mbedtls_sha256_free(&ctx);
-    if (!ok || memcmp(hash, m.sha256, 32)) {
-        Update.abort();
-        Serial.println(ok ? "[ota] hash diferente do assinado: nada muda" : "[ota] erro de leitura ou gravacao");
-        return ok ? Resultado::ErroLeitura : Resultado::ErroGravacao;
+    mbedtls_sha256_finish(&g_fluxo->sha, hash);
+    if (g_fluxo->feito != g_fluxo->m.tamanho || memcmp(hash, g_fluxo->m.sha256, 32)) {
+        fluxoCancelar();
+        Serial.println("[ota] hash diferente do assinado: nada muda");
+        return Resultado::ErroLeitura;
     }
+    const esp_partition_t* destino = g_fluxo->destino;
+    const uint32_t t0 = g_fluxo->t0;
+    mbedtls_sha256_free(&g_fluxo->sha);
+    delete g_fluxo;
+    g_fluxo = nullptr;
     if (!Update.end(true)) {
         Serial.printf("[ota] fim da gravacao falhou: %s\n", Update.errorString());
         return Resultado::ErroGravacao;
@@ -169,6 +176,54 @@ Resultado instalar(const char* arquivo, Progresso prog) {
     n.end();
     Serial.printf("[ota] gravado e conferido em %lu ms; proximo boot em %s (em teste)\n", millis() - t0, destino->label);
     return Resultado::Ok;
+}
+
+Resultado instalar(const char* arquivo, Progresso prog) {
+    char sig[128];
+    snprintf(sig, sizeof(sig), "%s.sig", arquivo);
+    if (!SD.exists(arquivo) || !SD.exists(sig)) return Resultado::SemArquivo;
+    assinatura::Manifesto m;
+    const assinatura::Resultado ra = assinatura::conferirManifesto(sig, &m);
+    if (ra != assinatura::Resultado::Ok) {
+        Serial.printf("[ota] manifesto: %s\n", assinatura::texto(ra));
+        return Resultado::AssinaturaInvalida;
+    }
+    if (strcmp(m.tipo, "sistema")) return Resultado::TipoErrado;
+    File f = SD.open(arquivo, FILE_READ);
+    if (!f) return Resultado::ErroLeitura;
+    if (f.size() != m.tamanho) { f.close(); return Resultado::ErroLeitura; }
+    const Resultado rc = fluxoComecar(m);
+    if (rc != Resultado::Ok) { f.close(); return rc; }
+    // Uma passada só: o SHA-256 é calculado sobre os mesmos bytes que vão para a flash, e
+    // a parte nova só vira a de boot se ele bater com o assinado. Trocar o arquivo no meio
+    // do caminho não adianta.
+    constexpr size_t BLOCO = 4096;
+    uint8_t* buf = (uint8_t*)malloc(BLOCO);
+    bool ok = buf != nullptr;
+    uint32_t feito = 0;
+    while (ok && feito < m.tamanho) {
+        const size_t q = m.tamanho - feito < BLOCO ? m.tamanho - feito : BLOCO;
+        if (f.read(buf, q) != (int)q || !fluxoEscrever(buf, q)) { ok = false; break; }
+        feito += q;
+        esp_task_wdt_reset();
+        if (prog && (feito & 0xFFFF) < BLOCO) prog(1, feito, m.tamanho);
+    }
+    free(buf);
+    f.close();
+    if (!ok) {
+        fluxoCancelar();
+        Serial.println("[ota] erro de leitura ou gravacao");
+        return Resultado::ErroGravacao;
+    }
+    return fluxoTerminar();
+}
+
+bool imagemIntegra() {
+    const esp_partition_t* p = esp_ota_get_running_partition();
+    const esp_partition_pos_t pos = {p->address, p->size};
+    esp_image_metadata_t meta;
+    esp_task_wdt_reset();
+    return esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta) == ESP_OK;
 }
 
 bool versaoAnterior(char* out, size_t tam) {

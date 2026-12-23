@@ -50,6 +50,9 @@ void setup() {
     // sempre quando o PC não lê a porta; o watchdog do loop então reinicia o aparelho.
     // Com 10 ms, se o PC não ler, a escrita desiste e o resto do log é descartado.
     Serial.setTxTimeoutMs(10);
+    // O padrão (256 bytes) descarta o que chega enquanto o loop desenha: 2 KB cabem os pedaços
+    // de um app ou do sistema que o PC manda pelo cabo (core/central.h).
+    Serial.setRxBufferSize(2048);
     Serial.begin(115200);
     hal::iniciar();
     sistema::definirBrilho(80);
@@ -101,7 +104,7 @@ void setup() {
     // conexão numa tarefa à parte. O boot não espera nenhum dos dois.
     if (config::aparelho().wifiLigado) wifi::conectarSalvas();
     contas::carregar();
-    for (int i = 0; i < contas::quantidade(); i++) contas::criarPastas(contas::conta(i).id);
+    contas::enxugar(nullptr);  // as pastas da conta são criadas quando ela entra
     if (contas::quantidade() > 0) atualizacao::iniciar();  // no setup, o passo 7 faz isso
 
     memoria::imprimir("pronto");
@@ -129,17 +132,13 @@ void loop() {
         if (esp_reset_reason() == ESP_RST_SW) {  // teste: "previa idioma|wifi" no shell da serial
             const int previa = tela_setup::g_previaPedida;
             tela_setup::g_previaPedida = 0;
-            if (previa == 1) tela_setup::previaIdioma();
-            else if (previa == 2) tela_setup::previaWifi();
-            else if (previa == 3) tela_setup::previaNome();
-            else if (previa == 4) tela_setup::previaSenha();
-            else if (previa == 5) tela_setup::previaAparelho();
-            else if (previa == 6) tela_setup::previaFuso();
-            else if (previa == 7) tela_setup::previaAtualizacao();
+            if (previa) tela_setup::previa(previa);
         }
         conta = tela_login::executar();
     }
     for (;;) {
+        contas::criarPastas(contas::conta(conta).id);
+        contas::enxugar(contas::conta(conta).id);
         config::entrarNaConta(contas::conta(conta).id);
         Serial.printf("[sistema] entrou: %s\n", contas::conta(conta).id);
         registro::usuario(contas::conta(conta).nome);

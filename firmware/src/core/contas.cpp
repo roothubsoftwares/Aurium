@@ -36,24 +36,86 @@ Preferences g_nvs;
 
 void chave(char* out, int i, const char* campo) { snprintf(out, 16, "c%d%s", i, campo); }
 
-void salvar() {
-    g_nvs.begin("contas", false);
-    g_nvs.clear();
-    g_nvs.putUChar("n", g_n);
+// Na NVS (20 KB, divididos com as redes Wi-Fi), cada conta é um registro só, "a<n>", de até
+// 6 das ~500 entradas (2026-12-23). Antes eram 8 chaves por conta (~14 entradas): 30 não cabiam.
+//   versão, admin, avatar, tem senha, repetições (4), sal (16), hash (32), id\0, nome\0
+constexpr uint8_t VERSAO_REG = 1;
+constexpr size_t CABECALHO = 8 + TAM_SALT + TAM_HASH;
+constexpr size_t TAM_MAX_REG = CABECALHO + sizeof(Conta::id) + sizeof(Conta::nome);
+
+size_t empacotar(const Registro& r, uint8_t* b) {
+    memset(b, 0, TAM_MAX_REG);
+    b[0] = VERSAO_REG;
+    b[1] = r.c.admin;
+    b[2] = r.c.avatar;
+    b[3] = r.c.temSenha;
+    memcpy(b + 4, &r.iter, 4);
+    memcpy(b + 8, r.salt, TAM_SALT);
+    memcpy(b + 8 + TAM_SALT, r.hash, TAM_HASH);
+    const size_t id = strlen(r.c.id) + 1, nome = strlen(r.c.nome) + 1;
+    memcpy(b + CABECALHO, r.c.id, id);
+    memcpy(b + CABECALHO + id, r.c.nome, nome);
+    return CABECALHO + id + nome;
+}
+
+bool desempacotar(uint8_t* b, size_t n, Registro& r) {
+    if (n <= CABECALHO || n > TAM_MAX_REG || b[0] != VERSAO_REG) return false;
+    b[n - 1] = 0;
+    memset(&r, 0, sizeof(r));
+    r.c.admin = b[1];
+    r.c.avatar = b[2];
+    r.c.temSenha = b[3];
+    memcpy(&r.iter, b + 4, 4);
+    memcpy(r.salt, b + 8, TAM_SALT);
+    memcpy(r.hash, b + 8 + TAM_SALT, TAM_HASH);
+    const char* id = (const char*)b + CABECALHO;
+    const size_t tamId = strlen(id) + 1;
+    strlcpy(r.c.id, id, sizeof(r.c.id));
+    if (CABECALHO + tamId < n) strlcpy(r.c.nome, id + tamId, sizeof(r.c.nome));
+    return r.c.id[0] != 0;
+}
+
+// Grava as contas e só depois o número delas: sem espaço, devolve false e as que já estavam
+// gravadas continuam valendo. A NVS não regrava um registro igual.
+bool salvar() {
+    if (!g_nvs.begin("contas", false)) return false;
     char k[16];
-    for (int i = 0; i < g_n; i++) {
-        const Registro& r = g_reg[i];
-        chave(k, i, "id"); g_nvs.putString(k, r.c.id);
-        chave(k, i, "nm"); g_nvs.putString(k, r.c.nome);
-        chave(k, i, "ad"); g_nvs.putBool(k, r.c.admin);
-        chave(k, i, "av"); g_nvs.putUChar(k, r.c.avatar);
-        if (r.c.temSenha) {
-            chave(k, i, "sl"); g_nvs.putBytes(k, r.salt, TAM_SALT);
-            chave(k, i, "hs"); g_nvs.putBytes(k, r.hash, TAM_HASH);
-            chave(k, i, "it"); g_nvs.putUInt(k, r.iter);
+    uint8_t b[TAM_MAX_REG];
+    bool ok = true;
+    for (int i = 0; i < g_n && ok; i++) {
+        const size_t n = empacotar(g_reg[i], b);
+        snprintf(k, sizeof(k), "a%d", i);
+        ok = g_nvs.putBytes(k, b, n) == n;
+    }
+    memset(b, 0, sizeof(b));
+    if (ok && g_nvs.getUChar("n", 0) != g_n) ok = g_nvs.putUChar("n", g_n) == 1;
+    if (ok) {
+        for (int i = g_n; i < MAXIMO; i++) {
+            snprintf(k, sizeof(k), "a%d", i);
+            if (!g_nvs.isKey(k)) break;
+            g_nvs.remove(k);
         }
+    } else {
+        Serial.println("[contas] ERRO: a NVS nao gravou (sem espaco?)");
     }
     g_nvs.end();
+    return ok;
+}
+
+// O formato antigo, de uma chave por campo (até 2026-12-22). Lê uma conta.
+void lerAntiga(int i, Registro& r) {
+    char k[16];
+    memset(&r, 0, sizeof(r));
+    chave(k, i, "id"); g_nvs.getString(k, r.c.id, sizeof(r.c.id));
+    chave(k, i, "nm"); g_nvs.getString(k, r.c.nome, sizeof(r.c.nome));
+    chave(k, i, "ad"); r.c.admin = g_nvs.getBool(k, false);
+    chave(k, i, "av"); r.c.avatar = g_nvs.getUChar(k, 0);
+    chave(k, i, "hs");
+    r.c.temSenha = g_nvs.isKey(k) && g_nvs.getBytes(k, r.hash, TAM_HASH) == TAM_HASH;
+    if (r.c.temSenha) {
+        chave(k, i, "sl"); g_nvs.getBytes(k, r.salt, TAM_SALT);
+        chave(k, i, "it"); r.iter = g_nvs.getUInt(k, ITERACOES_ANTIGAS);
+    }
 }
 
 // PBKDF2-HMAC-SHA256 com 32 bytes de saída (um bloco). Os estados do HMAC (chave XOR ipad/opad)
@@ -163,43 +225,53 @@ void gerarId(const char* nome, char* id, size_t tam) {
     }
 }
 
-// Fotos padrão (ui/avatar.h): 10 desenhos, um para cada conta possível (2026-12-20).
-constexpr int NUM_AVATARES = 10;
+// Fotos padrão (ui/avatar.h): 5 animais em 2 fundos. Sorteia entre as menos usadas: primeiro um
+// animal que ninguém tem, depois os mesmos no outro fundo.
+constexpr int NUM_AVATARES = 10, NUM_ANIMAIS = 5;
 
 uint8_t sortearAvatar() {
-    bool usado[NUM_AVATARES] = {false};
-    int livres = NUM_AVATARES;
-    for (int i = 0; i < g_n; i++) {
-        if (g_reg[i].c.avatar < NUM_AVATARES && !usado[g_reg[i].c.avatar]) {
-            usado[g_reg[i].c.avatar] = true;
-            livres--;
-        }
-    }
-    if (livres == 0) return esp_random() % NUM_AVATARES;  // não acontece: 10 desenhos, 10 contas
-    int escolha = esp_random() % livres;
+    int menor = 1000, n = 0;
+    uint8_t opcoes[NUM_AVATARES];
     for (int a = 0; a < NUM_AVATARES; a++) {
-        if (!usado[a] && escolha-- == 0) return a;
+        int peso = 0;
+        for (int i = 0; i < g_n; i++) {
+            const int v = g_reg[i].c.avatar;
+            peso += v == a ? 20 : v % NUM_ANIMAIS == a % NUM_ANIMAIS ? 1 : 0;
+        }
+        if (peso < menor) { menor = peso; n = 0; }
+        if (peso == menor) opcoes[n++] = a;
     }
-    return 0;
+    return opcoes[esp_random() % n];
 }
 
-// config/, tmp/ e sessao/ ficam no C:; data/ e documentos/ no cartão (core/drives.h).
-void criarPastasConta(const char* id) {
-    static const char* const SUB[] = {"/config", "/tmp", "/sessao", "/data", "/documentos/textos",
-                                      "/documentos/gravacoes"};
-    char caminho[64];
-    for (const char* s : SUB) {
-        snprintf(caminho, sizeof(caminho), "/usuarios/%s%s", id, s);
-        arquivos::criarPastas(caminho);
+// As pastas da conta. No C: (core/drives.h) cada pasta ocupa 8 KB, então lá só a conta em uso
+// tem todas; no cartão, todas as contas têm as suas.
+void criarPastasConta(const char* id, bool noC) {
+    char c[64];
+    if (hal::sdMontado())
+        for (const char* s : {"/data", "/documentos/textos", "/documentos/gravacoes"}) {
+            snprintf(c, sizeof(c), "/usuarios/%s%s", id, s);
+            arquivos::criarPastas(c);
+        }
+    if (!noC || !drives::cMontado()) return;
+    for (const char* s : {"/config", "/tmp", "/sessao"}) {
+        snprintf(c, sizeof(c), "/usuarios/%s%s", id, s);
+        arquivos::criarPastas(c);
     }
     // Os Documentos também no C: (2026-12-21), para a pessoa gravar na memória interna.
-    if (drives::cMontado()) {
-        snprintf(caminho, sizeof(caminho), "/usuarios/%s/documentos", id);
-        drives::c().mkdir("/usuarios");
-        char conta[48];
-        snprintf(conta, sizeof(conta), "/usuarios/%s", id);
-        drives::c().mkdir(conta);
-        drives::c().mkdir(caminho);
+    snprintf(c, sizeof(c), "/usuarios/%s/documentos", id);
+    if (!drives::existeEm(drives::c(), c)) drives::c().mkdir(c);
+}
+
+// Tira do C: as pastas vazias da conta (o rmdir recusa as que têm algo dentro).
+void enxugarPastas(const char* id) {
+    if (!drives::cMontado()) return;
+    char c[64];
+    snprintf(c, sizeof(c), "/usuarios/%s", id);
+    if (!drives::existeEm(drives::c(), c)) return;  // já não tem nada: o normal com muitas contas
+    for (const char* s : {"/tmp", "/sessao", "/documentos", "/config", ""}) {
+        snprintf(c, sizeof(c), "/usuarios/%s%s", id, s);
+        if (drives::existeEm(drives::c(), c)) drives::c().rmdir(c);
     }
 }
 
@@ -218,24 +290,30 @@ uint32_t esperaPara(int falhas) {
 void carregar() {
     // Leitura e escrita: só leitura falha (e gera um aviso) quando a área ainda não existe.
     g_nvs.begin("contas", false);
-    g_n = g_nvs.getUChar("n", 0);
-    if (g_n > MAXIMO) g_n = MAXIMO;
+    const int gravadas = min((int)g_nvs.getUChar("n", 0), MAXIMO);
+    const bool antigo = gravadas && g_nvs.isKey("c0id");  // só some depois de tudo passado
+    g_n = 0;
     char k[16];
-    for (int i = 0; i < g_n; i++) {
-        Registro& r = g_reg[i];
-        memset(&r, 0, sizeof(r));
-        chave(k, i, "id"); g_nvs.getString(k, r.c.id, sizeof(r.c.id));
-        chave(k, i, "nm"); g_nvs.getString(k, r.c.nome, sizeof(r.c.nome));
-        chave(k, i, "ad"); r.c.admin = g_nvs.getBool(k, false);
-        chave(k, i, "av"); r.c.avatar = g_nvs.getUChar(k, 0);
-        chave(k, i, "hs");
-        r.c.temSenha = g_nvs.isKey(k) && g_nvs.getBytes(k, r.hash, TAM_HASH) == TAM_HASH;
-        if (r.c.temSenha) {
-            chave(k, i, "sl"); g_nvs.getBytes(k, r.salt, TAM_SALT);
-            chave(k, i, "it"); r.iter = g_nvs.getUInt(k, ITERACOES_ANTIGAS);
-        }
+    uint8_t b[TAM_MAX_REG];
+    for (int i = 0; i < gravadas; i++) {
+        if (antigo) { lerAntiga(i, g_reg[g_n++]); continue; }
+        snprintf(k, sizeof(k), "a%d", i);
+        const size_t n = g_nvs.isKey(k) ? g_nvs.getBytes(k, b, sizeof(b)) : 0;
+        if (desempacotar(b, n, g_reg[g_n])) g_n++;
+        else Serial.printf("[contas] ERRO: a conta %d nao foi lida\n", i);
     }
+    memset(b, 0, sizeof(b));
     g_nvs.end();
+    if (antigo && salvar()) {  // passa para o formato novo e só então apaga o antigo
+        g_nvs.begin("contas", false);
+        for (int i = 0; i < gravadas; i++)
+            for (const char* campo : {"id", "nm", "ad", "av", "sl", "hs", "it"}) {
+                chave(k, i, campo);
+                if (g_nvs.isKey(k)) g_nvs.remove(k);
+            }
+        g_nvs.end();
+        Serial.println("[contas] passadas para o formato novo");
+    }
     Serial.printf("[contas] %d conta(s)\n", g_n);
 }
 
@@ -258,8 +336,8 @@ int criar(const char* nome, const char* senha, bool admin) {
         if (!calcularHash(senha, r.salt, r.iter, r.hash)) return -1;
     }
     g_n++;
-    salvar();
-    criarPastasConta(r.c.id);
+    if (!salvar()) { g_n--; return -1; }
+    criarPastasConta(r.c.id, false);  // as do C: quando ela entrar
     Serial.printf("[contas] criada '%s' (%s, avatar %d, %s)\n", r.c.id, r.c.admin ? "admin" : "usuario",
                   r.c.avatar, r.c.temSenha ? "com senha" : "sem senha");
     return g_n - 1;
@@ -316,21 +394,9 @@ bool apagar(int i) {
     }
     char caminho[48];
     snprintf(caminho, sizeof(caminho), "/usuarios/%s", g_reg[i].c.id);
-    if (hal::sdMontado() && SD.exists(caminho)) arquivos::apagarRecursivo(caminho);  // D:
-    if (drives::cMontado() && drives::existe(caminho)) {  // C:
-        File d = drives::c().open(caminho);
-        const bool dir = d && d.isDirectory();
-        if (d) d.close();
-        if (dir) {
-            static const char* const SUB_C[] = {"/config", "/tmp", "/sessao"};
-            char sub[64];
-            for (const char* x : SUB_C) {
-                snprintf(sub, sizeof(sub), "%s%s", caminho, x);
-                if (drives::existe(sub)) arquivos::apagarRecursivo(sub);
-            }
-            drives::c().rmdir(caminho);
-        }
-    }
+    // Nos dois discos, inclusive os Documentos do C:.
+    if (hal::sdMontado() && SD.exists(caminho)) drives::apagarPasta(SD, caminho);
+    if (drives::cMontado() && drives::existeEm(drives::c(), caminho)) drives::apagarPasta(drives::c(), caminho);
     for (int j = i; j < g_n - 1; j++) g_reg[j] = g_reg[j + 1];
     g_n--;
     salvar();
@@ -378,6 +444,13 @@ bool conferirSenha(int i, const char* senha) {
     return ok;
 }
 
-void criarPastas(const char* id) { criarPastasConta(id); }
+void criarPastas(const char* id) { criarPastasConta(id, true); }
+
+void enxugar(const char* menos) {
+    const uint32_t t0 = millis();
+    for (int i = 0; i < g_n; i++)
+        if (!menos || strcmp(g_reg[i].c.id, menos)) enxugarPastas(g_reg[i].c.id);
+    Serial.printf("[contas] pastas vazias conferidas em %lu ms\n", millis() - t0);
+}
 
 }  // namespace contas

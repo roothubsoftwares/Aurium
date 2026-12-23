@@ -3,8 +3,8 @@
 // no estilo do Linux, com os apelidos do Windows (dir, cls, type...). Fundo #007394, fonte
 // Ubuntu Mono 12 e as cores do terminal do Ubuntu, com o caminho em #0FCBFF.
 //
-// Os caminhos seguem o Linux: "/" tem os dois discos, "/c" (memória interna) e "/d"
-// (cartão SD); "~" são os Documentos da conta. "C:\..." e "D:\..." também valem.
+// Os caminhos seguem o Linux: "/" tem os dois discos, "/int" (memória interna) e "/sd"
+// (cartão SD); "~" são os Documentos da conta. "C:\..." e "D:\..." ainda são aceitos.
 // O que a conta vê e muda é o mesmo da janela de pastas (app_pastas::caminhos).
 
 namespace app_terminal {
