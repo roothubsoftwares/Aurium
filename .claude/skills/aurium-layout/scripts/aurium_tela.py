@@ -9,18 +9,19 @@ coordenada aprovada aqui valha igual no C++. Precisa só do Pillow.
 
     def minha_tela(idioma="pt", escuro=False):
         t = Tela(escuro=escuro, idioma=idioma, nome=f"A {idioma}")
-        t.janela("Notas")
-        t.texto("Compras", 23, 40, "M12", foco=True)
+        t.janela("Configurações/Wi-Fi", apps=["config"], na_tela=0)
+        t.lista([("launcher/wifi.svg", t.tr("Wi-Fi", "Wi-Fi", "Wi-Fi"), True)], foco=0)
         return t
 
     prancha([minha_tela(), minha_tela(escuro=True)], "saida.png")
 
-Rodar este arquivo sozinho desenha três telas que já existem, para comparar com o aparelho:
+Rodar este arquivo sozinho desenha as telas que já existem, para comparar com o aparelho:
     python aurium_tela.py saida.png
 """
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -55,10 +56,13 @@ _spec.loader.exec_module(_gr)
 _FONTE = {
     "R12": (12, "Regular"), "R14": (14, "Regular"), "R18": (18, "Medium"), "R22": (22, "Regular"),
     "R40": (40, "Medium"), "M12": (12, "Medium"), "M8": (8, "Medium"), "M34": (34, "Medium"),
+    # Texto padrão nos três tamanhos (ui/estilo.h): título M14/M16/R18, informação M12/M14/M16, leitura R12/R14/R16.
+    "M14": (14, "Medium"), "M16": (16, "Medium"), "R16": (16, "Regular"), "M26": (26, "Medium"),
     "P12": (12, "Poppins-Medium.ttf"), "U12": (12, "UbuntuMono-Regular.ttf"), "UB12": (12, "UbuntuMono-Bold.ttf"),
 }
-_SO_ALGARISMOS = {"R40", "M34"}
-_CAPITAIS = {"R12": (3, 9), "R14": (3, 10), "R18": (4, 13), "R22": (5, 16), "M12": (3, 9)}  # seletor.cpp
+_SO_ALGARISMOS = {"R40", "M34", "M26"}
+_CAPITAIS = {"R12": (3, 9), "R14": (3, 10), "R18": (4, 13), "R22": (5, 16), "M12": (3, 9),
+             "M14": (3, 10), "M16": (4, 11), "R16": (4, 11)}  # seletor.cpp
 
 
 def rgb(c) -> tuple[int, int, int]:
@@ -85,6 +89,43 @@ def _lum(c) -> float:
 def contraste(a, b) -> float:
     x, y = sorted((_lum(rgb(a)), _lum(rgb(b))), reverse=True)
     return (x + 0.05) / (y + 0.05)
+
+
+def _cores_do_firmware() -> tuple[dict, str, list[str]]:
+    """Os temas, a cor padrão e a paleta, lidos de ui/cores.h: lá é o único lugar onde mudam."""
+    c = (RAIZ / "firmware/src/ui/cores.h").read_text(encoding="utf-8")
+    hexas = lambda t: ["#" + h for h in re.findall(r"0x([0-9A-Fa-f]{6})\b", t)]
+    temas = {n: dict(zip(("fundo", "texto", "apagado", "linha", "trilho", "faixa"),
+                         hexas(re.search(rf"Tema {n}\s*=\s*\{{(.*?)\}};", c)[1]))) for n in ("CLARO", "ESCURO")}
+    return temas, hexas(re.search(r"DESTAQUE\s*=(.*?);", c)[1])[0], hexas(re.search(r"PALETA\[18\]\s*=\s*\{(.*?)\};", c, re.S)[1])
+
+
+TEMAS, DESTAQUE, PALETA = _cores_do_firmware()
+
+
+def legivel(c, escuro: bool) -> tuple[int, int, int]:
+    """seletor::cor(): a cor de destaque com a mesma matiz, clareada no escuro até 4,5:1 com o
+    fundo e escurecida no claro até 3:1."""
+    fundo = _lum(rgb(TEMAS["ESCURO" if escuro else "CLARO"]["fundo"])) + 0.05
+    v = [x / 255 for x in rgb(c)]
+    l0 = (max(v) + min(v)) / 2
+    meia, o, l = 1 - abs(2 * l0 - 1), v[:], l0
+
+    def falta():
+        lum = _lum([x * 255 for x in o]) + 0.05
+        return lum / fundo < 4.5 if escuro else fundo / lum < 3
+
+    while falta() and 0 < l < 1:
+        l += 0.01 if escuro else -0.01
+        k = (1 - abs(2 * l - 1)) / meia * (1 - abs(l - l0) * 0.9) if meia > 0.02 else 0
+        o = [min(1, max(0, l + (x - l0) * k)) for x in v]
+    r, g, b = int(o[0] * 31 + .5), int(o[1] * 63 + .5), int(o[2] * 31 + .5)
+    return (r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2)
+
+
+def _claro(c) -> bool:
+    """estilo::claro: sobre esta cor o texto e a seta ficam escuros."""
+    return _lum(rgb(c)) > 0.245
 
 
 class _Fonte:
@@ -140,26 +181,45 @@ def _png(arq: str, w: int | None) -> Image.Image:
     return im
 
 
+# Os apps do sistema e o desenho de cada um (gerar_recursos.py, ICONES_ALFA). Os jogos e apps da
+# Loja têm ícone próprio: passe o caminho do PNG dentro de img/.
+ICONES_APPS = {
+    "meu_m5": "computador", "lixeira": "lixeira_vazia", "lixeira_cheia": "lixeira_cheia", "arquivos": "pasta_cheia",
+    "remote": "Aurium Remote", "config": "engrenagem", "loja": "loja", "terminal": "terminal", "editor": "editor",
+    "instalador": "instalador", "tarefas": "tarefas", "gravador": "gravador",
+    "pasta": "pasta_cheia", "vazia": "pasta_vazia", "arquivo": "arquivo", "texto": "texto", "disco": "disco",
+}
+DOCK = ("meu_m5", "lixeira", "config", "remote", "loja", "terminal", "editor", "arquivos", "editar")
+
+
+@lru_cache(None)
+def icone_app(nome: str, lado: int) -> Image.Image:
+    """O ícone colorido sem a margem, com o lado maior em 'lado' (gerar_icone_alfa)."""
+    arq = nome if nome.endswith(".png") else "Icon/" + _gr.icone_grande(ICONES_APPS.get(nome, nome))
+    im = Image.open(IMG / arq).convert("RGBA")
+    im = im.crop(im.getbbox())
+    k = lado / max(im.size)
+    return im.convert("RGBa").resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS).convert("RGBA")
+
+
 class Tela:
-    def __init__(self, escuro=False, destaque="#008EB5", idioma="pt", nome="", wallpaper=None,
-                 gradiente=(25, 0.20)):
-        """wallpaper: caminho dentro de img/ (ex.: 'dashboard.png'); sem ele, o fundo do tema."""
+    def __init__(self, escuro=False, destaque=None, idioma="pt", nome="", wallpaper=None, gradiente=None):
+        """wallpaper: caminho dentro de img/ (ex.: 'wallpaper/mountain/alvorada.png'); sem ele, o
+        fundo do tema. gradiente: (linhas, força) do escurecimento de baixo, só no bloqueio (110, 0.8)."""
         self.escuro, self.idioma, self.nome = escuro, idioma, nome
-        self.barra_cor = rgb(destaque)
-        # Um destaque claro demais some no fundo: o sistema troca por #808080 (seletor::cor).
-        self.destaque = rgb("#808080") if contraste(destaque, "#FFFFFF") < 1.5 else rgb(destaque)
-        self.fundo = rgb("#333333" if escuro else "#FFFFFF")
-        self.cor_texto = rgb("#E6E6E6" if escuro else "#333333")
-        self.valor = rgb("#A1A1A1" if escuro else "#827E7E")
-        self.linha = rgb("#7B7D7B" if escuro else "#999999")
+        tema = TEMAS["ESCURO" if escuro else "CLARO"]
+        self.barra_cor = rgb(destaque or DESTAQUE)              # a barra usa a cor pura da conta
+        self.destaque = legivel(destaque or DESTAQUE, escuro)   # o resto, ajustada ao modo
+        self.fundo, self.cor_texto, self.valor = rgb(tema["fundo"]), rgb(tema["texto"]), rgb(tema["apagado"])
+        self.linha, self.trilho, self.faixa = rgb(tema["linha"]), rgb(tema["trilho"]), rgb(tema["faixa"])
         self.cinza = rgb("#A1A1A1")
-        self.trilho = rgb("#505050" if escuro else "#E6E6E6")
         self.vermelho = rgb("#FF7D7D" if escuro else "#BA0000")
         self.verde = rgb("#ADEBAD" if escuro else "#33CC33")
         self.img = Image.new("RGB", (L, A), self.fundo)
         self.d = ImageDraw.Draw(self.img)
         self._textos: list[tuple[tuple[int, int, int, int], str]] = []
         self.avisos: list[str] = []
+        self.foto = bool(wallpaper)
         if wallpaper:
             self.img.paste(Image.open(IMG / wallpaper).convert("RGB").resize((L, A), Image.LANCZOS))
             if gradiente:
@@ -179,9 +239,10 @@ class Tela:
         return s + "…"
 
     def texto(self, s, x, y, f="R12", cor=None, alinha="e", foco=False, max_larg=None,
-              sublinhar=False, conferir=True):
+              sublinhar=None, conferir=True, traco=None):
         """Topo da linha em y, como texto::desenhar. alinha: 'e', 'c' (x = centro) ou 'd' (x = fim).
-        max_larg corta com '…' (e avisa). foco desenha o seletor antes. Devolve (x0, y0, x1, y1)."""
+        max_larg corta com '…' (e avisa). foco desenha a seta antes.
+        sublinhar: a posição da letra de atalho (traco: a altura do traço). Devolve (x0, y0, x1, y1)."""
         fo = fonte(f)
         cor = rgb(cor) if cor is not None else self.cor_texto
         if max_larg and fo.largura(s) > max_larg:
@@ -202,10 +263,12 @@ class Tela:
         for ch in s:
             self.d.text((px, y + fo.subida), ch, font=fo.f, fill=cor, anchor="ls")
             px += fo.avanco(ch)
-        if sublinhar and s:
-            self.d.line((x0, y + 13, x0 + fo.avanco(s[0]) - 1, y + 13), fill=cor)
+        if sublinhar is not None and sublinhar < len(s.rstrip("…")):
+            a = x0 + fo.largura(s[:sublinhar])
+            b = y + (traco or fo.altura - 1)
+            self.d.line((a, b, a + fo.avanco(s[sublinhar]) - 1, b), fill=cor)
         if foco:
-            self.seletor(x0, y + topo + (alt - 5) // 2 + 3)
+            self.seletor(x0, y + topo + (alt - 7) // 2 + 4)
         return x0, y, x0 + w, y + fo.altura
 
     def paragrafo(self, s, x, y, larg, f="R12", passo=14, max_linhas=None, cor=None):
@@ -228,13 +291,20 @@ class Tela:
 
     # --- peças do sistema --------------------------------------------------------------
     def seletor(self, x_objeto, cy):
-        """O triângulo de 5x6, 4 px antes do objeto e centrado em cy (ui/seletor)."""
-        x = max(0, x_objeto - 9)
-        c = self._pior_contraste((x, cy - 3, x + 5, cy + 3), self.destaque)
+        """A seta de 4x8, 4 px antes do objeto e centrada em cy: branca, ou #333333 em fundo claro."""
+        x = x_objeto - 8
+        fundo = self.img.getpixel((max(0, x), min(A - 1, max(0, cy - 4))))
+        cor = rgb("#333333") if _claro(fundo) else (255, 255, 255)
+        c = self._pior_contraste((max(0, x), cy - 4, x + 4, cy + 4), cor)
         if c < 3:
-            self.avisos.append(f"o seletor em x {x}, y {cy} quase some no fundo ({c:.1f}:1)")
-        for i, w in enumerate((1, 3, 5, 5, 3, 1)):
-            self.d.line((x_objeto - 9, cy - 3 + i, x_objeto - 9 + w - 1, cy - 3 + i), fill=self.destaque)
+            self.avisos.append(f"a seta em x {x}, y {cy} quase some no fundo ({c:.1f}:1)")
+        for i, w in enumerate((1, 2, 3, 4, 4, 3, 2, 1)):
+            self.d.line((x, cy - 4 + i, x + w - 1, cy - 4 + i), fill=cor)
+
+    def app(self, nome, cx, cy, lado=20):
+        """Ícone colorido de um app (ICONES_APPS ou o caminho de um PNG em img/), centrado em (cx, cy)."""
+        im = icone_app(nome, lado)
+        self.img.paste(im, (cx - im.width // 2, cy - im.height // 2), im)
 
     def icone(self, arq, x, y, tam=10, cor=None):
         """SVG de img/ como máscara, pintado na cor do texto. x, y = canto."""
@@ -242,7 +312,7 @@ class Tela:
         self.img.paste(rgb(cor) if cor is not None else self.cor_texto, (x, y), _mascara(arq, w, h))
 
     def figura(self, arq, x, y, larg=None):
-        """PNG com transparência de img/ (ex.: 'Icon/shop.png')."""
+        """PNG com transparência de img/ (ex.: 'M5 Cardputer.png')."""
         im = _png(arq, larg)
         self.img.paste(im, (x, y), im)
 
@@ -285,128 +355,263 @@ class Tela:
         if foco:
             self.d.line((fim + 1, y + 4, fim + 1, y + h - 5), fill=rgb("#222222"))
 
-    def botoes(self, rotulos, y=116, fim=230, foco=None, espaco=14, sublinhar=False, cores=None):
+    def botoes(self, rotulos, y=116, fim=230, foco=None, espaco=14, sublinhar=True, cores=None, traco=None):
         """Roboto Medium 12 alinhado à direita; o último é o principal, na cor de destaque."""
+        letras = atalhos(rotulos) if sublinhar else [None] * len(rotulos)
         x = fim
         for i in range(len(rotulos) - 1, -1, -1):
             cor = (cores or {}).get(i) or (self.destaque if i == len(rotulos) - 1 else self.cor_texto)
             x -= fonte("M12").largura(rotulos[i])
-            self.texto(rotulos[i], x, y, "M12", cor, foco=foco == i, sublinhar=sublinhar)
+            self.texto(rotulos[i], x, y, "M12", cor, foco=foco == i, sublinhar=letras[i], traco=traco)
             x -= espaco
 
-    def rolagem(self, y, h, total, visiveis, topo, x=230):
+    def rolagem(self, y, h, total, visiveis, topo, x=233):
+        """Trilho de 3 px com pontas redondas."""
         if total <= visiveis:
             return
-        self.ret(x, y, 3, h, "#505050" if self.escuro else "#C0C0C0")
-        alca = max(8, h * visiveis // total)
-        self.ret(x, y + (h - alca) * topo // max(1, total - visiveis), 3, alca, self.cor_texto)
+        self.ret(x, y, 3, h, self.trilho, 1)
+        alca = max(10, h * visiveis // total)
+        self.ret(x, y + (h - alca) * topo // max(1, total - visiveis), 3, alca, self.cor_texto, 1)
 
     def seta(self, x, y, baixo=True, cor=None):
         """▼ ou ▲ de 6x5: há mais conteúdo naquela direção."""
         p = [(x, y), (x + 5, y), (x + 2, y + 4)] if baixo else [(x + 2, y), (x, y + 4), (x + 5, y + 4)]
         self.d.polygon(p, fill=rgb(cor) if cor is not None else self.cor_texto)
 
-    def barra(self, janela=False, apps=(), na_tela=None, hora="10:15", bateria=80, wifi=True,
+    def barra(self, janela=False, apps=(), na_tela=None, hora="10:15", bateria=80,
               notif=False, download=False, fn=False, caps=False, foco=None):
-        """Barra superior (ui/barra.cpp). apps: PNGs pequenos de img/Icon/ ('MyPC9.png').
-        foco: 'launcher', o índice de um app, 'wifi', 'volume', 'minimizar' ou 'fechar'.
-        hora=None tira a hora (hoje o sistema sempre mostra)."""
-        c = self.barra_cor
-        t = (255, 255, 255) if contraste("#FFFFFF", c) >= contraste("#000000", c) else (0, 0, 0)
-        self.ret(0, 0, L, BARRA, c)
+        """Barra superior (ui/barra.cpp). apps: nomes de ICONES_APPS ou PNGs. Sobre foto e sem
+        janela, é a da área de trabalho (transparente, com a bateria). foco: 'launcher', o índice
+        de um app, 'hora', 'notif', 'download', 'minimizar' ou 'fechar'."""
+        mesa = self.foto and not janela
+        if mesa:
+            clara = self._faixa_clara(0, BARRA)
+            self._placa((0, 0, L, BARRA), clara)
+            t = rgb("#333333") if clara else (255, 255, 255)
+        else:
+            c = self.barra_cor
+            t = (255, 255, 255) if contraste("#FFFFFF", c) >= 2.8 else (0, 0, 0)
+            self.ret(0, 0, L, BARRA, c)
 
-        def contorno(x, y, w, h):
-            self.ret(x - 2, y - 2, w + 4, min(BARRA, h + 4), None, borda=t)
+        def contorno(nome, x, w):
+            if foco == nome and foco is not None:
+                self.ret(x, 1, w, BARRA - 2, None, 2, t)
 
         def direita(s, f, fim):
             w = fonte(f).largura(s)
-            self.texto(s, fim - w, (BARRA - fonte(f).altura) // 2, f, t, conferir=False)
+            self.texto(s, fim - w, 0, f, t, conferir=False)
             return fim - w
 
-        self.figura("Icon/launcher11.png", 3, 2)
-        if foco == "launcher":
-            contorno(3, 2, 11, 11)
-        x = 20
+        self.img.paste(t, (4, 4), _letra_a())
+        contorno("launcher", 1, 14)
+        x = 17
         for i, a in enumerate(apps):
-            im = _png(f"Icon/{a}", None)
-            y = 2 + (10 - im.height) // 2
-            self.figura(f"Icon/{a}", x, y)
+            im = icone_app(a, 10)
+            pos = (x + (12 - im.width) // 2, 2 + (10 - im.height) // 2)
+            # Um ícone de uma cor só com pouco contraste na barra vira silhueta.
+            if a in ("remote", "config") and self._contraste_icone(im, self.img.getpixel((x + 5, 7))) < 2:
+                self.img.paste(t, pos, im.getchannel("A"))
+            else:
+                self.img.paste(im, pos, im)
             if na_tela == i:
-                self.ret(x + im.width // 2 - 1, 12, 2, 2, t)
-            if foco == i and foco is not False:
-                contorno(x, y, im.width, im.height)
-            x += im.width + 6
+                self.ret(x + 1, 13, 10, 1, "#39FF02")
+            contorno(i, x - 1, 14)
+            x += 15
         apps_fim = x
         if janela:
-            self.icone("minimize.svg", 206, -9, 20, t)
-            self.icone("close_small.svg", 221, -2, 20, t)
-            if foco == "minimizar":
-                contorno(211, 3, 10, 9)
-            if foco == "fechar":
-                contorno(226, 3, 10, 10)
-        fim = 204 if janela else 236
-        bx = (direita(hora, "M12", fim) - 4 if hora else fim) - 2 - 24
-        cb = rgb("#FF3B3B" if bateria <= 20 else "#FFC107" if bateria <= 50 else "#39FF02")
-        cc = t if contraste(cb, c) < 2 else cb
-        self.ret(bx + 24, 5, 2, 5, cc)
-        self.ret(bx, 2, 24, 11, "#FFFFFF", borda=cc)
-        if bateria:
-            self.ret(bx + 2, 4, max(1, (20 * bateria + 50) // 100), 7, cb)
-        s = f"{bateria}%"
-        self.texto(s, bx + (24 - fonte("M8").largura(s)) // 2, 2 + (11 - fonte("M8").altura) // 2, "M8",
-                   "#000000", conferir=False)
-        x = bx - 5
-        for ok, arq, nome in ((wifi, "Icon/wifiBar.svg", "wifi"), (True, "volume.svg", "volume"),
-                              (download, "Icon/download.svg", "download")):
-            if ok:
-                x -= 11
-                self.icone(arq, x, 2, 11, t)
-                if foco == nome:
-                    contorno(x, 2, 11, 11)
-                x -= 4
+            self.ret(213, 10, 8, 2, t)
+            for i in range(8):
+                a, b = (i + 1, 6 - i) if i < 7 else (7, 0)
+                for dx in (i, a, 7 - i, b):
+                    self.img.putpixel((228 + dx, 4 + i), t)
+            contorno("minimizar", 211, 12)
+            contorno("fechar", 226, 12)
+        fim = 208 if janela else 235
+        x = direita(hora, "M12", fim)
+        contorno("hora", x - 3, fim - x + 6)
+        x -= 4
+        if mesa:
+            x -= 24
+            self.bateria(x, 3, bateria, t)
+            x -= 6
+        if download:
+            x -= 11
+            self.icone("Icon/download.svg", x, 2, 11, t)
+            contorno("download", x - 1, 13)
+            x -= 4
         if notif:
             x -= 5
             self.d.ellipse((x, 5, x + 4, 9), fill=rgb("#99FF00"))
+            contorno("notif", x - 2, 9)
             x -= 4
         if caps:
             x = direita("Aa", "R12", x) - 4
         if fn:
             x = direita("Fn", "R12", x) - 4
         if apps_fim > x:
-            self.avisos.append("barra superior: os apps abertos encostam na caixa de status")
+            self.avisos.append("barra superior: os apps abertos encostam na hora")
 
-    def janela(self, caminho, icones=("search.svg",), foco=None, **barra):
-        """Janela padrão: barra com Minimizar e Fechar, caminho e linha em y = 29. O conteúdo
-        começa em y = 30. foco: o índice de um dos ícones do cabeçalho."""
+    def bateria(self, x, y, pct, cor):
+        self.ret(x - 2, y + 3, 2, 4, cor)
+        self.ret(x, y, 24, 10, "#FFFFFF", borda=cor)
+        self.ret(x + 1, y + 1, max(1, (22 * pct + 50) // 100), 8,
+                 "#FF3B3B" if pct <= 20 else "#FFC107" if pct <= 50 else "#39FF02")
+        s, f = f"{pct}%", fonte("M8")
+        self.texto(s, x + (24 - f.largura(s)) // 2, y + (10 - f.altura) // 2, "M8", "#000000", conferir=False)
+
+    def dock(self, itens=DOCK, foco=0, nome=None):
+        """Área de trabalho: o dock e o nome do item em foco (foco=None: o foco está na barra)."""
+        w = 15 + 20 * len(itens)
+        x0 = (L - w) // 2
+        claro = self._faixa_clara(85, 129)
+        cor = rgb("#333333") if claro else (255, 255, 255)
+        self._placa((x0, 105, x0 + w, 129), claro, 4)
+        self.d.line((x0 + 47, 107, x0 + 47, 126), fill=rgb("#999999"))
+        for i, it in enumerate(itens):
+            cx, cy = x0 + 15 + 20 * i + (5 if i >= 2 else 0), 112 if i == foco else 117
+            if it == "editar":
+                im = icone_app("Icon/new Icons/more.png", 19 if i == foco else 15)
+                m = 23 if i == foco else 18
+                self.img.paste(cor, (cx - m // 2 + (m - im.width) // 2, cy - m // 2 + (m - im.height) // 2), im.getchannel("A"))
+            else:
+                self.app(it, cx, cy, 20 if i == foco else 16)
+        if nome:
+            nome = self.cortar(nome, "M14", 232)
+            x = (L - fonte("M14").largura(nome)) // 2
+            if not claro:
+                self.texto(nome, x + 1, 86, "M14", "#000000", conferir=False)
+            self.texto(nome, x, 85, "M14", cor, conferir=False)
+
+    def janela(self, caminho, foco=None, **barra):
+        """Janela das Configurações: barra com Minimizar e Fechar, caminho, busca e linha em
+        y = 29. O conteúdo começa em y = 30. foco='buscar' contorna a lupa. Para pastas e
+        grades de itens, use pasta()."""
         self.barra(janela=True, **barra)
-        fim = 225 - 15 * (len(icones) - 1)
-        self.texto(caminho, 5, 15, max_larg=(fim if icones else 235) - 10)
-        for i, ic in enumerate(icones):
-            sx = fim + 15 * i
-            self.d.line((sx, BARRA, sx, 29), fill=self.linha)
-            self.icone(ic, sx + 1, 15, 14)
-            if foco == i:
-                self.ret(sx + 1, 15, 14, 14, None, borda=self.destaque)
+        self.texto(caminho, 5, 15, max_larg=217)
+        self.d.line((225, BARRA, 225, 29), fill=self.linha)
+        self.icone("search.svg", 226, 15, 14)
+        if foco == "buscar":
+            self.ret(226, 15, 13, 14, None, borda=self.destaque)
         self.hlinha(29)
 
-    def painel(self, itens, foco=0, lado="d", w=None, icone=10, y0=26, passo=19, apagados=()):
-        """Painel lateral: escurece a tela 40% e lista (ícone ou None, rótulo). O da direita
-        cresce para a esquerda quando o texto não cabe."""
+    def lista(self, itens, foco=0, y=34, x0=0, passo=16, fim=228, letras=True):
+        """A linha de lista padrão (ui/linha.h). itens: (ícone SVG ou None, rótulo, valor), com
+        valor True/False = chave, texto = valor à direita, '✓' = marcado. Uma seção é ('#', título); um
+        nome de rede, conta ou celular, que não tem letra de atalho, é ('=', rótulo, valor)."""
+        nomes = [None if it[0] in ("#", "=") else it[1] for it in itens]
+        marcas = atalhos(nomes) if letras else [None] * len(itens)
+        for i, it in enumerate(itens):
+            ic, rot, val = (*it, None)[:3]
+            yy = y + i * passo
+            if ic == "#":
+                self.texto(rot, x0 + 8, yy, "M12")
+                continue
+            ic = None if ic == "=" else ic
+            if ic:
+                self.icone(ic, x0 + 14, yy + 1, 12)
+            larg = fim - (x0 + (30 if ic else 14)) - (22 if isinstance(val, bool) else 14 if val == "✓" else 0)
+            if val and not isinstance(val, bool) and val != "✓":
+                larg = min(larg, 150 - (30 if ic else 14))
+            self.texto(rot, x0 + (30 if ic else 14), yy, "M12" if i == foco else "R12", max_larg=larg, sublinhar=marcas[i])
+            if i == foco:
+                self.seletor(x0 + 14, yy + 3 + 1 + 4)
+            if isinstance(val, bool):
+                self.chave(yy + 7, val, fim)
+            elif val == "✓":
+                cy = yy + 7
+                for k in (0, 1):
+                    self.d.line((fim - 10, cy + k, fim - 7, cy + 3 + k), fill=self.destaque)
+                    self.d.line((fim - 7, cy + 3 + k, fim, cy - 4 + k), fill=self.destaque)
+            elif val:
+                self.texto(val, fim, yy, "R12", self.valor, "d")
+
+    def pasta(self, caminho, itens, foco=0, topo=0, lista=False, vazio="Pasta vazia",
+              botoes=("modo", "buscar", "mais"), **barra):
+        """A janela padrão (ui/pasta): itens = (ícone de ICONES_APPS, nome). Blocos 7x3 ou lista de 5."""
+        self.barra(janela=True, **barra)
+        x = 238
+        for b, arq, w in (("mais", "more_vert.svg", 13), ("buscar", "search.svg", 13),
+                          ("modo", "apps.svg" if lista else "list_24dp_333_FILL0_wght400_GRAD0_opsz24.svg", 15)):
+            if b in botoes:
+                x -= w
+                self.icone(arq, x, 22 - w // 2, w)
+                x -= 1
+        self.texto(self.cortar(caminho, "M12", x - 9), 4, 15, "M12")
+        self.hlinha(30)
+        vis = 5 if lista else 21
+        if not lista:
+            self.hlinha(117)
+        if not itens:
+            self.texto(vazio, 120, 75 if lista else 66, "R12", self.valor, "c")
+            return
+        for k, (ic, nome) in enumerate(itens[topo:topo + vis]):
+            i = topo + k
+            cx, cy = (22, 42 + 20 * k) if lista else (22 + k % 7 * 31, 45 + 87 * (k // 7) // 3)
+            self.app(ic, cx, cy, 16 if lista else 20)
+            if lista:
+                self.texto(nome, 36, cy - 7, "R12", max_larg=190)
+            if i == foco:
+                self.seletor(14 if lista else cx - 9, cy)
+        if not lista:
+            nome = self.cortar(itens[foco][1], "M12", 232)
+            self.texto(nome, (L - fonte("M12").largura(nome)) // 2, 119, "M12")
+        self.rolagem(34, 97 if lista else 79, len(itens), vis, topo)
+
+    def painel(self, itens, foco=0, lado="d", w=None, y0=22, passo=16, apagados=()):
+        """Painel lateral com a linha de lista padrão: escurece o resto 40%. lado='d' é o menu ⋮
+        (x 113); lado='e', o Lançador (120 px). Devolve o x do começo."""
         self.escurecer(0.4)
-        recuo = 14 + (icone + 4 if any(i for i, _ in itens) else 0)
-        precisa = recuo + max(fonte("M12").largura(r) for _, r in itens) + 6
-        w = max(w or (104 if lado == "d" else 120), precisa)
+        precisa = 30 + max(fonte("M12").largura(r) for _, r in itens) + 6
+        w = max(w or (127 if lado == "d" else 120), precisa)
         x = L - w if lado == "d" else 0
         self.ret(x, BARRA, w, A - BARRA, self.fundo)
+        marcas = atalhos([r for _, r in itens])
         for i, (ic, r) in enumerate(itens):
-            cy = y0 + i * passo
+            y = y0 + i * passo
             cor = self.cinza if i in apagados else self.cor_texto
             if ic:
-                self.icone(ic, x + 14, cy - icone // 2, icone, cor)
-            self.texto(r, x + recuo, cy - 7, "M12" if i == foco else "R12", cor, conferir=i not in apagados)
+                self.icone(ic, x + 14, y + 1, 12, cor)
+            self.texto(r, x + (30 if ic else 14), y, "M12" if i == foco else "R12", cor, sublinhar=marcas[i],
+                       conferir=i not in apagados)
             if i == foco:
-                self.seletor(x + 14, cy)
+                self.seletor(x + 14, y + 8)
         return x
+
+    def lancador(self, foco=1):
+        """O menu do "a" da barra (Opt): Pesquisar e quatro itens."""
+        nomes = [self.tr("Pesquisar", "Search", "Buscar"), self.tr("Apps", "Apps", "Apps"),
+                 self.tr("Notificações", "Notifications", "Notificaciones"), self.tr("Configurações", "Settings", "Ajustes"),
+                 self.tr("Energia", "Power", "Energía")]
+        self.painel(list(zip(("launcher/apps.svg", "launcher/chat_bubble.svg", "launcher/settings.svg", "power.svg"), nomes[1:])),
+                    foco - 1, "e", y0=46, passo=22)
+        self.icone("search.svg", 13, 21, 13)
+        self.ret(30, 19, 84, 17, "#FFFFFF", borda=self.destaque)
+        self.texto(nomes[0], 35, 20, "R12", "#707070", sublinhar=atalhos(nomes[1:] + nomes[:1])[-1])
+        if foco == 0:
+            self.seletor(14, 27)
+
+    def status(self, hora="10:15", data=None, ligados=(True, True, True, True), volume=30, brilho=40, linha=0, atalho=0):
+        """O Status: painel da direita na altura toda. linha: 0 = ícones, 1 = volume, 2 = brilho."""
+        px, pw = 123, 117
+        self.escurecer(0.5, (0, 0, L, A))
+        self.ret(px, 0, pw, A, self.fundo)
+        f = fonte("M26")
+        self.texto(hora, px + pw // 2, 12 - 6, "M26", alinha="c")
+        self.texto(data or self.tr("Ter, 22 dez", "Tue, Dec 22", "Mar, 22 dic"), px + pw // 2, 36, "M12", alinha="c")
+        for i, (arq, on) in enumerate(zip(("launcher/wifi.svg", "bluetooth.svg", "sms.svg", "hub.svg"), ligados)):
+            if i == 1 and not on:
+                arq = "bluetooth_disabled.svg"
+            cx = px + 20 + i * 83 // 3
+            self.icone(arq, cx - 6, 64, 12, self.destaque if on else "#999999")
+            if linha == 0 and atalho == i:
+                self.seletor(cx - 6, 70)
+        for k, (arq, v, cy) in enumerate((("launcher/volume_up.svg", volume, 96), ("brightness.svg", brilho, 117)), 1):
+            self.icone(arq, px + 14, cy - 5, 10)
+            self.ret(px + 32, cy - 2, 77, 4, self.trilho)
+            if v:
+                self.ret(px + 32, cy - 2, 77 * v // 100, 4, self.destaque)
+            if linha == k:
+                self.seletor(px + 14, cy)
 
     def popup(self, categoria, titulo, msg, foco=None, nao_vermelho=False):
         """categoria: alerta, decisao, erro, bloqueio, sucesso ou info. O foco começa no botão
@@ -431,7 +636,32 @@ class Tela:
         i_nao = len(rot) - 2
         if foco is None:
             foco = i_nao if nao_vermelho else len(rot) - 1
-        self.botoes(rot, 109, 221, foco, sublinhar=True, cores={i_nao: self.vermelho} if nao_vermelho else None)
+        self.botoes(rot, 109, 221, foco, cores={i_nao: self.vermelho} if nao_vermelho else None, traco=13)
+
+    # --- por dentro ---
+    def _faixa_clara(self, y0, y1) -> bool:
+        """fundo::medirMesa: a média de luminância da faixa decide se a placa é clara ou escura."""
+        v = [self._lum_px(x, y) for y in range(y0, y1, 3) for x in range(0, L, 2)]
+        return sum(v) / len(v) > 0.245
+
+    def _lum_px(self, x, y) -> float:
+        return _lum(self.img.getpixel((x, y)))
+
+    def _placa(self, caixa, clara, raio=0):
+        """30% de preto (ou de branco, numa foto clara) por cima da foto."""
+        m = Image.new("L", (L * 4, A * 4), 0)
+        x0, y0, x1, y1 = (v * 4 for v in caixa)
+        ImageDraw.Draw(m).rounded_rectangle((x0, y0, x1 - 1, y1 - 1), raio * 4, fill=77)
+        self.img.paste((255,) * 3 if clara else (0,) * 3, (0, 0), m.resize((L, A), Image.BOX))
+
+    @staticmethod
+    def _contraste_icone(im, fundo) -> float:
+        soma = peso = 0
+        for r, g, b, a in zip(*[iter(im.tobytes())] * 4):
+            if a >= 64:
+                soma += contraste((r, g, b), fundo) * a
+                peso += a
+        return soma / peso if peso else 21
 
     # --- conferência -------------------------------------------------------------------
     def _conferir_texto(self, s, cx, cor):
@@ -463,6 +693,33 @@ class Tela:
         self.pronta().resize((L * escala, A * escala), Image.NEAREST).save(caminho)
 
 
+@lru_cache(None)
+def _letra_a() -> Image.Image:
+    a = Image.open(IMG / "logo_a.png").convert("RGBA")
+    m = a.getchannel("A")
+    if m.getextrema()[0] == 255:
+        m = a.convert("L").point(lambda v: 255 - v)
+    return m.crop(m.getbbox()).resize((8, 8), Image.LANCZOS).point(lambda v: min(255, int(v * 1.15)))
+
+
+def atalhos(nomes) -> list:
+    """A posição da letra de atalho de cada nome (ui/atalho.h): a primeira letra; ocupada, a
+    primeira de outra palavra; senão, uma das seguintes. None = sem atalho."""
+    import unicodedata
+    base = lambda c: unicodedata.normalize("NFD", c)[0].lower()
+    usadas, saida = set(), []
+    for n in nomes:
+        pos = None
+        if n:
+            inicio = [i for i, c in enumerate(n) if c.isalnum() and (i == 0 or not n[i - 1].isalnum())]
+            resto = [i for i, c in enumerate(n) if c.isalnum() and i not in inicio]
+            pos = next((i for i in inicio + resto if base(n[i]) not in usadas), None)
+            if pos is not None:
+                usadas.add(base(n[pos]))
+        saida.append(pos)
+    return saida
+
+
 def prancha(telas, caminho, colunas=2, escala=4, titulo=None):
     """Junta as telas ampliadas (sem suavizar), com o nome embaixo, e escreve os avisos."""
     m, rot = 24, 34
@@ -488,37 +745,49 @@ def prancha(telas, caminho, colunas=2, escala=4, titulo=None):
     print(f"{caminho}: {len(telas)} tela(s), {n} aviso(s)")
 
 
+FOTO = "wallpaper/mountain/alvorada.png"
+
+
 def _exemplos():
     """Telas aprovadas, com as coordenadas do firmware."""
-    a = Tela(nome="Área de trabalho", wallpaper="dashboard.png")
-    a.barra(apps=["MyPC9.png"], notif=True)
-    for i, ic in enumerate(("MyPC", "TrashClean", "folderfull", "Terminal", "shop")):
-        im = _png(f"Icon/{ic}.png", None)
-        cx, cy = (35, 84, 133, 182)[i // 2], (45, 91)[i % 2]
-        a.figura(f"Icon/{ic}.png", cx - im.width // 2, cy - im.height // 2)
-        if i == 0:
-            a.seletor(cx - 18, cy)
-    a.texto("Meu M5", 120, 119, "M12", "#FFFFFF", "c")
+    a = Tela(nome="Área de trabalho", wallpaper=FOTO)
+    a.barra(notif=True)
+    a.dock(foco=0, nome="Meu M5")
 
-    b = Tela(nome="Configurações")
-    b.janela("Configurações", apps=["settings9.png"], na_tela=0)
-    for i, (ic, s) in enumerate((("bluetooth.svg", "Bluetooth"), ("launcher/wifi.svg", "Wi-Fi"),
-                                 ("palette.svg", "Personalizar"), ("battery.svg", "Bateria"),
-                                 ("deployed_code.svg", "Apps"))):
-        y = 34 + i * 19
-        b.icone(ic, 23, y + 3, 9)
-        b.texto(s, 36, y, "M12")
-        if i == 0:
-            b.seletor(20, y + 7)
+    b = Tela(nome="Área de trabalho, foto clara", wallpaper="wallpaper/mountain/dia.png")
+    b.barra(apps=["terminal"])
+    b.dock(foco=4, nome="Loja")
 
-    c = Tela(nome="Pop-up", wallpaper="dashboard.png")
-    c.popup("decisao", "Excluir", "Excluir definitivamente \"notas.txt\"? Não dá para desfazer.", nao_vermelho=True)
+    c = Tela(nome="Lançador", wallpaper=FOTO)
+    c.barra()
+    c.dock(foco=0, nome="Meu M5")
+    c.lancador()
 
-    e = Tela(nome="Painel, tema escuro", escuro=True)
-    e.janela("/Usuário/Ana/Documentos/", icones=("search.svg", "more_vert.svg"))
-    e.painel([("create_new_folder.svg", "Nova pasta"), ("select.svg", "Selecionar"), ("select_all.svg", "Selecionar tudo"),
+    d = Tela(nome="Status, tema escuro", escuro=True, wallpaper=FOTO)
+    d.barra()
+    d.dock(foco=None)
+    d.status(ligados=(True, False, False, True))
+
+    e = Tela(nome="Lista padrão (Configurações)")
+    e.janela("Configurações/Bluetooth", apps=["config"], na_tela=0)
+    e.lista([("bluetooth.svg", "Bluetooth", True), (None, "Receber mensagens do celular", False),
+             (None, "Como parear um celular"), ("#", "Celulares pareados"), ("=", "Celular da Ana", "Conectado")])
+
+    itens = [("pasta", "gravações"), ("pasta", "textos"), ("vazia", "prints"), ("texto", "lista de compras.txt"),
+             ("arquivo", "backup.bin"), ("texto", "notas.txt")]
+    f = Tela(nome="Janela padrão, blocos")
+    f.pasta("/int/Usuários/Ana", itens, foco=1, apps=["arquivos"], na_tela=0)
+    g = Tela(nome="Janela padrão, lista, tema escuro", escuro=True)
+    g.pasta("/int/Usuários/Ana", itens, foco=3, lista=True, apps=["arquivos"], na_tela=0)
+
+    h = Tela(nome="Menu de opções")
+    h.pasta("/int/Usuários/Ana", itens, foco=1, apps=["arquivos"], na_tela=0)
+    h.painel([("create_new_folder.svg", "Nova pasta"), ("select.svg", "Selecionar"), ("select_all.svg", "Selecionar tudo"),
               ("drag_pan.svg", "Mover"), ("delete.svg", "Excluir"), ("copy.svg", "Copiar")], foco=1)
-    return [a, b, c, e]
+
+    i = Tela(nome="Pop-up", wallpaper=FOTO)
+    i.popup("decisao", "Excluir", "Excluir definitivamente \"notas.txt\"? Não dá para desfazer.", nao_vermelho=True)
+    return [a, b, c, d, e, f, g, h, i]
 
 
 if __name__ == "__main__":

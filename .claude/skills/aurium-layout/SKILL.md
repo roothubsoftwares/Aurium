@@ -24,7 +24,7 @@ escolher, e só depois os números. Fale com ele em português, sem jargão de d
    As notas mais novas valem por cima das tabelas antigas da mesma seção.
 2. **O código** em `firmware/src/ui/`: as constantes `constexpr` são o que está no aparelho.
    Se divergir do CLAUDE.md, diga ao mantenedor em vez de escolher calado.
-3. **`references/padroes.md`** desta skill: resumo das medidas e das peças prontas. Leia antes
+3. **`references/padroes.md`** desta skill: o gosto do mantenedor, as medidas e as peças prontas. Leia antes
    de desenhar. É um resumo: se divergir dos dois acima, corrija-o.
 
 ## O aparelho muda o que é bom design
@@ -66,8 +66,8 @@ Escreva um script na pasta temporária da sessão que importa `scripts/aurium_te
 Uma função por proposta, com `idioma` e `escuro` como parâmetros, para as variações saírem de
 graça. Rode com `python -X utf8`.
 
-- Use as peças prontas (`barra`, `janela`, `painel`, `popup`, `chave`, `botoes`, `seletor`)
-  onde o sistema já tem a peça. Uma tela não ganha uma versão própria do seletor ou do pop-up:
+- Use as peças prontas (`barra`, `dock`, `pasta`, `janela`, `lista`, `painel`, `lancador`,
+  `status`, `popup`, `chave`, `botoes`, `campo`, `seletor`) onde o sistema já tem a peça. Uma tela não ganha uma versão própria do seletor ou do pop-up:
   consistência é o que faz o sistema parecer um só.
 - Conteúdo de exemplo verossímil e em português, com pelo menos um nome comprido. Dados
   pessoais do mantenedor não entram no exemplo.
@@ -108,6 +108,16 @@ O formato é o do projeto:
 As coordenadas da prévia valem direto no C++: `t.texto(s, x, y, "M12")` é
 `texto::desenhar(fundo, Fonte::M12, s, x, y, cor)`.
 
+### 7. Programar a tela aprovada
+Monte com as peças do firmware, para uma mudança de visual continuar valendo em todo lugar:
+- cores de `cor::tema(escuro)` e `seletor::cor()`, nunca um número de cor de tema escrito na tela;
+- textos de `estilo::titulo()`, `info()` e `leitura()`, que seguem o tamanho da Acessibilidade;
+- `linha::desenhar` nas listas, `pasta::` na janela de itens, `gaveta::` nos painéis que deslizam,
+  `popup::mostrar` nos avisos, `atalho::escolher` nas letras sublinhadas, `janela::esperar` nas teclas;
+- textos em pt, en e es. Um app em Lua usa a API de `docs/api-apps.md` (`ui.pasta` já é a janela padrão).
+
+Avise antes de gravar no aparelho. Depois, confira o print de cada estado nos dois modos.
+
 ## Criticar uma tela existente
 Refaça-a no gerador com as constantes do código (ou peça um print: Opt + Espaço salva um .bmp
 nos Documentos). Liste no máximo 5 problemas, do que mais atrapalha ao menor, cada um com o
@@ -119,3 +129,8 @@ o que está bom e deve ficar.
   nitidez do painel. Cantos redondos podem diferir em 1 px.
 - Animação: mostre 3 ou 4 quadros e descreva o tempo em ms.
 - Quebrar uma regra do CLAUDE.md é permitido **como proposta**, dizendo qual regra e por quê.
+
+## Manter esta skill em dia
+Quando o mantenedor aprovar algo que muda o padrão (cor, peça, medida, tecla), atualize na mesma
+tarefa o `CLAUDE.md`, o `references/padroes.md` e a peça do gerador. Senão a próxima conversa
+desenha o visual antigo.

@@ -1,84 +1,94 @@
 # Medidas e peças do Aurium OS
 
-Resumo de 2026-12-22. Quem manda é o CLAUDE.md e as constantes de `firmware/src/ui/`.
+Resumo de 2026-12-23. Quem manda é o CLAUDE.md (seção 5, "Visual novo" e as notas mais novas) e o
+código de `firmware/src/ui/`. O gerador lê as cores direto de `ui/cores.h`.
+
+## O gosto do mantenedor (o que ele aprovou e o que recusou)
+- **Imagem primeiro.** Ele escolhe olhando; só depois vai para o aparelho.
+- **Menos coisas.** Recusou o Lançador e o Status "entulhados". Cada coisa num lugar só: volume e
+  brilho no Status, notificações no Lançador, bateria na barra.
+- **Ícones simples:** forma cheia, sem degradê, no máximo 4 cores, legíveis com 10 px.
+- **Uma cor de marca**, viva nos dois modos: o roxo escuro foi recusado porque apagou no escuro.
+- **Montanhas** são o tema: papéis de parede e fotos das contas (animais de montanha).
+- Movimento curto e com sentido: painéis que deslizam em 0,5 s e voltam pelo mesmo caminho.
+- Textos para quem não é técnico, sem jargão. Nada de "Pular" ou "Continuar" onde o Enter já serve.
 
 ## Grade
 | Faixa | y |
 |---|---|
 | Barra superior | 0 a 14 |
-| Caminho e ícones da janela | 15 a 28, linha em 29 |
-| Conteúdo de uma janela | 30 a 134 (105 linhas) |
-| Conteúdo sem cabeçalho | 15 a 134 (120 linhas) |
+| Cabeçalho da janela | 15 a 29, linha em 30 (nas Configurações, linha em 29) |
+| Conteúdo | até 134 (a janela em blocos tem um rodapé a partir de 117) |
 
-Margens: 5 a 10 px à esquerda, conteúdo até x = 228 a 230. Botões no canto terminam em x = 230.
+Conteúdo até x = 228; botões do canto terminam em x = 230; rolagem de 3 px em x = 233.
 
-## Fontes que existem no firmware
-| Nome | Fonte | Altura da linha | Maiúscula | Uso |
+## Texto padrão (`ui/estilo.h`)
+| Estilo | Pequeno | Médio | Grande | Uso |
 |---|---|---|---|---|
-| R12 | Roboto 12 | 15 | 9 | texto comum; **o menor permitido** |
-| M12 | Roboto Medium 12 | 15 | 9 | título, botão, item em foco |
-| R14 | Roboto 14 | 17 | 10 | destaque leve |
-| R18 | Roboto Medium 18 | 22 | 13 | título grande |
-| R22 | Roboto 22 | 27 | 16 | boas-vindas |
-| M34 | Roboto Medium 34, só `0-9 : -` | 41 | ~24 | hora, valor grande |
-| R40 | Roboto Medium 40, só `0-9 : -` | | | valor maior |
-| P12 | Poppins Medium 12 | | | só a marca |
-| U12, UB12 | Ubuntu Mono 12 | 13 | | Terminal |
-| M8 | Roboto Medium 8, só `F n 0-9 % -` | 10 | | bateria e Fn |
+| Título | M14 | M16 | R18 (é Medium) | nome do app em foco, títulos |
+| Informação | M12 | M14 | M16 | hora, data, caminho, valores |
+| Leitura | R12 | R14 | R16 | listas, mensagens |
 
-`y` é o **topo da linha**: a maiúscula de R12 e M12 começa 3 px abaixo. Para centrar um texto
-de 12 em cy, use y = cy - 7. Passo entre linhas de texto corrido: 14 px.
-Caracteres: ASCII, Latin-1, `•`, `…`, `−`. Não há setas nem emojis: desenhe triângulos.
-Fonte ou tamanho novo custa flash: proponha só se mudar muito a tela.
+Alturas: linha de Informação 15, 17, 19; de Título 17, 19, 22. As coordenadas daqui são as do
+Pequeno, que é o padrão. **R12 é o menor permitido.** Só para números: M26 (hora do Status), M34
+(bloqueio), M8 (bateria). Outras: R22 (boas-vindas), P12 (marca), U12 e UB12 (Terminal).
+`y` é o **topo da linha**: a maiúscula começa 3 px abaixo. Para centrar um texto de 12 em cy, use
+y = cy - 7. Texto corrido: 14 px entre linhas. Caracteres: ASCII, Latin-1, `•`, `…`, `−`; sem
+setas nem emojis. Fonte ou tamanho novo custa flash, e **sobram uns 96 KB**.
 
-## Cores
+## Cores (`ui/cores.h`)
 | Papel | Claro | Escuro |
 |---|---|---|
-| Fundo | `#FFFFFF` | `#333333` |
-| Texto e ícones | `#333333` | `#E6E6E6` |
-| Valor, texto secundário | `#827E7E` | `#A1A1A1` |
-| Linha | `#999999` | `#7B7D7B` |
-| Trilho | `#E6E6E6` | `#505050` |
-| Erro, ação perigosa | `#BA0000` | `#FF7D7D` |
-| Sucesso | `#33CC33` | `#ADEBAD` |
-| Aviso | `#F9A454` | `#FDDABA` |
+| fundo | `#F7F7F7` | `#292D32` |
+| texto, ícones | `#333333` | `#E6E6E6` |
+| apagado (valor, texto secundário) | `#827E7E` | `#A1A1A1` |
+| linha | `#999999` | `#7B7D7B` |
+| trilho | `#C0C0C0` | `#525252` |
+| faixa | `#E6E6E6` | `#1A1A1A` |
+| erro, ação perigosa | `#BA0000` | `#FF7D7D` |
+| sucesso | `#33CC33` | `#ADEBAD` |
+| aviso | `#F9A454` | `#FDDABA` |
 
-**Destaque**: `#008EB5` por padrão, mas **a conta troca** (18 cores ou qualquer uma). Nenhum
-layout pode depender de ele ser azul; teste com `destaque="#FFC107"` também. Uso: barra
-superior, seletor, borda das caixas, chave ligada, botão principal.
+**Destaque:** `#379DF1`, mas **a conta troca** (18 cores de `PALETA`, ou qualquer uma). Nenhum
+layout pode depender de ele ser azul: teste também com `destaque="#FFC107"`. A barra usa a cor pura;
+as telas, a ajustada ao modo (`t.destaque`). Serve para caixas, chaves, botão principal e barras.
+**A seta não usa o destaque**: é branca no escuro e `#333333` no claro.
 
 ## Peças
-| Peça | Medida | Método |
-|---|---|---|
-| Seletor ▶ | 5x6, começa 9 px antes do objeto | `seletor(x_objeto, cy)` ou `texto(..., foco=True)` |
-| Barra superior | 240x15; os itens dela têm contorno de 1 px em vez do ▶ | `barra()` |
-| Janela | caminho em x 5; busca em x 226; Minimizar e Fechar na barra | `janela()` |
-| Lista de Configurações | ícone 9 em x 23, texto M12 em x 36, passo 19, 1.º topo em y 34 | |
-| Lista de pastas | ícone 26 em x 15, texto R12 em x 45, passo 26, centros a partir de y 46 | |
-| Lista de apps | ícone 20 em x 16, texto em x 46, passo 24, 4 por tela | |
-| Grade da área de trabalho | ícone 36; centros x 35, 84, 133, 182 e y 45, 91; "+" em x 214 | |
-| Grade da Loja | ícone 36; centros x 32, 78, 124, 170, 216 e y 42, 84 | |
-| Painel lateral | x 136 a 239 (ou 0 a 119 à esquerda), resto 40% mais escuro, ícone 10, passo 19 | `painel()` |
-| Pop-up | 230x125, 6 categorias fixas, fundo 50% mais escuro | `popup()` |
-| Chave | 16x8, termina em x 228 | `chave(cy, ligada)` |
-| Barra de valor | 122x4 em x 103 | `valor_barra()` |
-| Caixa de texto | borda de 1 px no destaque, altura de 18 a 22 | `campo()` |
-| Progresso | 180x8 em x 30, raio 4 | `ret()` |
-| Mais conteúdo | ▼ ou ▲ de 6x5 | `seta()` |
+| Peça | Medida | No gerador | No C++ |
+|---|---|---|---|
+| Seta de seleção | 4x8, começa 8 px antes do objeto | `seletor()`, `texto(foco=True)` | `seletor::` |
+| **Linha de lista** | ícone 12 em x 14, texto em x 30 (14 sem ícone), 16 px entre linhas (22 em menu curto), R12, M12 só no foco | `lista()` | `linha::desenhar` |
+| Barra superior | "a", apps a cada 15 px, hora; na área de trabalho, transparente e com a bateria | `barra()` | `barra::` |
+| Área de trabalho | foto, dock em y 105 a 128, item em foco maior e com o nome em cima | `dock()` | `tela_area` |
+| **Janela padrão** | caminho; blocos 7x3 de 20 px ou lista de 5 com ícone de 16 | `pasta()` | `pasta::` (Lua: `ui.pasta`) |
+| Janela das Configurações | caminho, busca, linha em 29, lista a partir de y 34 | `janela()` + `lista()` | `app_configuracoes` |
+| Lançador | 120 px à esquerda, desce da barra | `lancador()` | `gaveta::` |
+| Status | x 123 a 239, altura toda, vem da direita; resto 50% mais escuro | `status()` | `status::` |
+| Menu ⋮ | a partir de x 113; resto 40% mais escuro | `painel()` | |
+| Lista de apps | ícone colorido de 20, texto em x 46, 24 px entre linhas, 4 por tela | `app()` | |
+| Pop-up | 230x125, 6 categorias fixas, fundo 50% mais escuro | `popup()` | `popup::mostrar` |
+| Chave | 16x8, termina em x 228 | `chave(cy, ligada)` | |
+| Caixa de texto | borda de 1 px no destaque, altura de 17 a 22 | `campo()` | `campo.h` |
+| Mais conteúdo | ▼ ou ▲ de 6x5 | `seta()` | |
 
-Raio dos cantos: 3 px (caixas), 4 px (chaves, trilhos). Sem sombras.
-Ícones de sistema: Material Symbols em uma cor só, 9 a 14 px. Ícones de app: coloridos,
-36 (grade), 20 (lista) e 9 (barra).
+Raio dos cantos: 3 ou 4 px. Sem sombras, menos a de 1 px do nome sobre a foto.
+**Ícones:** de uma cor (Material Symbols de `img/`) nos menus, 10 a 15 px. Coloridos para apps e
+arquivos: 20 (listas, dock em foco), 16 (dock, lista de arquivos), 10 (barra). Ícone novo do sistema
+entra em `firmware/tools/desenhar_icones.py` (512x512, sai em `img/Icon/sistema/`). Jogos têm o seu.
 
 ## Texto sobre foto
-Branco, com um escurecimento por baixo: 25 linhas até 20% na área de trabalho, 110 linhas até
-80% no bloqueio (`Tela(wallpaper=..., gradiente=(linhas, força))`). A pessoa pode pôr qualquer
-foto de fundo: teste com `dashboard.png` e com uma clara, como `wallpaper/sugar.png`.
-O azul do seletor quase some na madeira padrão (1,7:1): sobre foto, o foco precisa de uma base
-própria (placa, contorno, tamanho). `MoreAppDashboard.png` é branco: some em placa ou foto clara.
+O sistema mede a foto: faixa escura leva placa preta a 30% e texto branco com sombra; faixa clara,
+placa branca e texto `#333333`. Teste com `wallpaper/mountain/alvorada.png` (o padrão), `dia.png`
+(clara) e `nevoa.png` (clara em cima, escura embaixo). Bloqueio: `noite.png` com
+`gradiente=(110, 0.8)`.
 
 ## Teclas
-Setas, Enter, Esc/Del (voltar), Tab (próxima zona). Com caixa de texto na tela, as setas pedem
-Fn e nenhum botão tem letra de atalho. ↑ no primeiro item sobe ao cabeçalho e dali à barra.
-**Opt + qualquer tecla é do sistema.** Segurar o Enter abre o menu do item.
-Botão principal: o último à direita. Ação sem volta: Decisão, com o Não em vermelho e em foco.
+- Setas, Enter, Esc/Del (voltar), Tab (próxima zona). ↑ no primeiro item sobe ao cabeçalho e à barra.
+- Sem caixa de texto, `; . , /` são as setas mesmo sem o Fn.
+- **Letra de atalho:** todo botão e item de menu tem uma letra sublinhada que vale como o Enter
+  (`atalhos()`; `atalho::escolher`). Sem letra: valores, redes, contas, arquivos.
+- **Caixa de texto:** a tela abre com a seta na caixa e "Enter: digitar"; Enter começa e confirma,
+  Esc para. Só as senhas de entrar e desbloquear digitam direto.
+- **Opt + qualquer tecla é do sistema.** Segurar o Enter abre o menu do item.
+- Botão principal: o último à direita. Ação sem volta: Decisão, com o Não em vermelho e em foco.
