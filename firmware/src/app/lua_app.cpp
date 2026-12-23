@@ -36,6 +36,9 @@ extern "C" {
 #include "../ui/janela.h"
 #include "../ui/pasta.h"
 #include "../ui/popup.h"
+#include "../core/bluetooth.h"
+#include "../core/shell.h"
+#include "../ui/tela_azul.h"
 #include "../ui/texto.h"
 
 namespace lua_app {
@@ -891,36 +894,16 @@ void telaInicial() {
     hal::tela().fillRect(0, TOPO, LARGURA, ALTURA, corFundo());
 }
 
-// Tela azul (seção 6): desenhada direto na tela, sem buffer (a RAM pode estar no limite).
-void telaAzul() {
-    auto& t = hal::tela();
-    constexpr uint16_t AZUL = 0x03DA;  // #0078D7
-    t.clearClipRect();
-    t.fillScreen(AZUL);
-    t.setTextDatum(middle_center);
-    t.setTextColor(0xFFFF, AZUL);
-    t.setFont(texto::fonte(Fonte::R18));
-    t.setTextSize(2);
-    t.drawString(":'(", 120, 36);
-    t.setTextSize(1);
-    t.setFont(texto::fonte(Fonte::R14));
-    t.drawString(g_nome, 120, 74);
+// Tela azul (seção 6): o app passou do limite. O aparelho fica nela até religar pela chave.
+[[noreturn]] void telaAzul() {
     char m[64];
-    snprintf(m, sizeof(m), idioma::atual() == idioma::Lingua::En ? "Memory: %u KB of %u KB" : "Memória: %u KB de %u KB",
+    snprintf(m, sizeof(m), janela::L("Memória: %u KB de %u KB", "Memory: %u KB of %u KB", "Memoria: %u KB de %u KB"),
              (unsigned)((g_pico + 1023) / 1024), (unsigned)LIMITE_KB);
-    t.setFont(texto::fonte(Fonte::R12));
-    t.drawString(m, 120, 96);
-    t.setFont(texto::fonte(Fonte::R12));
-    t.drawString(idioma::atual() == idioma::Lingua::Pt ? "Enter ou Esc volta"
-                 : idioma::atual() == idioma::Lingua::Es ? "Enter o Esc vuelve" : "Enter or Esc to go back",
-                 120, 122);
-    t.setTextDatum(top_left);
-    for (;;) {
-        sistema::tick();
-        teclado::Evento ev;
-        while (teclado::proximo(ev))
-            if (ev.tipo == teclado::Tipo::Tecla && (ev.tecla == Tecla::Enter || ev.ehEsc())) return;
-    }
+    // A memória do app sai antes: sem ela livre, os textos da tela azul não apareciam.
+    if (L) { lua_close(L); L = nullptr; }
+    delete g_faixa;
+    g_faixa = nullptr;
+    tela_azul::mostrar(g_nome, m);
 }
 
 void mostrarErro() {
@@ -1243,7 +1226,6 @@ Saida executarPython(char* codigo, size_t n) {
     } else if (g_pyFim == FIM_SEM_MEMORIA) {
         g_pico = ram;
         telaAzul();
-        saida = Saida::Erro;
     } else if (g_pyFim == FIM_ERRO) {
         resumirErro();
         popup::mostrar(popup::Categoria::Erro, g_nome, g_erro);
@@ -1309,6 +1291,14 @@ bool suspenso(const char* id, int conta) {
 
 const char* aberto() { return L || g_python ? g_id : ""; }
 
+// O pico que o app declara no manifesto, em KB (sem ele, um valor de jogo).
+static int memoriaDoApp(const char* id) {
+    JsonDocument doc;
+    File f = apps::abrir(id, "manifest.json");
+    if (f) { deserializeJson(doc, f); f.close(); }
+    return constrain((int)(doc["memoria_kb"] | 90), 10, (int)LIMITE_KB);
+}
+
 Saida executar(const char* id, int conta) {
     strlcpy(g_id, id, sizeof(g_id));
     strlcpy(g_conta, contas::conta(conta).id, sizeof(g_conta));
@@ -1326,9 +1316,16 @@ Saida executar(const char* id, int conta) {
         m5remote::soltarParada();
         memoria::imprimir("sem o remote");
     }
+    // Ainda não cabe: o Bluetooth sai enquanto o app está aberto e volta quando ele fechar.
+    struct SemBluetooth { ~SemBluetooth() { bluetooth::pausar(false); } } semBluetooth;
+    // Os 60 KB a mais são da tela dos jogos (ui.quadro) e das mensagens que chegarem.
+    if (bluetooth::ligado() && (memoria::ler().livre < (size_t)(memoriaDoApp(id) + 60) * 1024 || memoria::ler().maiorBloco < 50 * 1024)) {
+        bluetooth::pausar(true);
+        memoria::imprimir("sem o bt");
+    }
 
     // Apps não assinados só rodam no modo desenvolvedor (12.1 e 12.3).
-    const bool dev = config::aparelho().modoDesenvolvedor;
+    const bool dev = shell::liberado();
     if (!dev && !assinado) {
         popup::mostrar(popup::Categoria::Erro, g_nome,
                        idioma::atual() == idioma::Lingua::Pt ? "App não assinado: ligue o modo desenvolvedor."
@@ -1484,9 +1481,8 @@ Saida executar(const char* id, int conta) {
     barra::definirJanela(false);
     if (r == Res::Memoria) {
         registrar("estourou a memoria: pico %u KB de %u KB", (unsigned)(g_pico / 1024), (unsigned)LIMITE_KB);
-        telaAzul();
         apagarEstado();
-        saida = Saida::Erro;
+        telaAzul();
     } else if (r == Res::Erro) {
         mostrarErro();
         saida = Saida::Erro;

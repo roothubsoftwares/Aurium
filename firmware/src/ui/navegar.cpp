@@ -14,6 +14,7 @@
 #include "popup.h"
 #include "status.h"
 #include "tela_guardada.h"
+#include "tela_notificacoes.h"
 
 namespace navegar {
 
@@ -102,7 +103,7 @@ Filtro abrirItem(const barra::Foco& f) {
             devolver();  // o app que já está na tela
             return Filtro::Engolir;
         }
-        case barra::Item::Notificacao: barra::definirNotificacao(false); devolver(); return avisar(Aviso::Notificacoes);
+        case barra::Item::Notificacao: devolver(); return avisar(Aviso::Notificacoes);
         case barra::Item::Atualizacao: return pedirItem(configuracoes::ITEM_UPDATE);
         case barra::Item::Hora: devolver(); return avisar(Aviso::Status);
         default: return Filtro::Engolir;
@@ -198,7 +199,7 @@ Filtro atalho(const Evento& ev) {
         case 'v': return pedirItem(configuracoes::ITEM_VOLUME);
         case 'w': return pedirItem(configuracoes::ITEM_WIFI);
         case 'b': return pedirItem(configuracoes::ITEM_BLUETOOTH);
-        case 'n': barra::definirNotificacao(false); return avisar(Aviso::Notificacoes);
+        case 'n': return avisar(Aviso::Notificacoes);
         case 'i': return ajudaPropria() || g_ocupado ? Filtro::Passar : avisar(Aviso::Ajuda);
         case 'm': case 'x':  // só no controle do PC (ui/remote_controle, ui/app_remote)
             return m5remote::estado() == m5remote::Estado::Vendo ? Filtro::Passar : Filtro::Engolir;
@@ -304,9 +305,13 @@ void verificar() {
             else if (s == status::Saida::Bluetooth) pedirItem(configuracoes::ITEM_BLUETOOTH);
             else if (s == status::Saida::Remote && strcmp(barra::appNaTela(), "remote")) pedirApp("remote");
         }
+    } else if (a == Aviso::Notificacoes) {
+        if (tela_guardada::guardar("sistema")) {
+            tela_notificacoes::abrir();
+            tela_guardada::restaurar("sistema");
+        }
     } else {
-        porCima(a == Aviso::Gerenciador ? L("Gerenciador de tarefas", "Task manager", "Administrador de tareas")
-                                        : L("Notificações", "Notifications", "Notificaciones"),
+        porCima(L("Gerenciador de tarefas", "Task manager", "Administrador de tareas"),
                 L("Em breve.", "Coming soon.", "Próximamente."), popup::Categoria::Info);
     }
     g_ocupado = false;

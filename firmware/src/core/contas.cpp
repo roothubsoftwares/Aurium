@@ -1,4 +1,5 @@
 #include "contas.h"
+#include "bluetooth.h"
 
 #include <Arduino.h>
 #include <Preferences.h>
@@ -392,6 +393,7 @@ bool apagar(int i) {
         for (int j = 0; j < g_n; j++) admins += g_reg[j].c.admin;
         if (admins <= 1) return false;
     }
+    bluetooth::esquecerConta(g_reg[i].c.id);
     char caminho[48];
     snprintf(caminho, sizeof(caminho), "/usuarios/%s", g_reg[i].c.id);
     // Nos dois discos, inclusive os Documentos do C:.

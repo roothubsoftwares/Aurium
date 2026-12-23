@@ -1,5 +1,7 @@
 #include "sistema.h"
 #include "bateria.h"
+#include "bluetooth.h"
+#include "../ui/aviso_bluetooth.h"
 #include "../ui/aviso_bateria.h"
 
 #include <Arduino.h>
@@ -48,8 +50,10 @@ void tick() {
     shell_serial::atualizar();
     wifi::atualizar();
     m5remote::atualizar();
+    bluetooth::atualizar();
     central::verificar();        // o PC (modo central) instalando um app ou o sistema
     pedido_remoto::verificar();  // um PC pedindo pelo cabo: pop-up em qualquer tela
+    aviso_bluetooth::verificar();  // o código de um celular pareando
     bateria::atualizar();
     aviso_bateria::verificar();  // 20% e 80% (9.12), por cima de qualquer tela
     navegar::verificar();        // print, ajuda e avisos pedidos por um atalho

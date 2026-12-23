@@ -1,4 +1,5 @@
 #include "shell_serial.h"
+#include "bluetooth.h"
 #include "shell.h"
 
 #include <Arduino.h>
@@ -196,7 +197,7 @@ void executar(char* linha) {
     }
     const bool soSerial = !strcmp(cmd, "arq-abrir") || !strcmp(cmd, "arq-b64") || !strcmp(cmd, "arq-fechar") ||
                           !strcmp(cmd, "arq-bin") || !strcmp(cmd, "rm") || !strcmp(cmd, "remote") || !strcmp(cmd, "tecla") || !strcmp(cmd, "arq-ler") ||
-                          !strcmp(cmd, "travar") || !strcmp(cmd, "tela-ler");
+                          !strcmp(cmd, "tela-ler");
     if (soSerial && !shell::liberado()) {
         Serial.printf("%s: so com o modo desenvolvedor ligado (Configuracoes > Sistema)\n", cmd);
         return;
@@ -224,12 +225,15 @@ void executar(char* linha) {
         Serial.println(arg && teclado::simular(arg) ? "ok" : "uso: tecla <opt+v|fn+;|enter|...>");
         return;
     }
-    if (!strcmp(cmd, "travar")) {  // teste do registro de uso: um erro de memória ou um laço sem fim
-        Serial.println("travando de propósito");
-        delay(50);
-        if (arg && !strcmp(arg, "laco")) for (;;) {}
-        *(volatile int*)4 = 1;
+#ifdef AURIUM_TESTE_SERIAL
+    if (!strcmp(cmd, "bt-dados")) {  // teste: base64 do que o celular mandaria
+        uint8_t b[96];
+        size_t n = 0;
+        if (arg) mbedtls_base64_decode(b, sizeof(b), &n, (const uint8_t*)arg, strlen(arg));
+        bluetooth::testar(b, n);
+        return;
     }
+#endif
     if (!strcmp(cmd, "tela-ler")) {  // teste: a tela de agora em base64 (RGB565), mesmo sem conta
         uint16_t px[120];
         uint8_t t[324];

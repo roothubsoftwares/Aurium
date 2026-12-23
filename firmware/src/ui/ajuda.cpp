@@ -177,8 +177,8 @@ void mostrar(Origem o, const char* titulo) {
     v.corRolagem = cor::tema(escuro).trilho;
     const uint32_t t0 = millis();
     quebrar(v);
-    Serial.printf("[ajuda] %s: %d linha(s), %u bytes, quebrado em %lu ms\n", titulo, v.n, (unsigned)o.tam,
-                  millis() - t0);
+    // Sem o título: pode ser o de uma mensagem do celular.
+    Serial.printf("[ajuda] %d linha(s), %u bytes, quebrado em %lu ms\n", v.n, (unsigned)o.tam, millis() - t0);
 
     barra::desenhar();
     hal::tela().fillRect(0, 15, 240, 120, v.fundo);
@@ -278,7 +278,7 @@ String textoSistema() {
         {"Opt + I", "Esta ajuda", "This help", "Esta ayuda"},
         {"Opt + Espaço", "Print da tela", "Screenshot", "Captura de pantalla"},
         {"Opt + Del", "Gerenciador de tarefas (em breve)", "Task manager (soon)", "Administrador de tareas (pronto)"},
-        {"Opt + N", "Notificações (em breve)", "Notifications (soon)", "Notificaciones (pronto)"},
+        {"Opt + N", "Notificações", "Notifications", "Notificaciones"},
         {"Ctrl + C, X, V", "Copiar, recortar, colar", "Copy, cut, paste", "Copiar, cortar, pegar"},
         {"Ctrl + Z, Y", "Desfazer, refazer", "Undo, redo", "Deshacer, rehacer"},
         {"Ctrl + A", "Selecionar tudo", "Select all", "Seleccionar todo"},
@@ -293,7 +293,7 @@ String textoSistema() {
              "Enter abre. Segurar o Enter abre as opções do item. Esc ou Del volta.\n"
              "Letras sublinhadas: aperte a letra para usar aquele botão ou item.\n"
              "Caixas de texto: Enter começa a digitar, Enter de novo confirma e Esc para.\n"
-             "No Status, Enter no Wi-Fi liga e desliga; segurar o Enter abre as configurações dele.\n"
+             "No Status, Enter liga e desliga o Wi-Fi, o Bluetooth e as mensagens do celular; segurar o Enter abre as configurações.\n"
              "Numa caixa de texto, minimizar pede o Fn: Opt + Fn + .\n"
              "Tab passa pelos itens da tela e pela barra de cima.\n"
              "Os prints ficam em Documentos, na pasta prints.\n"
@@ -340,6 +340,13 @@ void doApp(const char* appId, const char* nome) {
     o.mem = s.c_str();
     o.tam = s.length();
     mostrar(o, nome);
+}
+
+void doTexto(const char* titulo, const char* texto) {
+    Origem o;
+    o.mem = texto;
+    o.tam = strlen(texto);
+    mostrar(o, titulo);
 }
 
 void doSistema() {

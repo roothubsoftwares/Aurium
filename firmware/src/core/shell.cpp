@@ -1,4 +1,6 @@
 #include "shell.h"
+#include "../ui/janela.h"
+#include "../ui/tela_azul.h"
 
 #include <nvs.h>
 
@@ -129,6 +131,33 @@ static bool apagarNoCartao(const char* caminho) {
     return SD.rmdir(caminho) && ok;
 }
 
+// Teste da tela azul (ui/tela_azul.h). "memoria" enche a RAM de verdade; "sistema" e "laco"
+// derrubam o sistema, e a tela azul aparece quando ele reinicia.
+static void cmdTravar(Print& out, const char* o) {
+    if (o && !strcmp(o, "memoria")) {
+        constexpr size_t BLOCO = 4096, RESTO = 14 * 1024;  // o resto é das outras tarefas (Wi-Fi)
+        void* b[96];
+        int n = 0;
+        while (n < 96 && ESP.getFreeHeap() > RESTO + BLOCO && (b[n] = malloc(BLOCO))) {
+            memset(b[n++], 0xA5, BLOCO);
+            if (n % 4 == 0) { out.printf("%d KB\n", n * 4); delay(60); }
+        }
+        char d[40];
+        snprintf(d, sizeof(d), janela::L("Memória cheia: %d KB", "Memory full: %d KB", "Memoria llena: %d KB"), n * 4);
+        while (n) free(b[--n]);
+        tela_azul::mostrar(nullptr, d);
+    }
+    if (o && (!strcmp(o, "sistema") || !strcmp(o, "laco"))) {
+        out.println("travando de proposito...");
+        delay(300);
+        if (*o == 'l') for (;;) {}
+        *(volatile int*)4 = 1;
+    }
+    out.println("uso: travar memoria  (enche a RAM ate a tela azul)");
+    out.println("     travar sistema  (um erro no sistema)");
+    out.println("     travar laco     (o sistema para de responder)");
+}
+
 bool liberado() {
 #ifdef AURIUM_TESTE_SERIAL  // só em builds de teste (nunca nos publicados): testar a instalação pelo cabo
     return true;
@@ -149,13 +178,15 @@ bool executar(char* linha, Print& out, Origem origem) {
     static const char* const LIVRES[] = {"help", "ver", "free", "uptime", "df", "reboot"};
     bool livre = false;
     for (const char* c : LIVRES) livre = livre || !strcmp(linha, c);
+    // Na tela do Terminal quem digita está com o aparelho na mão: o teste da tela azul vale sempre.
+    livre = livre || (origem == Origem::Tela && !strcmp(linha, "travar"));
     if (!livre && !liberado()) {
         out.printf("%s: so com o modo desenvolvedor ligado (Configuracoes > Sistema)\n", linha);
         return true;
     }
 
     if (!strcmp(linha, "help")) {
-        out.println("comandos: help ver free uptime df (os outros so com o modo desenvolvedor:) ls [pasta] cat <arquivo> data contas conta-criar conta-apagar sistema aup fabrica reboot");
+        out.println("comandos: help ver free uptime df (os outros so com o modo desenvolvedor:) ls [pasta] cat <arquivo> data contas conta-criar conta-apagar sistema aup travar fabrica reboot");
         if (origem == Origem::Serial)
             out.println("so na serial: arq-abrir arq-b64 arq-bin arq-fechar rm remote [on|off|aceitar|recusar|fim|pedir <id>|servidor host[:porta] [ws]|servidor padrao]");
     } else if (!strcmp(linha, "ver")) {
@@ -317,6 +348,8 @@ bool executar(char* linha, Print& out, Origem origem) {
             if (!strcmp(op, "instalar")) r = aup::instalar(SD, arq, i, i.instalado ? i.instaladoNoC : disco && !strcasecmp(disco, "c"));
         }
         out.printf("aup %s: %s\n", op, aup::texto(r));
+    } else if (!strcmp(linha, "travar")) {
+        cmdTravar(out, arg);
     } else if (!strcmp(linha, "reboot")) {
         out.println("reiniciando...");
         out.flush();

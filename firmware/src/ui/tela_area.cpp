@@ -35,6 +35,7 @@
 #include "seletor.h"
 #include "popup.h"
 #include "tela_energia.h"
+#include "tela_notificacoes.h"
 #include "tela_tarefas.h"
 #include "texto.h"
 
@@ -634,7 +635,7 @@ void abrirMenuLauncher(Estado& e) {
         switch (i) {
             case LanBuscar: case LanApps: abrir(e, apps::app(app).id); return;
             case LanNotificacoes:
-                popup::mostrar(popup::Categoria::Info, idioma::tr(idioma::T::LanNotificacoes), idioma::tr(idioma::T::EmBreve));
+                tela_notificacoes::abrir();
                 g_voltar = true;
                 return;
             case LanConfig: abrir(e, "configuracoes"); return;
@@ -659,11 +660,10 @@ void enterBarra(Estado& e) {
     switch (f[e.posBarra].item) {
         case barra::Item::Launcher: abrirMenuLauncher(e); break;
         case barra::Item::App: abrir(e, barra::aberto(f[e.posBarra].indice)); break;
-        case barra::Item::Notificacao:  // PROVISÓRIO: a lista de notificações ainda não existe
-            barra::definirNotificacao(false);
+        case barra::Item::Notificacao:
+            tela_notificacoes::abrir();
             e.posBarra = 0;
-            focoBarra(e);
-            desenharNome(e);
+            if (!navegar::pendente() && !sistema::bloqueioPendente()) desenharTudo(e);
             break;
         case barra::Item::Atualizacao: abrir(e, "configuracoes", configuracoes::ITEM_UPDATE); break;
         case barra::Item::Hora: {

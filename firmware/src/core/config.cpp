@@ -86,6 +86,7 @@ void carregar() {
         a.bloquearSeg = doc["bloquear_s"] | a.bloquearSeg;
         a.volume = constrain((int)(doc["volume"] | (int)a.volume), 0, 100);
         a.wifiLigado = doc["wifi"] | a.wifiLigado;
+        a.bluetoothLigado = doc["bluetooth"] | a.bluetoothLigado;
         a.procurarAtualizacoes = doc["procurar_atualizacoes"] | a.procurarAtualizacoes;
     a.saudeBateria = doc["saude_bateria"] | a.saudeBateria;
         a.modoDesenvolvedor = doc["modo_desenvolvedor"] | a.modoDesenvolvedor;
@@ -110,6 +111,7 @@ void salvar() {
     doc["bloquear_s"] = a.bloquearSeg;
     doc["volume"] = a.volume;
     doc["wifi"] = a.wifiLigado;
+    doc["bluetooth"] = a.bluetoothLigado;
     doc["procurar_atualizacoes"] = a.procurarAtualizacoes;
     doc["saude_bateria"] = a.saudeBateria;
     doc["modo_desenvolvedor"] = a.modoDesenvolvedor;
@@ -153,6 +155,7 @@ Conta lerConta(const char* id) {
     // "texto" (2026-12-22): a chave antiga "tamanho_texto" guardava o Médio sem nenhuma tela usar.
     c.tamanhoTexto = doc["texto"] | c.tamanhoTexto;
     if (c.tamanhoTexto > 2) c.tamanhoTexto = 0;
+    c.mensagens = doc["mensagens_celular"] | c.mensagens;
     c.pastasEmLista = doc["pastas_em_lista"] | c.pastasEmLista;
     return c;
 }
@@ -172,6 +175,7 @@ void gravarConta(const char* id, const Conta& c) {
     for (int i = 0; i < c.nArea; i++) area.add(c.area[i]);
     doc["borda_grossa"] = c.bordaGrossa;
     doc["texto"] = c.tamanhoTexto;
+    doc["mensagens_celular"] = c.mensagens;
     doc["pastas_em_lista"] = c.pastasEmLista;
     if (!gravarJson(caminho, doc)) Serial.printf("[config] falha ao gravar %s\n", caminho);
 }

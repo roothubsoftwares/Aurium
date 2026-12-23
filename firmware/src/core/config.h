@@ -22,6 +22,7 @@ struct Aparelho {
     uint16_t bloquearSeg = 0;                  // 0 = ao apagar a tela
     uint8_t volume = 70;                       // 9.8, em %
     bool wifiLigado = true;                    // 9.2
+    bool bluetoothLigado = false;              // 9.1: só volta sozinho com as mensagens ligadas
     bool procurarAtualizacoes = true;          // 9.11
     bool saudeBateria = false;                 // 9.12: avisos em 20% e 80% (só administrador)
     bool modoDesenvolvedor = false;            // 12.3
@@ -38,6 +39,7 @@ struct Conta {
     uint16_t corBarra = cor::DESTAQUE;         // a cor padrão (ui/cores.h)
     bool bordaGrossa = false;                  // 9.7
     uint8_t tamanhoTexto = 0;                  // 0 pequeno, 1 médio, 2 grande (ui/estilo.h)
+    bool mensagens = false;                    // 9.1: receber as mensagens do celular
     bool pastasEmLista = false;                // a janela de pastas: blocos ou lista
     // Apps escolhidos do dock (2026-12-22), na ordem. O Meu M5, a Lixeira e o Editar são fixos
     // e não entram aqui.

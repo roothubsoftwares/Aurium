@@ -27,6 +27,8 @@
 #include "ui/navegar.h"
 #include "ui/campo.h"
 #include "ui/tela_area.h"
+#include "ui/tela_azul.h"
+#include "core/bluetooth.h"
 #include "core/registro.h"
 #include "ui/tela_bloqueio.h"
 #include "ui/tela_boot.h"
@@ -54,6 +56,7 @@ void setup() {
     // de um app ou do sistema que o PC manda pelo cabo (core/central.h).
     Serial.setRxBufferSize(2048);
     Serial.begin(115200);
+    memoria::limparNoBoot();  // antes de tudo: nada do que rodou antes fica na RAM
     hal::iniciar();
     sistema::definirBrilho(80);
     tela_boot::mostrar();
@@ -67,6 +70,7 @@ void setup() {
     Serial.printf("\n=== Aurium OS %s (build %s %s) ===\n", AURIUM_VERSAO, __DATE__, __TIME__);
     Serial.printf("[hal] modelo: %s, tela %dx%d\n", hal::nomeModelo(), hal::tela().width(), hal::tela().height());
     memoria::imprimir("boot");
+    memoria::relatarBoot();
     {
         static const char* const MOTIVOS[] = {"desconhecido", "ligado", "externo", "software", "panico",
                                               "watchdog int", "watchdog tarefa", "watchdog", "sono",
@@ -92,11 +96,15 @@ void setup() {
     arquivos::prepararEstrutura();
     tela_boot::animar();
     arquivos::limparTmp();
+    arquivos::limparSobras();
     aup::recuperar();  // uma instalação de app que a falta de energia interrompeu
     tela_boot::animar();
     idioma::carregarInstalados();  // idiomas de pacote (/system/lang/), antes do idioma salvo
     config::carregar();  // idioma e fuso do aparelho
     registro::iniciar(g_motivo);  // o registro de uso e de travamentos (C:), já com o fuso
+    if (memoria::defeito()) registro::evento("A RAM falhou no teste do boot");
+    // Travou: a pessoa vê o que houve e religa pela chave, para tudo começar do zero.
+    if (char d[48]; registro::travamento(d, sizeof(d))) tela_azul::mostrar(nullptr, d);
     navegar::iniciar();           // atalhos do sistema
     bateria::iniciar();  // o registro da bateria (C:), antes do primeiro tick
     // Já durante a tela de carregamento (2026-12-19): se o Wi-Fi ficou ligado, começa a
@@ -142,6 +150,7 @@ void loop() {
         config::entrarNaConta(contas::conta(conta).id);
         Serial.printf("[sistema] entrou: %s\n", contas::conta(conta).id);
         registro::usuario(contas::conta(conta).nome);
+        bluetooth::entrouConta(contas::conta(conta).id);
         registro::lugar("Área de trabalho");
         registro::evento("Entrou na conta");
         ota::confirmar();  // chegou numa conta: a versão nova deu certo
@@ -165,6 +174,7 @@ void loop() {
             // salvo" vem com a suspensão de apps, seção 7). Vai para a escolha de conta.
             Serial.println("[sistema] trocar de conta");
             registro::evento("Saiu da conta");
+            bluetooth::entrouConta(nullptr);  // o celular e as mensagens são da conta
             campo::copiar("");  // o texto copiado é da conta
             registro::usuario("");
             registro::lugar("Escolha de conta");

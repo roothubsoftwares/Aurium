@@ -14,6 +14,8 @@
 #include "../core/apps.h"
 #include "../core/arquivos.h"
 #include "../core/bateria.h"
+#include <new>
+#include "../core/bluetooth.h"
 #include "../core/config.h"
 #include "../core/contas.h"
 #include "../core/fusos.h"
@@ -223,7 +225,7 @@ struct Linha {
 };
 
 constexpr int MAX_LINHAS = 40;
-Linha g_l[MAX_LINHAS];
+Linha* g_l = nullptr;  // só com as Configurações abertas (4 KB)
 int g_n = 0;
 
 bool g_comAtalhos = true;
@@ -702,13 +704,84 @@ void acaoSenha(int deslocamento) {
 // 9.1 Bluetooth
 // ==========================================================================================
 
+void comoParear() {
+    aviso(popup::Categoria::Info, L("Parear um celular Android", "Pair an Android phone", "Vincular un móvil Android"),
+          L("1. No celular, instale o app Gadgetbridge (f-droid.org) e permita o acesso às notificações.\n"
+            "2. Deixe esta tela aberta.\n"
+            "3. No Gadgetbridge, toque em + e escolha \"Bangle.js Aurium\".\n"
+            "4. Confira se o código é o mesmo nos dois e confirme.\n"
+            "O iPhone ainda não funciona.",
+            "1. On the phone, install the Gadgetbridge app (f-droid.org) and allow notification access.\n"
+            "2. Keep this screen open.\n"
+            "3. In Gadgetbridge, tap + and choose \"Bangle.js Aurium\".\n"
+            "4. Check that the code is the same on both and confirm.\n"
+            "The iPhone does not work yet.",
+            "1. En el móvil, instala la app Gadgetbridge (f-droid.org) y permite el acceso a las notificaciones.\n"
+            "2. Deja esta pantalla abierta.\n"
+            "3. En Gadgetbridge, toca + y elige \"Bangle.js Aurium\".\n"
+            "4. Comprueba que el código es el mismo en los dos y confirma.\n"
+            "El iPhone todavía no funciona."));
+}
+
+// A chave, "Receber mensagens do celular" e os celulares pareados. Com esta tela aberta um celular
+// novo pode parear (o código aparece em ui/aviso_bluetooth).
 void itemBluetooth(const char* tit) {
+    struct Novos {
+        Novos() { bluetooth::aceitarNovos(true); }
+        ~Novos() { bluetooth::aceitarNovos(false); }
+    } novos;
+    enum { Chave, Mensagens, Parear, Titulo, Primeiro };
     Rolagem r;
-    for (;;) {
+    bluetooth::Aparelho a[bluetooth::MAX_APARELHOS];
+    int n = 0;
+    auto estado = bluetooth::estado();
+    char conectado[32] = "";
+    auto montar = [&] {
         novaLista();
-        add("Bluetooth", "", 0);
-        if (lista(tit, r) < 0) return;
-        emConstrucao();
+        estado = bluetooth::estado();
+        strlcpy(conectado, bluetooth::conectadoA(), sizeof(conectado));
+        add("Bluetooth", "", estado != bluetooth::Estado::Desligado).icone = cf_bluetooth;
+        n = 0;
+        if (estado == bluetooth::Estado::Desligado) return;
+        add(L("Receber mensagens do celular", "Receive phone messages", "Recibir mensajes del móvil"), "", config::conta().mensagens);
+        add(L("Como parear um celular", "How to pair a phone", "Cómo vincular un móvil"));
+        n = bluetooth::lembrados(a);
+        if (!n) return;
+        secao(L("Celulares pareados", "Paired phones", "Móviles vinculados"));
+        for (int i = 0; i < n; i++) {
+            const char* nome = a[i].nome[0] ? a[i].nome : "Android";
+            const bool aqui = conectado[0] && !strcmp(nome, conectado);
+            add(nome, aqui ? L("Conectado", "Connected", "Conectado") : L("Pareado", "Paired", "Vinculado")).atalho = false;
+        }
+    };
+    montar();
+    for (;;) {
+        const int e = lista(tit, r, false, [&] {
+            if (estado == bluetooth::estado() && !strcmp(conectado, bluetooth::conectadoA())) return false;
+            montar();
+            return true;
+        });
+        if (e < 0) return;
+        if (e == Chave || e == Mensagens) {
+            const bool sim = e == Chave ? !bluetooth::ligado() : !config::conta().mensagens;
+            if (!(e == Chave ? bluetooth::ligar(sim) : bluetooth::receber(sim)))
+                aviso(popup::Categoria::Erro, "Bluetooth",
+                      L("Não há memória livre para ligar o Bluetooth. Feche os programas abertos e tente de novo.",
+                        "There is not enough free memory to turn Bluetooth on. Close the open apps and try again.",
+                        "No hay memoria libre para encender el Bluetooth. Cierra los programas abiertos e inténtalo de nuevo."));
+        } else if (e == Parear) comoParear();
+        else if (e >= Primeiro && e - Primeiro < n) {
+            const bluetooth::Aparelho& x = a[e - Primeiro];
+            char m[160];
+            snprintf(m, sizeof(m), L("Esquecer \"%s\"? Para voltar, ele tem de ser pareado de novo.",
+                                     "Forget \"%s\"? It will have to be paired again to come back.",
+                                     "¿Olvidar \"%s\"? Para volver, hay que vincularlo otra vez."), x.nome[0] ? x.nome : "Android");
+            if (popup::mostrar(popup::Categoria::Decisao, L("Esquecer o celular?", "Forget the phone?", "¿Olvidar el móvil?"), m) ==
+                popup::Escolha::Sim)
+                bluetooth::esquecer(x);
+        }
+        if (g_sair) return;
+        montar();
     }
 }
 
@@ -3172,6 +3245,9 @@ Saida executar(int& conta, int direto) {
     g_sair = false;
     g_saida = Saida::Fechar;
     g_nTrilha = 0;
+    g_l = new (std::nothrow) Linha[MAX_LINHAS];
+    if (!g_l) return Saida::Fechar;
+    struct Soltar { ~Soltar() { delete[] g_l; g_l = nullptr; } } soltar;
     Serial.println("[config] Configuracoes abertas");
     barra::definirJanela(true);
     Rolagem r;

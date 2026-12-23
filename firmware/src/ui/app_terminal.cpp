@@ -1022,7 +1022,7 @@ void completar() {
     if (primeira && !strchr(palavra, '/')) {
         static const char* const CMDS[] = {"apps", "cat", "cd", "clear", "cp", "date", "df", "echo", "exit",
                                            "free", "help", "history", "hostname", "kill", "locate", "ls",
-                                           "mkdir", "mv", "ps", "pwd", "reboot", "rm", "rmdir", "touch",
+                                           "mkdir", "mv", "ps", "pwd", "reboot", "rm", "rmdir", "touch", "travar",
                                            "uname", "uptime", "ver", "whoami"};
         for (const char* c : CMDS) { strlcpy(it[n].nome, c, 64); it[n].pasta = false; it[n++].tam = 0; }
     } else {

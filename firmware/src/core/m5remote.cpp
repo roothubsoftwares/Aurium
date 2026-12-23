@@ -1,4 +1,5 @@
 #include "m5remote.h"
+#include "bluetooth.h"
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -1196,6 +1197,11 @@ bool temChave() {
     }
     return g_temChave == 1;
 }
+}  // namespace
+
+bool temSeguro() { return temChave(); }
+
+namespace {
 
 bool ocupado() {
     return g_estado == Estado::Pedido || g_estado == Estado::EmSessao || g_estado == Estado::Pedindo ||
@@ -1505,7 +1511,9 @@ void atualizar() {
     atualizarLocal();
     // Como teclado e mouse, ou recebendo um arquivo, o rádio não cochila entre os pacotes (atrasaria o ponteiro).
     static bool acordado = false;
-    const bool quer = (g_estado == Estado::Vendo && g_soEntrada) || (g_central && central::transferindo());
+    const bool pede = (g_estado == Estado::Vendo && g_soEntrada) || (g_central && central::transferindo());
+    // Com o Bluetooth ligado, o Wi-Fi tem de cochilar: os dois dividem o mesmo rádio.
+    const bool quer = pede && !bluetooth::ligado();
     if (quer != acordado) { acordado = quer; WiFi.setSleep(!quer); }
     if (wifi::estado() == wifi::Estado::Conectado) avisarNaRede();
     if (g_pedidoPausa) {

@@ -9,6 +9,7 @@
 #include <string.h>
 #include "../hal/hal.h"
 #include "config.h"
+#include "shell.h"
 #include "idioma.h"
 #include "drives.h"
 #include "aup.h"
@@ -107,7 +108,7 @@ void lerDisco(fs::FS& fs, bool noC) {
         if (!drives::existeEm(fs, (dir + "/manifest.json").c_str()) || 
             (!drives::existeEm(fs, (dir + "/main.lua").c_str()) && !drives::existeEm(fs, (dir + "/main.py").c_str()))) continue;
         const bool assinado = aup::appAssinado(fs, gd.id);
-        if (!assinado && !config::aparelho().modoDesenvolvedor) continue;
+        if (!assinado && !shell::liberado()) continue;
         File m = fs.open(dir + "/manifest.json");
         if (!m) continue;
         JsonDocument doc;

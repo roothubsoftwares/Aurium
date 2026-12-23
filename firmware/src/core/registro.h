@@ -19,6 +19,8 @@ namespace registro {
 
 // No boot, depois de drives::iniciar(): grava o motivo do reinício (e o travamento).
 void iniciar(int motivo);
+// O último boot terminou num travamento? Escreve uma linha curta sobre ele (tela azul).
+bool travamento(char* out, unsigned tam);
 
 void usuario(const char* nome);  // a conta em uso ("" = nenhuma)
 void lugar(const char* onde);    // o app ou a tela em que a pessoa está

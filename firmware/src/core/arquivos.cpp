@@ -93,4 +93,32 @@ void limparTmp() {
     usuarios.close();
 }
 
+namespace {
+// Apaga os arquivos da pasta (sem entrar nas de dentro) que são sobras de algo interrompido.
+int sobras(fs::FS& fs, const char* pasta) {
+    File d = fs.open(pasta);
+    if (!d || !d.isDirectory()) return 0;
+    String apagar[8];
+    int n = 0;
+    for (File f = d.openNextFile(); f && n < 8; f = d.openNextFile()) {
+        String nome = f.name();
+        nome = nome.substring(nome.lastIndexOf('/') + 1);
+        if (!f.isDirectory() && (nome.startsWith(".tela") || nome.endsWith(".part")))
+            apagar[n++] = String(pasta) + (strcmp(pasta, "/") ? "/" : "") + nome;
+        f.close();
+    }
+    d.close();
+    for (int i = 0; i < n; i++) fs.remove(apagar[i]);
+    return n;
+}
+}  // namespace
+
+void limparSobras() {
+    int n = drives::cMontado() ? sobras(drives::c(), "/") : 0;
+    if (hal::sdMontado())
+        for (const char* p : {"/tmp", "/cache", "/cache/loja"})
+            if (SD.exists(p)) n += sobras(SD, p);
+    if (n) Serial.printf("[arquivos] %d sobra(s) apagada(s)\n", n);
+}
+
 }  // namespace arquivos

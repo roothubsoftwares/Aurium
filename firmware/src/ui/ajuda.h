@@ -13,5 +13,7 @@ namespace ajuda {
 // visor e vale na hora.
 void doApp(const char* appId, const char* nome);
 void doSistema();
+// Um texto qualquer no mesmo visor (uma notificação inteira). O texto só precisa existir até voltar.
+void doTexto(const char* titulo, const char* texto);
 
 }  // namespace ajuda

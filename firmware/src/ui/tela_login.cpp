@@ -1,6 +1,8 @@
 #include "tela_login.h"
 
 #include <Arduino.h>
+#include <memory>
+#include <new>
 #include <math.h>
 #include "../core/config.h"
 #include "../core/contas.h"
@@ -90,7 +92,9 @@ void desenharFoto(Estado& e, int cy) {
     const float raio = D / 2.0f, c = (D - 1) / 2.0f;
     auto& t = hal::tela();
     // O fundo atrás da foto numa leitura só do SD (38 x 38 x 2 = 2,9 KB), não uma por linha.
-    static uint16_t bloco[D * D];
+    std::unique_ptr<uint16_t[]> guarda(new (std::nothrow) uint16_t[D * D]);
+    uint16_t* const bloco = guarda.get();
+    if (!bloco) return;
     fundo::ler(e.fundo, x0, y0, D, D, bloco);  // big-endian
     for (int l = 0; l < D; l++) {
         uint16_t* linha = bloco + l * D;

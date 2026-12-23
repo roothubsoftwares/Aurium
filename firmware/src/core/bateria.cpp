@@ -1,4 +1,5 @@
 #include "bateria.h"
+#include "bluetooth.h"
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -250,7 +251,7 @@ void atualizar() {
         }
         wifi = wifi * dt / 1000.0f;
         const float cpu = P_PROCESSADOR * dt / 1000.0f;
-        const bool bt = false;  // a pilha Bluetooth ainda não existe no firmware (9.1)
+        const bool bt = bluetooth::ligado();
         g_parte[Tela] += tela;
         g_parte[WiFi] += wifi;
         g_parte[Bluetooth] += bt ? P_BLUETOOTH * dt / 1000.0f : 0;

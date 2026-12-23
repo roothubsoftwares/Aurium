@@ -89,7 +89,7 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
   | **Opt + Del** (ou ←) | Gerenciador de tarefas ("Em breve"). Numa caixa de texto, só o Del |
   | **Opt + Espaço** | **Print da tela**: `prints/print-<data>-<hora>.bmp` nos Documentos da conta; a luz pisca |
   | **Opt + T** | Terminal |
-  | **Opt + N** | Notificações ("Em breve") |
+  | **Opt + N** | Notificações (seção 5) |
   | **Opt + V**, **Opt + W**, **Opt + B** | Volume, Wi-Fi, Bluetooth |
   | **Ctrl + C, X, V** | Copiar, recortar, colar (caixas de texto, pastas, Terminal) |
   | **Ctrl + Z, Y** | Desfazer, refazer |
@@ -144,7 +144,8 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 
 ### Notificações
 - API para apps publicarem notificações (pensado para apps de conversa no futuro).
-- Aparecem na barra e numa lista que se abre com **Opt + N**.
+- Aparecem na barra (a bolinha verde) e numa lista que se abre com **Opt + N**, pelo Lançador ou pela bolinha.
+- **Como está** (2026-12-23; `core/notificacoes.*`, `ui/tela_notificacoes.*`): só as do celular e as do sistema (bateria). As **12 últimas ficam na RAM** (nada vai para o cartão nem para o registro) e somem ao sair da conta ou desligar. Lista de 3 por tela, do mais novo para o mais antigo: título e app em Informação, a primeira linha do texto em Leitura e a hora à direita. **Enter** abre o texto inteiro, **Del** apaga e **L** limpa tudo. Emoji vira "(emoji)", porque a fonte não os tem. [ABERTO: a API para os apps publicarem.]
 
 ### Aparência
 - Modo claro e modo escuro.
@@ -165,7 +166,8 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 - **O que o sistema já faz durante esta tela** (2026-12-19; o boot não espera por nada disso):
   - **Wi-Fi:** se ficou ligado da última vez (9.2), começa a buscar e a conectar na rede salva ao alcance. Os 3 s mínimos servem para a conexão ir andando; medido: busca durante a tela, conectado ~1 s depois dela.
   - **Aurium Update (9.11):** uma tarefa à parte espera o Wi-Fi (até 2 min) e procura **uma vez** se há versão nova. Não abre nenhuma tela: se houver, só liga o **ícone de download** da barra, que já aparece na área de trabalho. No setup (sem contas) não roda, porque o passo 7 cuida disso.
-  - **Bluetooth com o celular:** [ABERTO: a pilha Bluetooth ainda não existe no firmware, só nas provas de conceito de `poc/`. Quando existir, o boot reconecta o celular se ele ficou conectado da última vez e "Receber mensagens do celular" estiver ligada (9.1).]
+  - **Bluetooth com o celular:** liga ao entrar na conta (não antes: os celulares são de cada conta), se ficou ligado e "Receber mensagens do celular" está ligada.
+  - **Memória limpa** (2026-12-23; `memoria::limparNoBoot`): a primeira coisa do boot é testar e zerar toda a RAM livre (261 KB em 14 ms), porque um reinício não apaga o que estava nela. Depois, as pastas `/tmp` e as sobras de uma queda de energia (`*.part`, `.tela*`) são apagadas.
 - **Cores** (2026-12-23): o fundo segue o modo claro ou escuro da última conta que entrou (NVS `boot`/`escuro`); sem conta, claro.
 - **Layout** (revisto em 2026-12-19, a partir de uma imagem de referência; aprovado no aparelho). Coordenadas na tela 240×135:
 
@@ -398,7 +400,7 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
 > - `estilo.*`: os três estilos de texto e os tamanhos. **Toda tela nova usa `estilo::titulo()`, `info()` e `leitura()`**, nunca uma fonte fixa. Por enquanto seguem o tamanho do texto a área de trabalho, o Status e a janela padrão; as outras telas têm a barra fixa de 15 px.
 > - `pasta.*`: a **janela padrão**, uma peça só, usada pelo Meu M5, Arquivos, Lixeira e Editar o dock. Quem usa diz quantos itens há, o nome e o ícone de cada um; as setas, os blocos, a lista, a rolagem e o tamanho do texto são da janela. Em blocos, ← e → andam e Esc volta; na lista, → abre e ← volta. O modo escolhido fica na conta.
 > - **Apps em Lua** abrem a mesma janela com `ui.pasta{}` (`docs/api-apps.md`, exemplo em `exemplos/pasta`): dão os itens, ou uma função que desenha o conteúdo na área livre.
-> - `status.*`: Bluetooth, Mensagens e Notificações mostram "Em breve" no lugar da data. O Status abre por cima de qualquer app.
+> - `status.*` (2026-12-23): hora e data **centralizadas** no painel; ao passar por um ícone, o nome dele fica 1,5 s no lugar da data. Enter liga e desliga o Wi-Fi, o Bluetooth e as Mensagens; segurar abre as configurações. O ícone do **Aurium Remote fica aceso sempre que há um computador seguro** na lista. O Status abre por cima de qualquer app.
 > - `tela_area.cpp`: o dock e a **pilha de janelas**. **Editar** abre a lista de apps: Enter põe ou tira, ← / → mudam o lugar.
 
 Abre depois do login e ao minimizar um app. Tem **três faixas**: a barra superior (15 px, acima), a **área dos ícones** (100 px, y 15 a 114) e a **faixa do nome** (20 px, y 115 a 134).
@@ -558,7 +560,8 @@ Um só desenho para todos os avisos do sistema e dos apps. O app (ou o sistema) 
   - começa desligado;
   - com **"Receber mensagens do celular"** ligada, fica ligado direto (~50–55 KB de RAM ocupados enquanto isso);
   - sem essa opção, desliga sozinho após 5 min de uso + 2 min sem tráfego, devolvendo a RAM.
-- Reservar um **bloco fixo de RAM para a pilha Bluetooth**, para que ligar e desligar o BT não fragmente a memória.
+- **Medido com a pilha de verdade** (2026-12-23, NimBLE 2.5): ligado custa **49 KB**, devolvidos ao desligar; desligado, ~7 KB fixos. O bloco fixo reservado não foi preciso.
+- **Um app que não cabe junto com o Bluetooth o pausa** (`bluetooth::pausar`): ele sai antes de o app abrir e volta quando o app fecha (o celular reconecta sozinho). Vale quando a RAM livre é menor que o `memoria_kb` do app + 60 KB. Na prática, os jogos. Downloads continuam com os dois rádios ligados.
 - **Wallpapers em RGB565 cru** (`.raw`, 240×135×2 ≈ 65 KB cada no SD), nunca PNG/JPEG no aparelho: assim os dirty rectangles leem só as linhas/colunas necessárias, gastando poucas centenas de bytes de RAM. A CLI `aurium` converte imagens comuns para esse formato no PC.
 - **HTTPS/TLS custa ~40–50 KB por handshake (mbedTLS).** Regras:
   - **Downloads grandes** (Loja, Aurium Update, pacotes pós-setup, Recuperação) **suspendem o app em primeiro plano** e mostram uma tela de progresso.
@@ -574,8 +577,10 @@ Um só desenho para todos os avisos do sistema e dos apps. O app (ou o sistema) 
 
     Carregar um arquivo grande inteiro (ex.: um JSON com milhares de itens) estoura o limite. O guia de design ensina a soltar referências para o coletor de lixo do Lua liberar a memória.
   - O manifesto declara o **pico de memória estimado** do app (`memoria_kb`), medido no simulador. O sistema usa esse valor para saber se precisa liberar memória antes de abrir o app (ver 7).
-  - O app **não fecha em silêncio**: o sistema mostra uma **tela azul** com `:'(` no centro, o nome do app e a memória usada × o limite. Uma tecla (Enter ou Esc) volta ao launcher.
-  - A tela azul é desenhada direto na tela, sem alocar buffer (a RAM pode estar no limite).
+  - **Tela azul** (refeita em 2026-12-23; `ui/tela_azul.*`; no lugar do `:'(`): aparece quando um app passa do limite e, no reinício seguinte, quando o próprio sistema travou (erro ou laço sem fim). **O aparelho fica preso nela**: nenhuma tecla funciona, e só sai desligando e ligando pela chave.
+    - Fundo `#1C5FA8`. À esquerda, uma chave em pé (32×62 em x 24, y 34) que desce do On ao Off e volta. À direita (x = 80): "O Aurium parou" ou "<App> parou" (Roboto 18; nome comprido, Medium 14), três linhas de instrução em Roboto 12, "Tire antes o cabo USB." quando há cabo (ele também alimenta o aparelho) e, em y = 117, o detalhe (memória usada, ou o endereço do erro).
+    - A memória do app e o Bluetooth são soltos antes de desenhar. O shell da serial continua atendendo.
+    - **Testar:** `travar memoria`, `travar sistema` ou `travar laco` no app Terminal (sempre) ou na serial (modo desenvolvedor).
   - O ocorrido é gravado em `/logs/`.
   - Vale igual no aparelho e no simulador (12.5).
 - O SD **não** é usado como memória virtual (lento e se desgasta). Ele serve para arquivos, cache e estados salvos.
@@ -768,6 +773,14 @@ Protótipos de 2026-12-18. Tudo é navegado com o marcador de triângulo, como n
 Menu principal, nesta ordem:
 
 ### 9.1 Bluetooth
+
+> **Como está no firmware** (2026-12-23; testado com um Android; `core/bluetooth.*`, `core/gadgetbridge.*`, `ui/aviso_bluetooth.*`):
+> - **Tela:** a chave, Receber mensagens do celular, Como parear um celular e Celulares pareados (Enter → Esquecer).
+> - **Parear:** o Gadgetbridge procura "Bangle.js Aurium"; os dois mostram **o mesmo código de 6 números** e a pessoa confirma nos dois. Um celular novo **só é aceito com esta tela aberta** e o aparelho desbloqueado; o que chega de quem não pareou é ignorado, e a ligação cai em 45 s.
+> - Os celulares são de cada conta; até 6 chaves na NVS (`nimble_bond`), e excluir a conta as apaga.
+> - Do celular chegam notificações, chamadas e a hora. O que ele manda é só lido como dados, nunca executado. O registro guarda só o app de origem, nunca o texto.
+> - [ABERTO: iPhone (ANCS), responder mensagens, controle de música e arquivos.]
+
 - Botão **ligar/desligar**. O BT começa **desligado** e só liga quando o usuário liga.
 - Opção **Receber mensagens do celular** (liga/desliga): repassa as notificações do celular para o Cardputer.
 - **Dispositivos lembrados**: lista dos aparelhos já pareados (inclusive o celular), com estado (conectado / pareado em espera) e opção **Esquecer**.
@@ -910,7 +923,7 @@ Menu principal, nesta ordem:
   - **Em 20% ou menos** (sem carregar): "Para manter a saúde da bateria, carregue o dispositivo." ("To keep your battery healthy, charge your device." / "Para cuidar de la batería, carga tu dispositivo.")
   - **Em 80% ou mais, carregando:** "Para manter a saúde da bateria, desconecte o carregador." ("To keep your battery healthy, unplug the charger." / "Para cuidar de la batería, desconecta el cargador.")
   - **Como está (2026-12-21, `ui/aviso_bateria.cpp`):** um **pop-up de Informação** ("Saúde da bateria", Ok) por cima da tela que estiver aberta; a tela de baixo é guardada (no cartão, ou no C: sem ele) e volta igual depois do Ok, sem fechar o app. Só aparece com a conta aberta, fora do bloqueio e da senha, sem outro pop-up na tela e sem sessão do Aurium Remote; até lá, espera. Teste: `aviso-bateria 20|80` no shell (modo desenvolvedor).
-  - [ABERTO] Quando existirem as notificações, o aviso aparece **também** como notificação do sistema (barra e lista do Opt + N).
+  - O aviso aparece **também** nas Notificações (2026-12-23).
   - Com o cabo no PC o aparelho conta como carregando: o aviso de 80% aparece uma vez a cada boot, depois do login.
   - **Cada aviso aparece uma vez** ao cruzar o limite, e não a cada leitura. O de 20% volta a valer depois que a bateria passa de 25% (ou o carregador é ligado); o de 80%, depois que o carregador é desligado.
   - **O sistema só avisa, não corta a carga.** No Cardputer clássico o carregador da placa funciona sozinho e não tem ligação com o ESP32-S3: o firmware só lê a tensão. [ABERTO: confirmar no esquema do Cardputer-Adv se o carregador dele pode ser controlado; se puder, oferecer "Parar de carregar em 80%".]
@@ -1330,7 +1343,7 @@ Fluxo do Instalador de Pacotes:
   - `aurium sign` → assina um `.aup` com a chave do desenvolvedor + certificado
 - **Simulador:** o **núcleo C++ compilado para o PC** (HAL "desktop" com SDL2), rodando o mesmo código do aparelho. Não haverá simulador só de Lua nem versão web por enquanto.
   - Imita o **limite real de RAM** do aparelho (~200–300 KB para SO + apps).
-  - App que estourar o limite mostra a mesma **tela azul** com `:'(` do aparelho (seção 6).
+  - App que estourar o limite mostra a mesma **tela azul** do aparelho (seção 6).
 - Documentação pública: primeiros passos, estrutura do app, referência do manifesto, referência da API (tela, teclado, arquivos, rede, notificações, idiomas), ciclo de vida (`on_start`, `on_suspend`, `on_resume`, `on_close`), permissões e **guia de design**.
 - **Publicação** (entrar na loja = ter um pull request aceito no repositório de catálogo):
   - **Padrão: `aurium publish` automático.**
@@ -1448,11 +1461,11 @@ Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvi
 
 ### Provisório ou incompleto
 - **Fotos das contas:** os 5 animais de montanha já aparecem (2026-12-23), mas a escolha em Usuários → Minha conta ainda mostra "em construção".
-- **Configurações:** Bluetooth só mostra a chave ("em construção"); em Aplicativos, Buscar atualização, Desinstalar e Idioma do app ainda não fazem nada; em Armazenamento, o Gerenciador de tarefas e o Armazenamento USB não existem.
+- **Configurações:** em Aplicativos, Buscar atualização, Desinstalar e Idioma do app ainda não fazem nada; em Armazenamento, o Gerenciador de tarefas e o Armazenamento USB não existem.
 - **Aurium Update e downloads do setup:** HTTPS direto do GitHub com o SHA-256 gravado no firmware. Com o repositório agora público (2026-12-22) os dois voltam a funcionar; falta o índice assinado do `aurium.roothub.com.br`.
-- **Área de trabalho:** o menu de opções do app (segurar Enter) e a lista de notificações (Opt + N) não existem; a bolinha de notificação e o ícone de download só são testados pelo comando `barra`.
+- **Área de trabalho:** o menu de opções do app (segurar Enter) não existe; o ícone de download só é testado pelo comando `barra`.
 - **Visão de tarefas:** o Opt + Q ainda não roda o `on_close()` nem pergunta "Deseja salvar?".
-- **Atalhos ainda sem destino:** Opt + ← (Del) e Opt + N aparecem como "(em breve)" na ajuda do sistema.
+- **Atalhos ainda sem destino:** Opt + ← (Del) aparece como "(em breve)" na ajuda do sistema.
 
 ### Em andamento (2026-12-19, ainda sem commit)
 - **Janela de pastas** (conversa "Desenvolvimento M5"): uma só janela para o **Meu M5** (começa no aparelho, com o cartão SD) e o **Arquivos** (começa nos Documentos da conta), com os ícones novos de arquivo, disco e pasta vazia e os botões da janela (buscar, fechar, mais, minimizar). Ver `ui/app_pastas.h`; o layout vai entrar na seção 11.
@@ -1460,8 +1473,8 @@ Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvi
 
 ### Ainda só no papel
 - **Apps nativos da seção 11:** Gravador, Editor de texto e Gerenciador de tarefas. Ao abrir, mostram "Este app ainda não existe".
-- **Bluetooth no firmware** (NimBLE, celular, notificações): só nas provas de conceito de `poc/`.
-- **Notificações**, **áudio em segundo plano** e **ícone de pause**.
+- **Bluetooth com iPhone**, resposta a mensagens e controle de música (as mensagens do Android funcionam desde 2026-12-23).
+- **API de notificações para os apps**, **áudio em segundo plano** e **ícone de pause**.
 - **Developer ID** e a **CLI `aurium`** com o simulador (seção 12).
 - **Integridade dos apps no SD** (hashes por arquivo, 7.1), as permissões do manifesto e a permissão `net` dos apps.
 - **Criptografia da flash e Secure Boot** (6.1), que dependem de decisão do mantenedor.

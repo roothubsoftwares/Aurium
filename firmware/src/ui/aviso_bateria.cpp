@@ -9,6 +9,7 @@
 #include "../hal/hal.h"
 #include "popup.h"
 #include "tela_guardada.h"
+#include "../core/notificacoes.h"
 
 namespace aviso_bateria {
 
@@ -47,6 +48,7 @@ void mostrar(int limite) {
             "The battery is at 80%. To keep your battery healthy, unplug the charger.",
             "La batería está al 80%. Para cuidar de la batería, desconecta el cargador.");
     Serial.printf("[bateria] aviso de %d%%\n", limite);
+    notificacoes::adicionar(0, "Aurium", titulo, msg);  // e fica na lista (Opt + N)
     const bool guardou = tela_guardada::guardar("aviso");
     popup::mostrar(popup::Categoria::Info, titulo, msg);
     if (guardou) tela_guardada::restaurar("aviso");
@@ -86,7 +88,6 @@ void verificar() {
     if (!limite || !podeMostrar()) return;
     // Uma vez por cruzamento: só volta depois de rearmar.
     if (limite == 20) g_armado20 = false; else g_armado80 = false;
-    // [ABERTO] Aqui também entra a notificação, quando ela existir.
     mostrar(limite);
 }
 

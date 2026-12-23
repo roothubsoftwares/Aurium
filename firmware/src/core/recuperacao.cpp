@@ -106,7 +106,7 @@ void apagarTudo(Passo p) {
     p(0.05f, L("Apagando contas e redes", "Erasing accounts and networks", "Borrando cuentas y redes"));
     wifi::desligar();
     Preferences n;
-    for (const char* ns : {"contas", "wifi", "remote", "boot"}) { n.begin(ns, false); n.clear(); n.end(); }
+    for (const char* ns : {"contas", "wifi", "remote", "boot", "bt", "nimble_bond"}) { n.begin(ns, false); n.clear(); n.end(); }
     p(0.15f, L("Apagando os arquivos", "Erasing the files", "Borrando los archivos"));
     if (hal::sdMontado()) apagarDoCartao(p, 0.15f, 0.8f);
     drives::formatarC();

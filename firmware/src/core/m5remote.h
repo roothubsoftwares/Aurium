@@ -60,6 +60,7 @@ bool ligado();
 // Pela internet, antes de ver a tela, o PC responde a um desafio: 'N' + 16 bytes daqui, 'H' +
 // HMAC-SHA256(chave, "pc-net" + desafio em hex + ID deste aparelho) de lá. Os PCs que não são
 // seguros só são ouvidos com o app aberto.
+bool temSeguro();   // há um PC seguro na lista, mesmo sem Wi-Fi agora
 bool disponivel();  // no ar: um PC seguro consegue entrar agora
 // Solta a ligação parada com o servidor se falta RAM para outra conexão TLS; ela volta sozinha
 // depois de 'ms'. Pode ser chamada de qualquer tarefa. Devolve se agora há RAM.

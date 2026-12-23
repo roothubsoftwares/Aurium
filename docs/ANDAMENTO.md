@@ -33,6 +33,14 @@ O Aurium já liga, faz o setup completo, entra em contas com senha, tem área de
 
 ## O que já funciona no aparelho
 
+**Bluetooth, notificações, tela azul e memória no boot (23/12, testado no clássico)**
+- Pareamento por código e mensagens com um Android pelo Gadgetbridge; reconecta sozinho depois de reiniciar. Os textos das mensagens foram testados pela serial (acentos, texto comprido, chamada, dados inválidos).
+- Bluetooth ligado: 49 KB. Com ele e o Remote, sobram ~75 KB na área de trabalho; a Loja baixa e instala com o celular conectado. Os jogos pausam o Bluetooth.
+- Tela azul nova pelos quatro caminhos: app sem memória, `travar memoria`, `travar sistema` e `travar laco`.
+- **Flash: 97% da parte do sistema** (~96 KB livres). A próxima função grande precisa liberar espaço antes.
+- Depois de um jogo em Lua, o maior bloco livre fica em ~44 KB até reiniciar, com ou sem Bluetooth; não piora nas vezes seguintes.
+- Falta testar: recusa de quem escreve sem parear, com outro aparelho.
+
 Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 
 **Sistema e núcleo**
@@ -153,7 +161,7 @@ Testado no Cardputer clássico (COM5), salvo onde está escrito o contrário.
 - Arquivos e Meu M5 completos (a janela de pastas com Minimizar já existe; faltam as operações com arquivos), Lixeira, Editor de texto, Gravador, Gerenciador de tarefas.
 
 **Configurações**
-- Bluetooth, opções por app, Buscar agora, Gerenciador de tarefas, Armazenamento USB, foto da conta, Tamanho do texto (a escolha é salva, mas não muda a tela).
+- Opções por app, Buscar agora, Gerenciador de tarefas, Armazenamento USB, foto da conta, Tamanho do texto (a escolha é salva, mas não muda a tela).
 
 **Ferramentas**
 - Loja: apps de terceiros, a chave definitiva e o endereço `aurium.roothub.com.br`.

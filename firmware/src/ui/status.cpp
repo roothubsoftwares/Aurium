@@ -2,6 +2,7 @@
 #include "status.h"
 
 #include <Arduino.h>
+#include "../core/bluetooth.h"
 #include "../core/config.h"
 #include "../core/idioma.h"
 #include "../core/m5remote.h"
@@ -34,7 +35,7 @@ enum Linha { Atalhos, Volume, Brilho, N_LINHAS };
 enum Atalho { Wifi, Bluetooth, Mensagens, Remote, N_ATALHOS };
 constexpr uint16_t APAGADO = 0x9CD3;  // #999999
 
-// A geometria: hora e data à esquerda e três linhas bem separadas. A bateria fica só na barra.
+// A geometria: hora e data centradas e três linhas bem separadas. A bateria fica só na barra.
 // Só a data muda com o tamanho do texto, e cabe no mesmo lugar.
 constexpr int PX = 123, PW = 240 - PX, MARGEM = 14, MARGEM_D = 8;
 constexpr int HORA_Y = 12, DATA_Y = 36, ATALHO_Y = 70, VOLUME_Y = 96, BRILHO_Y = 117;
@@ -55,8 +56,10 @@ int valorY(int l) { return l == Volume ? VOLUME_Y : BRILHO_Y; }
 bool ligado(int i) {
     switch (i) {
         case Wifi: return config::aparelho().wifiLigado;
-        case Remote: return m5remote::disponivel();  // no ar para os computadores seguros
-        default: return false;  // o Bluetooth ainda não existe no firmware
+        case Bluetooth: return bluetooth::ligado();
+        case Mensagens: return bluetooth::ligado() && config::conta().mensagens;
+        case Remote: return m5remote::temSeguro();  // há um computador seguro pareado
+        default: return false;
     }
 }
 
@@ -95,7 +98,7 @@ void desenharData(const Painel& p, const char* recado = nullptr) {
         if (k == 1) snprintf(s, sizeof(s), "%s, %s %d", DIAS[k][ds], MESES[k][mes - 1], dia);
         else snprintf(s, sizeof(s), "%s, %d %s", DIAS[k][ds], dia, MESES[k][mes - 1]);
     }
-    texto::faixa(Fundo::cor(p.fundo), estilo::info(), s, p.x + MARGEM, DATA_Y, PW - MARGEM, estilo::altInfo(), p.texto);
+    texto::faixa(Fundo::cor(p.fundo), estilo::info(), s, p.x, DATA_Y, PW, estilo::altInfo(), p.texto, Alinha::Centro);
 }
 
 void desenharHora(Painel& p) {
@@ -106,7 +109,7 @@ void desenharHora(Painel& p) {
     char s[8];
     snprintf(s, sizeof(s), config::aparelho().formato24h ? "%02d:%02d" : "%d:%02d", h, m);
     const int w = texto::largura(Fonte::M26, "00:00") + 2;
-    texto::faixa(Fundo::cor(p.fundo), Fonte::M26, s, p.x + MARGEM - 1, HORA_Y, w, 20, p.texto, Alinha::Esquerda, -1, -6);
+    texto::faixa(Fundo::cor(p.fundo), Fonte::M26, s, p.x + (PW - w) / 2, HORA_Y, w, 20, p.texto, Alinha::Centro, -1, -6);
 }
 
 void marcar(const Painel& p, bool ativo) {
@@ -132,7 +135,30 @@ void recado(Painel& p, const char* s) {
     p.recadoAte = millis() + 1500;
 }
 
-void emBreve(Painel& p) { recado(p, L("Em breve", "Coming soon", "Próximamente")); }
+// O nome do ícone em foco, no lugar da data por um instante.
+void nomeAtalho(Painel& p) {
+    static const char* const NOMES[3][N_ATALHOS] = {{"Wi-Fi", "Bluetooth", "Mensagens", "Aurium Remote"},
+                                                    {"Wi-Fi", "Bluetooth", "Messages", "Aurium Remote"},
+                                                    {"Wi-Fi", "Bluetooth", "Mensajes", "Aurium Remote"}};
+    recado(p, L(NOMES[0][p.atalho], NOMES[1][p.atalho], NOMES[2][p.atalho]));
+}
+
+// Bluetooth ou as mensagens do celular: liga e desliga. Falso = é preciso parear antes.
+bool alternarBt(Painel& p, bool mensagens) {
+    const bool sim = !ligado(mensagens ? Mensagens : Bluetooth);
+    if (sim) recado(p, L("Ligando…", "Turning on…", "Encendiendo…"));  // a pilha leva um instante
+    if (!(mensagens ? bluetooth::receber(sim) : bluetooth::ligar(sim))) {
+        recado(p, L("Falta memória", "Not enough memory", "Falta memoria"));
+        return true;
+    }
+    bluetooth::Aparelho a[bluetooth::MAX_APARELHOS];
+    if (sim && !bluetooth::lembrados(a)) return false;
+    recado(p, mensagens ? sim ? L("Mensagens ligadas", "Messages on", "Mensajes activos")
+                              : L("Mensagens desligadas", "Messages off", "Mensajes apagados")
+                        : sim ? L("Bluetooth ligado", "Bluetooth on", "Bluetooth activo")
+                              : L("Bluetooth desligado", "Bluetooth off", "Bluetooth apagado"));
+    return true;
+}
 
 void mudarValor(Painel& p, int d) {
     auto& a = config::aparelho();
@@ -173,7 +199,7 @@ Saida abrir() {
 
     Saida saida = Saida::Fechou;
     bool sair = false;
-    bool remote = ligado(Remote);
+    bool bt = ligado(Bluetooth);
     while (!sair) {
         sistema::tick();
         if (sistema::bloqueioPendente()) break;
@@ -181,15 +207,16 @@ Saida abrir() {
         relogio::horaMinuto(h, m);
         if (m != p.minuto) { desenharHora(p); if (!p.recadoAte) desenharData(p); }
         if (p.recadoAte && (int32_t)(millis() - p.recadoAte) >= 0) { p.recadoAte = 0; desenharData(p); }
-        if (ligado(Remote) != remote) {  // cai e volta sozinho, junto com o Wi-Fi
-            remote = !remote;
-            desenharAtalho(p, Remote);
+        if (ligado(Bluetooth) != bt) {  // desliga sozinho depois de um tempo sem uso
+            bt = !bt;
+            desenharAtalho(p, Bluetooth);
+            desenharAtalho(p, Mensagens);
         }
         teclado::Evento ev;
         while (!sair && teclado::proximo(ev)) {
             if (ev.tipo == teclado::Tipo::MenuOpcoes && p.linha == Atalhos) {  // segurou o Enter
                 if (p.atalho == Wifi) saida = Saida::Wifi;
-                else if (p.atalho == Bluetooth) saida = Saida::Bluetooth;
+                else if (p.atalho == Bluetooth || p.atalho == Mensagens) saida = Saida::Bluetooth;
                 sair = saida != Saida::Fechou;
                 continue;
             }
@@ -217,22 +244,21 @@ Saida abrir() {
                         recado(p, L("Conectando…", "Connecting…", "Conectando…"));
                     } else { saida = Saida::Wifi; sair = true; }
                 } else if (atalho == Bluetooth) {
-                    // Sem o Bluetooth no firmware, não há o que ligar: a tela dele.
-                    saida = Saida::Bluetooth;
-                    sair = true;
+                    if (!alternarBt(p, false)) { saida = Saida::Bluetooth; sair = true; }
                 } else if (atalho == Remote) {
                     saida = Saida::Remote;
                     sair = true;
                 } else {
-                    emBreve(p);
+                    if (!alternarBt(p, true)) { saida = Saida::Bluetooth; sair = true; }
                 }
-                desenharAtalho(p, atalho);
+                for (int i = 0; i < N_ATALHOS; i++) desenharAtalho(p, i);
             }
             if (linha != p.linha || atalho != p.atalho) {
                 marcar(p, false);
                 p.linha = linha;
                 p.atalho = atalho;
                 marcar(p, true);
+                if (linha == Atalhos) nomeAtalho(p);
             }
         }
     }

@@ -42,6 +42,8 @@ char g_teclas[120] = "";    // teclas seguidas viram uma linha só
 char g_ultimaTecla[24] = "";
 int g_repeticoes = 0;
 uint32_t g_teclaEm = 0;
+bool g_travou = false;
+char g_detalhe[48] = "";    // o travamento em uma linha (tela azul)
 
 size_t maxParte() { return (size_t)(drives::cTotal() / 16) / PARTES; }
 void caminho(int n, char* out, size_t tam) { snprintf(out, tam, "%s/reg-%d.tsv", PASTA, n); }
@@ -136,6 +138,7 @@ void resumoDoTravamento() {
     auto* s = (esp_core_dump_summary_t*)calloc(1, sizeof(esp_core_dump_summary_t));
     if (!s) return;
     if (esp_core_dump_get_summary(s) == ESP_OK) {
+        snprintf(g_detalhe, sizeof(g_detalhe), "%08lx  ·  %.15s", (unsigned long)s->exc_pc, s->exc_task);
         evento("Travamento na tarefa %.15s, endereço 0x%08lx, causa %lu, dado 0x%08lx, firmware %.16s", s->exc_task,
                (unsigned long)s->exc_pc, (unsigned long)s->ex_info.exc_cause, (unsigned long)s->ex_info.exc_vaddr,
                (const char*)s->app_elf_sha256);
@@ -229,6 +232,11 @@ const char* nomeSeta(teclado::Tecla t) {
 
 }  // namespace
 
+bool travamento(char* out, unsigned tam) {
+    if (g_travou) strlcpy(out, g_detalhe, tam);
+    return g_travou;
+}
+
 void iniciar(int motivo) {
     const bool inteira = motivo != ESP_RST_POWERON && g_r.magica == MAGICA && g_r.tam == ~g_r.conferir &&
                          g_r.tam <= sizeof(g_r.buf);
@@ -238,6 +246,7 @@ void iniciar(int motivo) {
         definirTam(0);
     }
     g_r.lugar[sizeof(g_r.lugar) - 1] = g_r.usuario[sizeof(g_r.usuario) - 1] = 0;
+    g_travou = travou(motivo);
     if (!drives::cMontado()) return;
     if (!drives::existeEm(drives::c(), PASTA)) drives::c().mkdir(PASTA);
     int menor, maior;
@@ -255,7 +264,7 @@ void iniciar(int motivo) {
     if (inteira && (travou(motivo) || motivo == ESP_RST_BROWNOUT))
         evento("Antes de parar: em %s, ligado há %lu s, RAM livre %lu KB, maior bloco %lu KB",
                g_r.lugar[0] ? g_r.lugar : "-", (unsigned long)g_r.ligadoSeg, (unsigned long)g_r.livre, (unsigned long)g_r.maior);
-    if (travou(motivo)) resumoDoTravamento();
+    if (g_travou) resumoDoTravamento();
     usuario("");
     lugar("Início");
     gravar();
