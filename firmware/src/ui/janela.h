@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #include <functional>
 #include "../hal/teclado.h"
+#include "atalho.h"
 #include "texto.h"
 
 namespace janela {
@@ -37,6 +38,16 @@ teclado::Tecla seta(const teclado::Evento& ev);
 // true, a espera acaba com k = Tecla::Nenhuma.
 using Ocioso = std::function<bool()>;
 bool esperar(teclado::Tecla& k, const Ocioso& ocioso = nullptr);
+
+// Letras de atalho da tela (ui/atalho.h), enquanto o objeto existir: a letra de um botão sai do
+// esperar() como Enter, e letraApertada() diz de qual (-1 se foi mesmo o Enter).
+struct Atalhos {
+    Atalhos(const atalho::Marca* m, int n);
+    ~Atalhos();
+    const atalho::Marca* antes;
+    int nAntes;
+};
+int letraApertada();
 
 // O foco subiu para o Minimizar e o Fechar da barra. true = voltou para a tela; false = a
 // tela tem de sair.

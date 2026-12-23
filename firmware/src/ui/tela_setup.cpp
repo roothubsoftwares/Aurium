@@ -120,8 +120,9 @@ struct Lista {
     int topo = 0;
     int selecionaveis = -1;  // -1 = todos; senão, só os primeiros N (o resto é status)
     bool semFoco = false;    // o foco está num botão (Pular): a lista fica sem seletor
+    atalho::Marca marcas[8]; // só nas listas de opções (atalhosLista)
 
-    void limpar() { n = 0; foco = topo = 0; selecionaveis = -1; semFoco = false; }
+    void limpar() { n = 0; foco = topo = 0; selecionaveis = -1; semFoco = false; for (auto& m : marcas) m = atalho::Marca(); }
     int linhas() const { return 4; }
     void add(const char* s) {
         if (n < MAX_ITENS) strlcpy(itens[n++], s, sizeof(itens[0]));
@@ -129,6 +130,13 @@ struct Lista {
     int ultimoSelecionavel() const { return (selecionaveis < 0 ? n : selecionaveis) - 1; }
 };
 Lista g_lista;
+
+void atalhosLista(Lista& l) {
+    const char* nomes[8];
+    const int n = l.n < 8 ? l.n : 8;
+    for (int i = 0; i < n; i++) nomes[i] = l.itens[i];
+    atalho::escolher(nomes, n, l.marcas);
+}
 
 // Corta o texto com "…" para caber em 'larg' px.
 void cortarTexto(Fonte f, const char* in, char* out, size_t tam, int larg) {
@@ -159,7 +167,8 @@ void desenharLista(Lista& l) {
         const bool foco = i == l.foco && !l.semFoco && !status;
         char buf[48];
         cortarTexto(linha::fonte(foco), l.itens[i], buf, sizeof(buf), 232 - WIFI_X);
-        linha::desenhar(nullptr, buf, x0, LISTA_Y + v * linha::PASSO, foco, status ? corApagado() : corTexto(), corFundo());
+        linha::desenhar(nullptr, buf, x0, LISTA_Y + v * linha::PASSO, foco, status ? corApagado() : corTexto(), corFundo(),
+                        i < 8 ? l.marcas[i].pos : -1, l.itens[i]);
     }
 }
 
@@ -204,8 +213,16 @@ bool conectarComStatus(const char* ssid, const char* senha, int yStatus) {
 // --- 1. Idioma ----------------------------------------------------------------------------
 void telaFormulario(const uint8_t* icone, const char* titulo, bool info = true);
 
+// O nome da tela no idioma em foco (2026-12-23), inclusive nos idiomas de pacote.
+const char* palavraIdioma(idioma::Lingua l) {
+    switch (l) {
+        case idioma::Lingua::Pt: case idioma::Lingua::Es: return "Idioma";
+        case idioma::Lingua::Fr: return "Langue";
+        default: return "Language";
+    }
+}
+
 Resultado passoIdioma() {
-    telaFormulario(su_idioma, "Language · Idioma", false);
     Lista& l = g_lista;
     l.limpar();
     // English primeiro, depois Português e Español; os idiomas de pacote instalados
@@ -218,12 +235,20 @@ Resultado passoIdioma() {
         l.add(idioma::nomeNativo(ordem[i]));
         if (ordem[i] == g.lingua) l.foco = i;
     }
+    telaFormulario(su_idioma, palavraIdioma(ordem[l.foco]), false);
+    atalhosLista(l);
     focar(l, l.foco);
+    auto ir = [&](int novo) {
+        focar(l, novo);
+        texto::faixa(fundoTela(), Fonte::M14, palavraIdioma(ordem[l.foco]), 92, 22, 148, texto::altura(Fonte::M14), corTexto());
+    };
     for (;;) {
         teclado::Evento ev = esperarTecla([] {});
-        if (ehCima(ev)) focar(l, l.foco - 1);
-        else if (ehBaixo(ev)) focar(l, l.foco + 1);
-        else if (ev.tecla == Tecla::Enter) {
+        const int letra = atalho::achar(l.marcas, l.n, ev);
+        if (letra >= 0) ir(letra);
+        if (ehCima(ev)) ir(l.foco - 1);
+        else if (ehBaixo(ev)) ir(l.foco + 1);
+        else if (ev.tecla == Tecla::Enter || letra >= 0) {
             g.lingua = ordem[l.foco];
             idioma::definir(g.lingua);
             return AVANCAR;
@@ -300,19 +325,12 @@ void telaWifi() { telaFormulario(su_wifi, tituloWifi()); }
 
 void focoInfo(bool focado) { seletor::desenharEm(INFO_X, INFO_Y + INFO_TAM / 2, focado, corFundo()); }
 
-// Sublinha a primeira letra de um botão em Roboto Medium 12 (a do atalho, seção 5).
-void sublinharInicial(const char* rotulo, int x, int yTopo, uint16_t c) {
-    char letra[3] = {rotulo[0], 0, 0};
-    if (((uint8_t)letra[0] & 0xE0) == 0xC0) letra[1] = rotulo[1];  // letra acentuada (2 bytes)
-    hal::tela().drawFastHLine(x, yTopo + 13, texto::largura(Fonte::M12, letra), c);
-}
-
-void botaoWifi(idioma::T rotulo, bool focado) {
+// 'letra': a posição da letra de atalho no nome (ui/atalho.h), ou -1.
+void botaoWifi(idioma::T rotulo, bool focado, int letra = 0) {
     hal::tela().fillRect(140, 108, 100, 27, corFundo());
     // Topo em y = 113: a linha de base (sem letras com perna) fica em y = 125.
     texto::Caixa cx = texto::desenhar(fundoTela(), Fonte::M12, tr(rotulo), 230, 113, seletor::cor(), Alinha::Direita);
-    // Só o Pular tem atalho (a letra sublinhada); o Voltar não, como o Esc já volta.
-    if (rotulo == idioma::T::Pular) sublinharInicial(tr(rotulo), cx.x, 113, seletor::cor());
+    atalho::sublinhar(Fonte::M12, tr(rotulo), letra, cx.x, 113, seletor::cor());
     if (focado) seletor::desenhar(cx.x, 113, Fonte::M12, true, corFundo());
 }
 
@@ -324,7 +342,8 @@ void ajudaWifi() {
         case idioma::Lingua::Pt:
             titulo = "Como conectar";
             msg = "Escolha a sua rede: use ; para subir e . para descer, e aperte Enter no nome dela. "
-                  "Depois, digite a senha e aperte Enter (ou v\u00e1 at\u00e9 o Ok).\n"
+                  "Depois, aperte Enter na caixa, digite a senha e aperte Enter de novo.\n"
+                  "Letras sublinhadas: fora da caixa, aperte a letra para usar aquele bot\u00e3o.\n"
                   "O Tab passa pelos bot\u00f5es. Na lista: Pular, Informa\u00e7\u00e3o e de volta \u00e0 lista. "
                   "Na senha: Ok, Voltar e Informa\u00e7\u00e3o.\n"
                   "Fn: um toque trava as fun\u00e7\u00f5es do Fn, como as setas (Fn + ; , . /); outro toque "
@@ -335,7 +354,8 @@ void ajudaWifi() {
         case idioma::Lingua::Es:
             titulo = "C\u00f3mo conectarse";
             msg = "Elige tu red: pulsa ; para subir y . para bajar, y pulsa Enter en su nombre. "
-                  "Despu\u00e9s, escribe la contrase\u00f1a y pulsa Enter (o ve hasta Ok).\n"
+                  "Despu\u00e9s, pulsa Enter en el cuadro, escribe la contrase\u00f1a y pulsa Enter otra vez.\n"
+                  "Letras subrayadas: fuera del cuadro, pulsa la letra para usar ese bot\u00f3n.\n"
                   "El Tab pasa por los botones. En la lista: Omitir, Informaci\u00f3n y de vuelta a la lista. "
                   "En la contrase\u00f1a: Ok, Volver e Informaci\u00f3n.\n"
                   "Fn: un toque bloquea las funciones del Fn, como las flechas (Fn + ; , . /); otro toque "
@@ -346,7 +366,8 @@ void ajudaWifi() {
         default:
             titulo = "How to connect";
             msg = "Choose your network: press ; to go up and . to go down, then press Enter on its name. "
-                  "Next, type the password and press Enter (or go to Ok).\n"
+                  "Next, press Enter on the box, type the password and press Enter again.\n"
+                  "Underlined letters: outside the box, press the letter to use that button.\n"
                   "Tab moves through the buttons. In the list: Skip, Information and back to the list. "
                   "In the password: Ok, Back and Information.\n"
                   "Fn: one tap locks the Fn functions, like the arrows (Fn + ; , . /); another tap "
@@ -372,9 +393,12 @@ void indicadorFn(bool ligado) {
 // senha). Volta AVANCAR com Enter na caixa ou no Ok, VOLTAR com Esc ou no Voltar. Quem chama
 // confere o conteúdo e chama de novo se precisar.
 //
-// As setas (com o Fn) andam pela tela: na caixa, → vai ao Ok, ↓ e ← ao Voltar, ↑ ao "i";
-// no Ok, ← volta à caixa, ↓ vai ao Voltar, ↑ ao "i"; no Voltar, ↑ e ← voltam à caixa; no
-// "i", ↓ e ← voltam à caixa. Num botão, qualquer tecla de digitação volta para a caixa.
+// A caixa abre só marcada pela seta (2026-12-23): o Enter começa a digitar. Enquanto não se
+// digita, as letras sublinhadas dos botões e as setas (sem o Fn) valem. Digitando, o Enter
+// confirma e o Esc para de digitar; as setas pedem o Fn.
+//
+// As setas andam pela tela: na caixa, → vai ao Ok, ↓ e ← ao Voltar, ↑ ao "i"; no Ok, ← volta à
+// caixa, ↓ vai ao Voltar, ↑ ao "i"; no Voltar, ↑ e ← voltam à caixa; no "i", ↓ e ← voltam à caixa.
 struct Formulario {
     const uint8_t* icone;
     const char* titulo;
@@ -383,14 +407,17 @@ struct Formulario {
     // Na última tela (nome do equipamento), o Concluir fica no canto, com o Voltar à
     // esquerda dele; o Concluir avança como o Ok.
     bool concluir;
+    bool digitando;  // já abre digitando (repetir a senha, corrigir um erro)
 };
 
 // Os dois botões do canto da última tela: Concluir à direita (x = 230) e o Voltar 14 px
 // antes dele, como os botões do pop-up.
-void botoesConcluir(bool focoVoltar, bool focoConcluir) {
+void botoesConcluir(bool focoVoltar, bool focoConcluir, int letraVoltar, int letraConcluir) {
     hal::tela().fillRect(100, 108, 140, 27, corFundo());
     texto::Caixa c = texto::desenhar(fundoTela(), Fonte::M12, tr(T::Concluir), 230, 113, seletor::cor(), Alinha::Direita);
     texto::Caixa v = texto::desenhar(fundoTela(), Fonte::M12, tr(T::Voltar), c.x - 14, 113, seletor::cor(), Alinha::Direita);
+    atalho::sublinhar(Fonte::M12, tr(T::Concluir), letraConcluir, c.x, 113, seletor::cor());
+    atalho::sublinhar(Fonte::M12, tr(T::Voltar), letraVoltar, v.x, 113, seletor::cor());
     if (focoConcluir) seletor::desenhar(c.x, 113, Fonte::M12, true, corFundo());
     if (focoVoltar) seletor::desenhar(v.x, 113, Fonte::M12, true, corFundo());
 }
@@ -407,26 +434,34 @@ Resultado editarFormulario(const Formulario& f, Campo& c) {
     c.fonte = Fonte::R12;
     c.corTexto = TEXTO_CAIXA;
     Foco foco = Foco::Caixa;
+    bool digitando = f.digitando;
     bool fn = teclado::fnFixado();
+    const char* const nomes[3] = {tr(T::Ok), f.concluir ? tr(T::Concluir) : nullptr, tr(T::Voltar)};
+    atalho::Marca marcas[3];
+    atalho::escolher(nomes, 3, marcas);
     auto desenharFocos = [&] {
         hal::tela().fillRect(OK_X - seletor::RECUO, OK_Y, 30, 15, corFundo());
+        seletor::desenharEm(WIFI_X, c.y + c.altura / 2, foco == Foco::Caixa, corFundo());
         texto::desenhar(fundoTela(), Fonte::M12, tr(T::Ok), OK_X, OK_Y, seletor::cor());
+        atalho::sublinhar(Fonte::M12, tr(T::Ok), marcas[0].pos, OK_X, OK_Y, seletor::cor());
         if (foco == Foco::Ok) seletor::desenhar(OK_X, OK_Y, Fonte::M12, true, corFundo());
-        if (f.concluir) botoesConcluir(foco == Foco::Voltar, foco == Foco::Concluir);
-        else botaoWifi(idioma::T::Voltar, foco == Foco::Voltar);
+        if (f.concluir) botoesConcluir(foco == Foco::Voltar, foco == Foco::Concluir, marcas[2].pos, marcas[1].pos);
+        else botaoWifi(idioma::T::Voltar, foco == Foco::Voltar, marcas[2].pos);
         focoInfo(foco == Foco::Info);
-        const bool ativo = foco == Foco::Caixa;
+        const bool ativo = foco == Foco::Caixa && digitando;
         if (c.ativo != ativo) {
             c.ativo = ativo;
             c.revelando = false;
             desenharConteudo(c);
+            campo::desenharDica(c);
         }
     };
     auto redesenhar = [&] {
         telaFormulario(f.icone, f.titulo);
         texto::desenhar(fundoTela(), Fonte::R12, f.subtitulo, WIFI_X, 46, corTexto());
-        c.ativo = foco == Foco::Caixa;
+        c.ativo = foco == Foco::Caixa && digitando;
         desenharCampo(c);
+        campo::desenharDica(c);
         desenharFocos();
         indicadorFn(fn);
     };
@@ -435,8 +470,9 @@ Resultado editarFormulario(const Formulario& f, Campo& c) {
         c.revelando = false;
         return r;
     };
-    auto ir = [&](Foco novo) {
+    auto ir = [&](Foco novo, bool digitar = false) {
         foco = novo;
+        digitando = digitar;
         desenharFocos();
     };
     g_optI = [&] { f.ajuda(); redesenhar(); };
@@ -446,7 +482,11 @@ Resultado editarFormulario(const Formulario& f, Campo& c) {
             piscar(c);
             if (teclado::fnFixado() != fn) indicadorFn(fn = teclado::fnFixado());
         });
-        if (ev.ehEsc()) return sair(VOLTAR);
+        if (ev.ehEsc()) {
+            if (!digitando) return sair(VOLTAR);
+            ir(Foco::Caixa);
+            continue;
+        }
         if (ev.tecla == Tecla::Tab) {
             // Caixa → Ok → (Concluir →) Voltar → i → caixa.
             ir(foco == Foco::Caixa ? Foco::Ok : foco == Foco::Ok ? canto
@@ -456,9 +496,16 @@ Resultado editarFormulario(const Formulario& f, Campo& c) {
         if (ev.tecla == Tecla::Enter) {
             if (foco == Foco::Voltar) return sair(VOLTAR);
             if (foco == Foco::Info) { f.ajuda(); redesenhar(); continue; }
+            if (foco == Foco::Caixa && !digitando) { ir(Foco::Caixa, true); continue; }
             return sair(AVANCAR);
         }
-        const Tecla k = ev.tecla;
+        Tecla k = ev.tecla;
+        if (!digitando) {
+            k = ehCima(ev) ? Tecla::Cima : ehBaixo(ev) ? Tecla::Baixo : ehEsquerda(ev) ? Tecla::Esquerda
+                : ehDireita(ev) ? Tecla::Direita : k;
+            const int letra = atalho::achar(marcas, 3, ev);
+            if (letra >= 0) return sair(letra == 2 ? VOLTAR : AVANCAR);
+        }
         if (k == Tecla::Cima || k == Tecla::Baixo || k == Tecla::Esquerda || k == Tecla::Direita) {
             switch (foco) {
                 case Foco::Caixa:
@@ -482,15 +529,7 @@ Resultado editarFormulario(const Formulario& f, Campo& c) {
             }
             continue;
         }
-        if (foco != Foco::Caixa) {
-            // Num botão, qualquer tecla de digitação volta para a caixa (e vale nela).
-            if (k == Tecla::Caractere || k == Tecla::Del || k == Tecla::Espaco) {
-                ir(Foco::Caixa);
-                editar(c, ev);
-            }
-            continue;
-        }
-        editar(c, ev);
+        if (digitando) editar(c, ev);
     }
 }
 
@@ -504,14 +543,20 @@ struct Selecao {
     void (*ajuda)();
     std::function<void(int foco, bool ativo)> itens;  // desenha os itens
     std::function<bool(int foco)> mudou;              // true = redesenhar a tela inteira
+    const atalho::Marca* marcas;                      // as letras dos itens, quando eles têm nome
 };
 
 Resultado selecionar(const Selecao& s, int& foco) {
     enum class Onde { Itens, Voltar, Info };
     Onde onde = Onde::Itens;
+    char usadas[8] = "";
+    for (int i = 0; s.marcas && i < s.n && i < 7; i++) usadas[i] = s.marcas[i].letra;
+    const char* const nomeVoltar = tr(T::Voltar);
+    atalho::Marca volta;
+    atalho::escolher(&nomeVoltar, 1, &volta, usadas);
     auto focos = [&] {
         s.itens(foco, onde == Onde::Itens);
-        botaoWifi(T::Voltar, onde == Onde::Voltar);
+        botaoWifi(T::Voltar, onde == Onde::Voltar, volta.pos);
         focoInfo(onde == Onde::Info);
     };
     auto redesenhar = [&] {
@@ -532,6 +577,12 @@ Resultado selecionar(const Selecao& s, int& foco) {
         if (ev.tecla == Tecla::Enter) {
             if (onde == Onde::Voltar) return sair(VOLTAR);
             if (onde == Onde::Info) { s.ajuda(); redesenhar(); continue; }
+            return sair(AVANCAR);
+        }
+        if (atalho::achar(&volta, 1, ev) == 0) return sair(VOLTAR);
+        const int letra = s.marcas ? atalho::achar(s.marcas, s.n, ev) : -1;
+        if (letra >= 0) {
+            if (letra != foco) { foco = letra; if (s.mudou) s.mudou(foco); }
             return sair(AVANCAR);
         }
         const bool cima = ehCima(ev), baixo = ehBaixo(ev), esq = ehEsquerda(ev), dir = ehDireita(ev);
@@ -595,6 +646,9 @@ void miniatura(int x, int y, int w, int h, bool escuro, uint16_t corBarra, uint1
 Resultado passoModo() {
     constexpr int X[2] = {97, 169}, Y = 47, W = 60, H = 42;
     int foco = g.escuro;
+    const char* const nomes[2] = {L("Claro", "Light", "Claro"), L("Escuro", "Dark", "Oscuro")};
+    atalho::Marca marcas[2];
+    atalho::escolher(nomes, 2, marcas);
     const Selecao s{su_aparencia, L("Aparência", "Appearance", "Apariencia"), 2, 2, ajudaAparencia,
         [&](int f, bool ativo) {
             auto& t = hal::tela();
@@ -604,11 +658,12 @@ Resultado passoModo() {
                 if (i == f)  // continua marcado com o foco num botão
                     for (int k = 2; k <= 3; k++)
                         t.drawRoundRect(X[i] - k, Y - k, W + 2 * k, H + 2 * k, 4 + k, ativo ? seletor::cor() : corApagado());
-                texto::desenhar(fundoTela(), linha::fonte(i == f), i ? L("Escuro", "Dark", "Oscuro") : L("Claro", "Light", "Claro"),
-                                X[i] + W / 2, Y + H + 5, corTexto(), Alinha::Centro);
+                const auto cx = texto::desenhar(fundoTela(), linha::fonte(i == f), nomes[i], X[i] + W / 2, Y + H + 5,
+                                                corTexto(), Alinha::Centro);
+                atalho::sublinhar(linha::fonte(i == f), nomes[i], marcas[i].pos, cx.x, Y + H + 5, corTexto());
             }
         },
-        [&](int f) { g.escuro = f == 1; aplicarAparencia(); return true; }};
+        [&](int f) { g.escuro = f == 1; aplicarAparencia(); return true; }, marcas};
     return selecionar(s, foco);
 }
 
@@ -658,20 +713,23 @@ void ajudaRestaurar() {
 
 // Só quando há dados de uma instalação anterior: manter os arquivos ou apagar tudo.
 Resultado passoRestaurar(int& escolha) {
+    const char* const op[2] = {L("Manter arquivos", "Keep files", "Mantener archivos"),
+                               L("Apagar tudo", "Erase everything", "Borrar todo")};
+    atalho::Marca marcas[2];
+    atalho::escolher(op, 2, marcas);
     const Selecao s{su_restaurar, L("Restaurar", "Restore", "Restaurar"), 2, 1, ajudaRestaurar,
         [&](int f, bool ativo) {
-            const char* op[2] = {L("Manter arquivos", "Keep files", "Mantener archivos"),
-                                 L("Apagar tudo", "Erase everything", "Borrar todo")};
             const char* d[2][2] = {{L("Só o sistema é novo;", "Only the system is new;", "Solo el sistema es nuevo;"),
                                     L("os seus arquivos ficam.", "your files stay.", "tus archivos siguen.")},
                                    {L("Contas, documentos e", "Accounts, documents and", "Cuentas, documentos y"),
                                     L("apps são apagados.", "apps are erased.", "apps se borran.")}};
             hal::tela().fillRect(WIFI_X - seletor::RECUO, 44, 240 - WIFI_X + seletor::RECUO, 64, corFundo());
             for (int i = 0; i < 2; i++) {
-                linha::desenhar(nullptr, op[i], WIFI_X - linha::ICONE_X, 44 + i * linha::PASSO, i == f && ativo, corTexto(), corFundo());
+                linha::desenhar(nullptr, op[i], WIFI_X - linha::ICONE_X, 44 + i * linha::PASSO, i == f && ativo, corTexto(), corFundo(),
+                                marcas[i].pos);
                 texto::desenhar(fundoTela(), Fonte::R12, d[f][i], WIFI_X, 80 + i * 14, corApagado());
             }
-        }, nullptr};
+        }, nullptr, marcas};
     return selecionar(s, escolha);
 }
 
@@ -684,7 +742,7 @@ Resultado passoSenhaWifi(const char* ssid) {
     Campo c;
     c.mascara = true;
     c.max = 63;
-    const Formulario f{su_wifi, tituloWifi(), nome, ajudaWifi, false};
+    Formulario f{su_wifi, tituloWifi(), nome, ajudaWifi, false};
     for (;;) {
         if (editarFormulario(f, c) == VOLTAR) { c.limpar(); return VOLTAR; }
         if (c.tam == 0) continue;  // vazio: não faz nada
@@ -699,6 +757,7 @@ Resultado passoSenhaWifi(const char* ssid) {
         }
         c.limpar();
         popup::mostrar(popup::Categoria::Erro, tr(T::NaoConectou), tr(T::ConfiraSenhaWifi));
+        f.digitando = true;
     }
 }
 
@@ -712,9 +771,10 @@ void ajudaNome() {
     switch (idioma::atual()) {
         case idioma::Lingua::Pt:
             titulo = "Nome da conta";
-            msg = "Digite o seu nome e aperte Enter (ou v\u00e1 at\u00e9 o Ok). Ele aparece na tela de "
+            msg = "Aperte Enter na caixa, digite o seu nome e aperte Enter de novo. Ele aparece na tela de "
                   "bloqueio e pode ter acentos e espa\u00e7os.\n"
                   "Esta primeira conta \u00e9 de administrador: s\u00f3 ela instala apps e cria outras contas.\n"
+                  "Letras sublinhadas: fora da caixa, aperte a letra para usar aquele bot\u00e3o.\n"
                   "O Tab passa por Ok, Voltar e Informa\u00e7\u00e3o.\n"
                   "Fn: um toque trava as fun\u00e7\u00f5es do Fn, como as setas (Fn + ; , . /); outro toque "
                   "destrava. Na caixa de texto, use o Fn para as setas.\n"
@@ -723,9 +783,10 @@ void ajudaNome() {
             break;
         case idioma::Lingua::Es:
             titulo = "Nombre de la cuenta";
-            msg = "Escribe tu nombre y pulsa Enter (o ve hasta Ok). Aparece en la pantalla de bloqueo "
+            msg = "Pulsa Enter en el cuadro, escribe tu nombre y pulsa Enter otra vez. Aparece en la pantalla de bloqueo "
                   "y puede tener tildes y espacios.\n"
                   "Esta primera cuenta es de administrador: solo ella instala apps y crea otras cuentas.\n"
+                  "Letras subrayadas: fuera del cuadro, pulsa la letra para usar ese bot\u00f3n.\n"
                   "El Tab pasa por Ok, Volver e Informaci\u00f3n.\n"
                   "Fn: un toque bloquea las funciones del Fn, como las flechas (Fn + ; , . /); otro toque "
                   "las desbloquea. En el cuadro de texto, usa el Fn para las flechas.\n"
@@ -734,9 +795,10 @@ void ajudaNome() {
             break;
         default:
             titulo = "Account name";
-            msg = "Type your name and press Enter (or go to Ok). It appears on the lock screen and can "
+            msg = "Press Enter on the box, type your name and press Enter again. It appears on the lock screen and can "
                   "have accents and spaces.\n"
                   "This first account is an administrator: only it installs apps and creates other accounts.\n"
+                  "Underlined letters: outside the box, press the letter to use that button.\n"
                   "Tab moves through Ok, Back and Information.\n"
                   "Fn: one tap locks the Fn functions, like the arrows (Fn + ; , . /); another tap "
                   "unlocks them. In the text box, use Fn for the arrows.\n"
@@ -770,7 +832,7 @@ Resultado passoNomeUsuario(char* destino, int max) {
 }
 
 // --- 2. Wi-Fi: escolher a rede ------------------------------------------------------------
-// Lista em Roboto 10 (#333), 4 linhas a partir de x 101. "Pular" é um botão no canto e o
+// Lista, 4 linhas a partir de x 101. "Pular" é um botão no canto e o
 // "i" abre a ajuda. Tab: lista → Pular → i → lista. → (ou / e ?, sem o Fn) leva ao Pular;
 // ← ou ↑ voltam para a lista.
 void montarListaWifi(bool buscando) {
@@ -885,10 +947,11 @@ void ajudaAparelho() {
     switch (idioma::atual()) {
         case idioma::Lingua::Pt:
             titulo = "Nome do dispositivo";
-            msg = "D\u00ea um nome a este aparelho e aperte Enter (ou v\u00e1 at\u00e9 o Ok ou o Concluir). "
+            msg = "Aperte Enter na caixa, d\u00ea um nome a este aparelho e aperte Enter de novo. Sem nome, ele fica com o do modelo. "
                   "Ele ajuda a reconhecer o aparelho e pode ser trocado depois, em Configura\u00e7\u00f5es, "
                   "Sistema.\n"
                   "Embaixo do t\u00edtulo aparece o modelo deste aparelho.\n"
+                  "Letras sublinhadas: fora da caixa, aperte a letra para usar aquele bot\u00e3o.\n"
                   "O Tab passa por Ok, Concluir e Informa\u00e7\u00e3o. O Esc volta para a tela anterior.\n"
                   "Fn: um toque trava as fun\u00e7\u00f5es do Fn, como as setas (Fn + ; , . /); outro toque "
                   "destrava. Na caixa de texto, use o Fn para as setas.\n"
@@ -897,9 +960,10 @@ void ajudaAparelho() {
             break;
         case idioma::Lingua::Es:
             titulo = "Nombre del dispositivo";
-            msg = "Ponle un nombre a este equipo y pulsa Enter (o ve hasta Ok o Finalizar). Ayuda a "
+            msg = "Pulsa Enter en el cuadro, ponle un nombre a este equipo y pulsa Enter otra vez. Sin nombre, usa el del modelo. Ayuda a "
                   "reconocer el equipo y puedes cambiarlo despu\u00e9s, en Ajustes, Sistema.\n"
                   "Debajo del t\u00edtulo aparece el modelo de este equipo.\n"
+                  "Letras subrayadas: fuera del cuadro, pulsa la letra para usar ese bot\u00f3n.\n"
                   "El Tab pasa por Ok, Finalizar e Informaci\u00f3n. El Esc vuelve a la pantalla anterior.\n"
                   "Fn: un toque bloquea las funciones del Fn, como las flechas (Fn + ; , . /); otro toque "
                   "las desbloquea. En el cuadro de texto, usa el Fn para las flechas.\n"
@@ -908,9 +972,10 @@ void ajudaAparelho() {
             break;
         default:
             titulo = "Device name";
-            msg = "Give this device a name and press Enter (or go to Ok or Finish). It helps you "
+            msg = "Press Enter on the box, give this device a name and press Enter again. Without a name, it uses the model's. It helps you "
                   "recognize the device and can be changed later, in Settings, System.\n"
                   "The model of this device appears under the title.\n"
+                  "Underlined letters: outside the box, press the letter to use that button.\n"
                   "Tab moves through Ok, Finish and Information. Esc goes back to the previous screen.\n"
                   "Fn: one tap locks the Fn functions, like the arrows (Fn + ; , . /); another tap "
                   "unlocks them. In the text box, use Fn for the arrows.\n"
@@ -930,8 +995,8 @@ Resultado passoAparelho(char* destino, int max) {
     const Formulario f{su_aparelho, tr(T::Dispositivo), hal::nomeModelo(), ajudaAparelho, true};
     for (;;) {
         const Resultado r = editarFormulario(f, c);
-        if (r == AVANCAR && c.tam == 0) continue;  // vazio: o Enter não faz nada
         strlcpy(destino, c.buf, max + 1);
+        if (r == AVANCAR && c.tam == 0) strlcpy(destino, hal::nomeModelo(), max + 1);  // sem nome: o modelo
         return r;
     }
 }
@@ -947,11 +1012,12 @@ void ajudaSenha() {
         case idioma::Lingua::Pt:
             titulo = "Senha da conta";
             msg = "Crie uma senha para proteger a sua conta: ela \u00e9 pedida ao ligar e ao desbloquear. "
-                  "Digite a senha e aperte Enter (ou v\u00e1 at\u00e9 o Ok); depois digite de novo para "
+                  "Aperte Enter na caixa, digite a senha e aperte Enter; depois digite de novo para "
                   "conferir.\n"
-                  "A senha \u00e9 recomendada, mas opcional: deixe a caixa vazia e aperte Enter para "
+                  "A senha \u00e9 recomendada, mas opcional: deixe a caixa vazia e escolha Ok para "
                   "continuar sem senha. D\u00e1 para criar ou trocar depois, nas Configura\u00e7\u00f5es.\n"
                   "Cada letra aparece por 2 segundos e depois vira um ponto.\n"
+                  "Letras sublinhadas: fora da caixa, aperte a letra para usar aquele bot\u00e3o.\n"
                   "O Tab passa por Ok, Voltar e Informa\u00e7\u00e3o.\n"
                   "Fn: um toque trava as fun\u00e7\u00f5es do Fn, como as setas (Fn + ; , . /); outro toque "
                   "destrava. Na caixa de texto, use o Fn para as setas.\n"
@@ -961,11 +1027,12 @@ void ajudaSenha() {
         case idioma::Lingua::Es:
             titulo = "Contrase\u00f1a de la cuenta";
             msg = "Crea una contrase\u00f1a para proteger tu cuenta: se pide al encender y al desbloquear. "
-                  "Escribe la contrase\u00f1a y pulsa Enter (o ve hasta Ok); despu\u00e9s escr\u00edbela otra vez "
+                  "Pulsa Enter en el cuadro, escribe la contrase\u00f1a y pulsa Enter; despu\u00e9s escr\u00edbela otra vez "
                   "para comprobarla.\n"
-                  "La contrase\u00f1a es recomendable, pero opcional: deja el cuadro vac\u00edo y pulsa Enter "
+                  "La contrase\u00f1a es recomendable, pero opcional: deja el cuadro vac\u00edo y elige Ok "
                   "para seguir sin contrase\u00f1a. Puedes crearla o cambiarla despu\u00e9s, en Ajustes.\n"
                   "Cada letra aparece 2 segundos y despu\u00e9s se convierte en un punto.\n"
+                  "Letras subrayadas: fuera del cuadro, pulsa la letra para usar ese bot\u00f3n.\n"
                   "El Tab pasa por Ok, Volver e Informaci\u00f3n.\n"
                   "Fn: un toque bloquea las funciones del Fn, como las flechas (Fn + ; , . /); otro toque "
                   "las desbloquea. En el cuadro de texto, usa el Fn para las flechas.\n"
@@ -975,11 +1042,12 @@ void ajudaSenha() {
         default:
             titulo = "Account password";
             msg = "Create a password to protect your account: it is asked when the device turns on and "
-                  "when you unlock it. Type the password and press Enter (or go to Ok); then type it again "
+                  "when you unlock it. Press Enter on the box, type the password and press Enter; then type it again "
                   "to check it.\n"
-                  "A password is recommended but optional: leave the box empty and press Enter to go on "
+                  "A password is recommended but optional: leave the box empty and choose Ok to go on "
                   "without one. You can create or change it later, in Settings.\n"
                   "Each letter shows for 2 seconds and then turns into a dot.\n"
+                  "Underlined letters: outside the box, press the letter to use that button.\n"
                   "Tab moves through Ok, Back and Information.\n"
                   "Fn: one tap locks the Fn functions, like the arrows (Fn + ; , . /); another tap "
                   "unlocks them. In the text box, use Fn for the arrows.\n"
@@ -995,10 +1063,11 @@ Resultado passoSenha() {
     c.mascara = true;
     c.max = 32;
     char primeira[33] = "";
-    bool repetindo = false;
+    bool repetindo = false, digitando = false;
     for (;;) {
         const Formulario f{su_senha, tr(repetindo ? T::Repetir : T::Senha), perfilAdministrador(),
-                           ajudaSenha, false};
+                           ajudaSenha, false, digitando};
+        digitando = false;
         const Resultado r = editarFormulario(f, c);
         if (r == VOLTAR) {
             c.limpar();
@@ -1019,7 +1088,7 @@ Resultado passoSenha() {
         if (!repetindo) {
             strlcpy(primeira, c.buf, sizeof(primeira));
             c.limpar();
-            repetindo = true;
+            repetindo = digitando = true;
             continue;
         }
         const bool iguais = strcmp(primeira, c.buf) == 0;
@@ -1029,6 +1098,7 @@ Resultado passoSenha() {
         if (iguais) return AVANCAR;
         popup::mostrar(popup::Categoria::Erro, tr(T::SenhasNaoConferem), "");
         repetindo = false;
+        digitando = true;
     }
 }
 
@@ -1037,19 +1107,6 @@ Resultado passoSenha() {
 // Com Wi-Fi: a lista de fusos ("UTC - Brasil −03:00"), já com o foco no fuso da rede (pelo
 // IP; sem resposta, pelo idioma). Sem Wi-Fi: a hora atual em duas caixas (HH : MM); o fuso
 // não faz diferença e a hora automática fica desligada.
-char dobrar(const char*& p) {  // próxima letra minúscula e sem acento
-    unsigned c = (uint8_t)*p;
-    if (!c) return 0;
-    p++;
-    if (c >= 0xC0 && ((uint8_t)*p & 0xC0) == 0x80) {
-        c = ((c & 0x1F) << 6) | ((uint8_t)*p++ & 0x3F);
-        static const char* const MAPA = "aaaaaaaceeeeiiiidnooooo_ouuuuyts"
-                                        "aaaaaaaceeeeiiiidnooooo_ouuuuyty";
-        return (c >= 0xC0 && c <= 0xFF) ? MAPA[c - 0xC0] : '?';
-    }
-    return (c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c;
-}
-
 // Sugestão pelo idioma: Português → Brasil, Español → Espanha, English → Reino Unido.
 int fusoDoIdioma() {
     const char* zona = g.lingua == idioma::Lingua::Pt ? "America/Sao_Paulo"
@@ -1111,7 +1168,7 @@ Resultado passoFusoLista() {
     auto mostrarFoco = [&] {
         l.semFoco = foco != Foco::Lista;
         focar(l, l.foco);
-        botaoWifi(idioma::T::Voltar, foco == Foco::Voltar);
+        botaoWifi(idioma::T::Voltar, foco == Foco::Voltar, -1);  // aqui uma letra pula para o país
         focoInfo(foco == Foco::Info);
     };
     auto redesenhar = [&] {
@@ -1169,12 +1226,12 @@ Resultado passoFusoLista() {
         } else if (ev.tecla == Tecla::Caractere) {
             // Uma letra pula para o primeiro país com essa letra (a lista é longa).
             const char* q = &ev.c;
-            char letra = dobrar(q);
+            char letra = atalho::dobrar(q);
             if (letra < 'a' || letra > 'z') continue;
             const int lng = idioma::indice();
             for (int i = 0; i < fusos::quantidade(); i++) {
                 const char* pais = fusos::fuso(i).pais[lng];
-                if (dobrar(pais) == letra) { focar(l, i); break; }
+                if (atalho::dobrar(pais) == letra) { focar(l, i); break; }
             }
         }
     }
@@ -1238,14 +1295,19 @@ Resultado passoHoraAtual() {
         c.max = 2;
     }
     Foco foco = Foco::Hora;
+    // As caixas só aceitam números: aqui as letras dos botões e as setas (sem o Fn) sempre valem.
+    const char* const nomes[2] = {tr(T::Ok), tr(T::Voltar)};
+    atalho::Marca marcas[2];
+    atalho::escolher(nomes, 2, marcas);
     bool fn = teclado::fnFixado();
     auto desenharFocos = [&] {
         const bool naCaixa = foco == Foco::Hora || foco == Foco::Minuto;
         seletor::desenharEm(CX1, CY + CH / 2, naCaixa, corFundo());
         hal::tela().fillRect(OK_X - seletor::RECUO, OK_Y, 30, 15, corFundo());
         texto::desenhar(fundoTela(), Fonte::M12, tr(T::Ok), OK_X, OK_Y, seletor::cor());
+        atalho::sublinhar(Fonte::M12, tr(T::Ok), marcas[0].pos, OK_X, OK_Y, seletor::cor());
         if (foco == Foco::Ok) seletor::desenhar(OK_X, OK_Y, Fonte::M12, true, corFundo());
-        botaoWifi(idioma::T::Voltar, foco == Foco::Voltar);
+        botaoWifi(idioma::T::Voltar, foco == Foco::Voltar, marcas[1].pos);
         focoInfo(foco == Foco::Info);
         for (int i = 0; i < 2; i++) {
             Campo& c = *caixas[i];
@@ -1278,6 +1340,13 @@ Resultado passoHoraAtual() {
             if (teclado::fnFixado() != fn) indicadorFn(fn = teclado::fnFixado());
         });
         if (ev.ehEsc()) return sair(VOLTAR);
+        const int letra = atalho::achar(marcas, 2, ev);
+        if (letra == 1) return sair(VOLTAR);
+        if (letra == 0) { ev.tecla = Tecla::Enter; ir(Foco::Ok); }
+        if (ehCima(ev)) ev.tecla = Tecla::Cima;
+        else if (ehBaixo(ev)) ev.tecla = Tecla::Baixo;
+        else if (ehEsquerda(ev)) ev.tecla = Tecla::Esquerda;
+        else if (ehDireita(ev)) ev.tecla = Tecla::Direita;
         if (ev.tecla == Tecla::Tab) {
             ir(foco == Foco::Hora ? Foco::Minuto : foco == Foco::Minuto ? Foco::Ok
                : foco == Foco::Ok ? Foco::Voltar : foco == Foco::Voltar ? Foco::Info : Foco::Hora);

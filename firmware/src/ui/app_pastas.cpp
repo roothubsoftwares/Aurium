@@ -1175,6 +1175,10 @@ Acao menu(Estado& e, bool curto) {
     }
     if (foco < 0) foco = 0;
     int topo = 0;
+    const char* nomes[14];
+    atalho::Marca marcas[14];
+    for (int i = 0; i < n; i++) nomes[i] = ativo[i] ? nomeAcao(itens[i], e) : nullptr;
+    atalho::escolher(nomes, n, marcas);
     auto& t = hal::tela();
     barra::definirFoco({});
     const int A = barra::altura();
@@ -1186,7 +1190,8 @@ Acao menu(Estado& e, bool curto) {
             char buf[48];
             cortar(linha::fonte(i == foco), nomeAcao(itens[i], e), buf, sizeof(buf), 240 - MENU_X - linha::TEXTO_X - 2);
             const uint16_t c = ativo[i] ? corTexto() : corApagada();
-            linha::desenhar(iconeAcao(itens[i], e), buf, MENU_X, y, i == foco, c, corFundo());
+            linha::desenhar(iconeAcao(itens[i], e), buf, MENU_X, y, i == foco, c, corFundo(), marcas[i].pos,
+                            nomeAcao(itens[i], e));
         }
     };
     desenhar();
@@ -1203,6 +1208,8 @@ Acao menu(Estado& e, bool curto) {
                 if (ativo[foco]) return itens[foco];
                 continue;
             }
+            const int letra = atalho::achar(marcas, n, ev);
+            if (letra >= 0) return itens[letra];
             int d = s == Tecla::Cima ? -1 : (s == Tecla::Baixo || ev.tecla == Tecla::Tab) ? 1 : 0;
             if (!d) continue;
             int k = foco;
@@ -1418,11 +1425,19 @@ constexpr int ESC_LINHA_Y = 109, ESC_BOTAO_Y = 116, ESC_BOTAO_FIM = 230;
 
 const char* textoEscolher() { return L("Escolher", "Choose", "Elegir"); }
 
+atalho::Marca letraEscolher() {
+    const char* const nome = textoEscolher();
+    atalho::Marca m;
+    atalho::escolher(&nome, 1, &m);
+    return m;
+}
+
 void desenharBotaoEscolher(bool foco) {
     auto& t = hal::tela();
     t.fillRect(150, ESC_LINHA_Y + 1, 90, 135 - ESC_LINHA_Y - 1, corFundo());
     texto::Caixa c = texto::desenhar(Fundo::cor(corFundo()), Fonte::M12, textoEscolher(), ESC_BOTAO_FIM, ESC_BOTAO_Y,
                                      seletor::cor(), Alinha::Direita);
+    atalho::sublinhar(Fonte::M12, textoEscolher(), letraEscolher().pos, c.x, ESC_BOTAO_Y, seletor::cor());
     if (foco) seletor::desenhar(c.x, ESC_BOTAO_Y, Fonte::M12, true, corFundo());
 }
 
@@ -1473,7 +1488,10 @@ bool escolherImagem(char* destino, size_t tam) {
             const bool botaoAntes = botao;
             const Tecla t = seta(ev);
             const bool voltar = ev.ehEsc() || ev.tecla == Tecla::Del;
-            const bool enter = ev.tecla == Tecla::Enter;
+            const atalho::Marca letra = letraEscolher();
+            const bool pelaLetra = atalho::achar(&letra, 1, ev) == 0;
+            if (pelaLetra) botao = true;
+            const bool enter = ev.tecla == Tecla::Enter || pelaLetra;
             if (ev.tecla == Tecla::Tab) {
                 botao = !botao && g_n ? true : false;
                 if (!g_n) botao = true;

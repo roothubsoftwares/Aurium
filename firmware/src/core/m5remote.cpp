@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include "atualizacao.h"
 #include "central.h"
 #include "cliente_tls.h"
 #include <WiFiUDP.h>
@@ -71,9 +72,9 @@ void lembrarPc(const char* id, const char* nome) {
 }
 
 // --- PCs autorizados ----------------------------------------------------------------------
-// O PC que este aparelho aceitou uma vez (pop-up de Decisão) recebe uma chave de 32 bytes
-// ('P' + chave, pela sessão). Com ela, ele entra depois pela rede local ou pelo cabo USB
-// sem o pop-up, mesmo com o app fechado. NVS "remote", chave "k<id do PC>". Esquecer o PC
+// O PC que a pessoa aceitou e marcou como computador seguro recebe uma chave de 32 bytes
+// ('P' + chave, pela sessão). Com ela, ele entra depois pela rede local, pelo cabo USB ou pela
+// internet sem o pop-up, mesmo com o app fechado. NVS "remote", chave "k<id do PC>". Esquecer o PC
 // na lista do app apaga a chave.
 int g_temChave = -1;  // -1 = não sabe ainda
 
@@ -100,6 +101,16 @@ bool autorizarPc(const char* id, uint8_t k[32]) {
     p.end();
     g_temChave = -1;
     return ok;
+}
+
+void tirarChave(const char* id) {
+    char nome[12];
+    snprintf(nome, sizeof(nome), "k%s", id);
+    Preferences p;
+    p.begin("remote", false);
+    if (p.isKey(nome)) p.remove(nome);
+    p.end();
+    g_temChave = -1;
 }
 
 // --- Aviso na rede local ----------------------------------------------------------------
@@ -215,7 +226,9 @@ constexpr int MAX_FAIXAS = 32;
 constexpr int FAIXAS_POR_TICK = 2;
 constexpr uint32_t VOLTA_MIN_MS = 150;      // pela internet, ~6 voltas por segundo no máximo
 constexpr uint32_t PING_MS = 25000;         // mantém a conexão viva atrás do roteador
-constexpr uint32_t RECONECTAR_MS = 8000;
+constexpr uint32_t RECONECTAR_MS = 8000;    // com o app aberto
+constexpr uint32_t FUNDO_MS = 15000, FUNDO_MAX_MS = 300000;  // só pelos PCs seguros: dobra a cada falha
+constexpr uint32_t CONFERIR_MS = 6000;
 constexpr size_t MAX_RECEBIDA = 768;
 
 // --- Ligação local (rede local ou cabo USB) -----------------------------------------------
@@ -262,6 +275,23 @@ uint32_t g_proximaTentativa = 0;
 uint32_t g_ultimoEnvio = 0;
 
 WiFiClient* g_tls = nullptr;  // ClienteTls, ou WiFiClient no teste sem TLS
+
+// A conexão (o TLS leva de 1 a 3 s) é feita numa tarefa à parte, para não travar o sistema.
+enum class Tarefa : uint8_t { Nenhuma, Rodando, Ok, Falhou };
+volatile Tarefa g_tarefa = Tarefa::Nenhuma;
+WiFiClient* g_novo = nullptr;       // da tarefa, até ela acabar
+const char* g_novoErro = "";
+int g_falhas = 0;
+uint32_t g_pausaAte = 0;            // liberarMemoria()
+volatile uint32_t g_pedidoPausa = 0;
+bool g_pausado = false;
+
+// Computador seguro entrando pela internet.
+char g_autoDe[10] = "";             // aceito sem o pop-up: falta provar a chave
+char g_desafio[33] = "";
+uint32_t g_conferirAte = 0;
+bool g_naSessao = false;            // Estado::Pedido com a sessão já aberta no servidor
+bool g_guardar = false;             // a pessoa disse que é um computador seguro
 
 // Recepção de quadros WebSocket (o servidor não mascara).
 uint8_t g_cab[14];
@@ -328,12 +358,13 @@ void novoId() {  // o servidor disse que o ID é de outro aparelho
 }
 
 // --- WebSocket: envio --------------------------------------------------------------------
-bool escreverTudo(const uint8_t* p, size_t n) {
+bool escreverTudo(const uint8_t* p, size_t n, WiFiClient* cli = nullptr) {
+    if (!cli) cli = g_tls;
     const uint32_t t0 = millis();
     while (n) {
-        int k = g_tls->write(p, n);
+        int k = cli->write(p, n);
         if (k <= 0) {
-            if (!g_tls->connected() || millis() - t0 > 3000) return false;
+            if (!cli->connected() || millis() - t0 > 3000) return false;
             delay(1);
             continue;
         }
@@ -412,36 +443,28 @@ void fecharConexao(const char* motivo) {
         Serial.printf("[remote] desconectado (%s)\n", motivo);
         memoria::imprimir("remote fim");
     }
-    g_comId[0] = g_pedidoDe[0] = 0;
+    g_comId[0] = g_pedidoDe[0] = g_autoDe[0] = 0;
+    g_naSessao = false;
 }
 
 void encerrarLocal(const char* motivo);
+bool temChave();
 
 void falhar(const char* motivo) {
     if (g_link != Link::Servidor) { encerrarLocal(motivo); return; }
     strlcpy(g_erro, motivo, sizeof(g_erro));
     fecharConexao(motivo);
     g_estado = Estado::Erro;
-    g_proximaTentativa = millis() + RECONECTAR_MS;
+    const uint32_t fundo = min(FUNDO_MS << min(g_falhas, 5), FUNDO_MAX_MS);
+    g_falhas++;
+    g_proximaTentativa = millis() + (g_ligado ? RECONECTAR_MS : fundo);
 }
 
-bool conectar() {
-    carregarId();
-    g_estado = Estado::Conectando;
-    memoria::imprimir("remote antes");
-    carregarServidor();
-    if (g_semTls) {
-        g_tls = new WiFiClient();
-    } else {
-        ClienteTls* s = new ClienteTls();
-        if (s) s->setCACert(RAIZES);
-        g_tls = s;
-    }
-    if (!g_tls) { falhar("sem RAM"); return false; }
-    g_tls->setTimeout(6);
-    Serial.printf("[remote] conectando em %s:%u%s...\n", g_host, g_porta, g_semTls ? " (SEM TLS: teste)" : "");
-    if (!g_tls->connect(g_host, g_porta)) { falhar("servidor inacessivel"); return false; }
-    g_tls->setNoDelay(true);  // as entradas são pacotes pequenos: não espera juntar
+// Na tarefa: o TLS e o pedido de WebSocket. Mexe só no 'cli'. Devolve o erro, ou nullptr.
+const char* abrirCanal(WiFiClient* cli) {
+    cli->setTimeout(6);
+    if (!cli->connect(g_host, g_porta)) return "servidor inacessivel";
+    cli->setNoDelay(true);  // as entradas são pacotes pequenos: não espera juntar
 
     uint8_t chave[16];
     for (int i = 0; i < 16; i++) chave[i] = esp_random();
@@ -454,7 +477,7 @@ bool conectar() {
                      "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                      "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: Aurium/%s\r\n\r\n",
                      CAMINHO, g_host, chave64, AURIUM_VERSAO);
-    if (!escreverTudo((const uint8_t*)req, k)) { falhar("falha no envio"); return false; }
+    if (!escreverTudo((const uint8_t*)req, k, cli)) return "falha no envio";
 
     // Resposta: "HTTP/1.1 101 ..." até a linha em branco.
     char linha[128];
@@ -462,9 +485,9 @@ bool conectar() {
     bool primeira = true, ok = false;
     const uint32_t t0 = millis();
     for (;;) {
-        if (millis() - t0 > 6000) { falhar("servidor nao respondeu"); return false; }
-        if (!g_tls->available()) { delay(2); continue; }
-        int c = g_tls->read();
+        if (millis() - t0 > 6000) return "servidor nao respondeu";
+        if (!cli->available()) { delay(2); continue; }
+        int c = cli->read();
         if (c < 0) continue;
         if (c == '\n') {
             linha[ln] = 0;
@@ -474,8 +497,49 @@ bool conectar() {
             ln = 0;
         } else if (ln < sizeof(linha) - 1) linha[ln++] = (char)c;
     }
-    if (!ok) { falhar("servidor recusou"); return false; }
+    return ok ? nullptr : "servidor recusou";
+}
 
+void tarefaConectar(void*) {
+    const char* e = abrirCanal(g_novo);
+    if (e) { g_novo->stop(); delete g_novo; g_novo = nullptr; g_novoErro = e; }
+    g_tarefa = e ? Tarefa::Falhou : Tarefa::Ok;
+    vTaskDelete(nullptr);
+}
+
+void conectar() {
+    carregarId();
+    carregarServidor();
+    g_estado = Estado::Conectando;
+    memoria::imprimir("remote antes");
+    if (g_semTls) {
+        g_novo = new WiFiClient();
+    } else {
+        ClienteTls* s = new ClienteTls();
+        if (s) s->setCACert(RAIZES);
+        g_novo = s;
+    }
+    if (!g_novo) { falhar("sem RAM"); return; }
+    Serial.printf("[remote] conectando em %s:%u%s...\n", g_host, g_porta, g_semTls ? " (SEM TLS: teste)" : "");
+    g_tarefa = Tarefa::Rodando;
+    if (xTaskCreatePinnedToCore(tarefaConectar, "remote", 10240, nullptr, 1, nullptr, 0) != pdPASS) {
+        g_tarefa = Tarefa::Nenhuma;
+        delete g_novo;
+        g_novo = nullptr;
+        falhar("sem RAM");
+    }
+}
+
+// A tarefa acabou: fica com a conexão (e se apresenta ao servidor) ou, se ninguém a quer mais,
+// fecha. Chamado sempre, também durante uma sessão local.
+void recolherTarefa(bool querida) {
+    if (g_tarefa != Tarefa::Ok && g_tarefa != Tarefa::Falhou) return;
+    const bool ok = g_tarefa == Tarefa::Ok;
+    g_tarefa = Tarefa::Nenhuma;
+    if (!ok) { if (querida) falhar(g_novoErro); return; }
+    if (!querida || g_tls) { g_novo->stop(); delete g_novo; g_novo = nullptr; return; }
+    g_tls = g_novo;
+    g_novo = nullptr;
     g_cabTam = 0; g_cabPreciso = 2; g_falta = 0; g_recTam = 0; g_recGrande = false;
     JsonDocument d;
     d["t"] = "ola";
@@ -483,9 +547,8 @@ bool conectar() {
     d["segredo"] = g_segredo;
     d["tipo"] = "m5";
     d["nome"] = config::aparelho().nome;
-    if (!mandarJson(d)) { falhar("falha no envio"); return false; }
+    if (!mandarJson(d)) { falhar("falha no envio"); return; }
     memoria::imprimir("remote tls");
-    return true;
 }
 
 // --- Sessão: captura da tela -------------------------------------------------------------
@@ -599,6 +662,57 @@ void transmitir() {
 }
 
 // --- Recepção ----------------------------------------------------------------------------
+void hmacHex(const uint8_t k[32], const char* a, const char* b, const char* c, char out[65]);
+bool iguais(const char* a, const char* b, size_t n);
+void entregarChave(const uint8_t k[32]);
+
+void responderServidor(const char* de, bool aceitar) {
+    JsonDocument d;
+    d["t"] = "resposta";
+    d["de"] = de;
+    d["aceito"] = aceitar;
+    g_estado = Estado::Pronto;  // se aceito, o servidor manda "sessao"
+    if (!mandarJson(d)) falhar("falha no envio");
+}
+
+// A pessoa aceitou o PC (e disse se ele é seguro): começa a sessão.
+void comecarAceita() {
+    iniciarSessao();
+    if (g_estado != Estado::EmSessao) return;
+    uint8_t k[32];
+    if (!g_guardar) tirarChave(g_comId);
+    else if (autorizarPc(g_comId, k)) entregarChave(k);
+    g_guardar = false;
+}
+
+// O PC diz ser um computador seguro: desafia antes de mostrar qualquer coisa.
+void desafiar() {
+    uint8_t m[17] = {'N'};
+    for (int i = 0; i < 16; i++) {
+        m[i + 1] = (uint8_t)esp_random();
+        snprintf(g_desafio + i * 2, 3, "%02x", m[i + 1]);
+    }
+    g_estado = Estado::Conferindo;
+    g_conferirAte = millis() + CONFERIR_MS;
+    Parte p{m, sizeof(m)};
+    if (!mandarQuadro(0x2, true, &p, 1)) falhar("falha no envio");
+}
+
+// Não provou a chave: com o app aberto, a pessoa decide; senão, a sessão acaba aqui.
+void naoProvou(const char* motivo) {
+    Serial.printf("[remote] %s nao provou a chave (%s)\n", g_comId, motivo);
+    if (g_ligado) {
+        strlcpy(g_pedidoDe, g_comId, sizeof(g_pedidoDe));
+        strlcpy(g_pedidoNome, g_comNome, sizeof(g_pedidoNome));
+        g_naSessao = true;
+        g_estado = Estado::Pedido;
+        return;
+    }
+    g_comId[0] = 0;
+    g_estado = Estado::Pronto;
+    mandarTexto("{\"t\":\"fim\"}");
+}
+
 void tratarTexto(const char* s) {
     JsonDocument d;
     if (deserializeJson(d, s)) return;
@@ -606,8 +720,22 @@ void tratarTexto(const char* s) {
     if (!strcmp(t, "registrado")) {
         g_estado = Estado::Pronto;
         g_erro[0] = 0;
+        g_falhas = 0;
         Serial.printf("[remote] pronto: ID %s\n", g_id);
     } else if (!strcmp(t, "pedido")) {
+        uint8_t k[32];
+        const char* de = d["de"] | "";
+        if (!strcmp(d["tipo"] | "", "pc") && chaveDe(de, k)) {
+            Serial.printf("[remote] computador seguro %s entrando\n", de);
+            strlcpy(g_autoDe, de, sizeof(g_autoDe));
+            responderServidor(de, true);
+            return;
+        }
+        if (!g_ligado) {  // no ar só pelos seguros: para os outros, é como antes, só com o app aberto
+            Serial.printf("[remote] pedido de %s recusado: nao e um computador seguro e o app esta fechado\n", de);
+            responderServidor(de, false);
+            return;
+        }
         strlcpy(g_pedidoDe, d["de"] | "", sizeof(g_pedidoDe));
         strlcpy(g_pedidoNome, d["nome"] | "", sizeof(g_pedidoNome));
         g_estado = Estado::Pedido;
@@ -643,21 +771,17 @@ void tratarTexto(const char* s) {
             memoria::imprimir("remote vendo");
             return;
         }
-        iniciarSessao();
-        // Este aparelho aceitou o PC: ele recebe a chave para entrar depois pela rede local
-        // ou pelo cabo, sem o pop-up.
-        uint8_t k[33];
-        if (g_estado == Estado::EmSessao && !strcmp(d["tipo"] | "", "pc") && autorizarPc(g_comId, k + 1)) {
-            k[0] = 'P';
-            Parte p{k, sizeof(k)};
-            mandarQuadro(0x2, true, &p, 1);
-        }
+        const bool seguro = !strcmp(g_autoDe, g_comId);
+        g_autoDe[0] = 0;
+        if (seguro) desafiar();
+        else comecarAceita();
     } else if (!strcmp(t, "fim")) {
         Serial.printf("[remote] sessao encerrada (%s)\n", (const char*)(d["motivo"] | ""));
         teclado::soltarRemotas();
         if (g_estado == Estado::Pedindo) strlcpy(g_resultado, "recusado", sizeof(g_resultado));
         soltarCaptura();
         g_comId[0] = 0;
+        g_naSessao = false;
         g_estado = Estado::Pronto;
         if (g_link != Link::Servidor) { g_fase = Fase::Nada; encerrarLocal("o PC encerrou"); }
     } else if (!strcmp(t, "recusado")) {
@@ -680,6 +804,17 @@ void tratarBinario(const uint8_t* p, size_t n) {
         g_ecoPendente = false;
         const int ms = (int)(millis() - quando);
         g_ping = g_ping < 0 ? ms : (g_ping * 2 + ms) / 3;
+        return;
+    }
+    if (g_estado == Estado::Conferindo) {
+        if (p[0] != 'H' || n != 33) return;
+        uint8_t k[32];
+        char esperado[65], veio[65];
+        for (int i = 0; i < 32; i++) snprintf(veio + i * 2, 3, "%02x", p[i + 1]);
+        if (!chaveDe(g_comId, k)) { naoProvou("sem chave"); return; }
+        hmacHex(k, "pc-net", g_desafio, g_id, esperado);
+        if (!iguais(esperado, veio, 64)) { naoProvou("chave errada"); return; }
+        iniciarSessao();
         return;
     }
     if (g_estado != Estado::EmSessao) return;
@@ -1064,7 +1199,7 @@ bool temChave() {
 
 bool ocupado() {
     return g_estado == Estado::Pedido || g_estado == Estado::EmSessao || g_estado == Estado::Pedindo ||
-           g_estado == Estado::Vendo;
+           g_estado == Estado::Vendo || g_estado == Estado::Conferindo;
 }
 
 void atualizarLocal() {
@@ -1121,10 +1256,33 @@ void ligar(bool sim) {
     if (sim == g_ligado) return;
     g_ligado = sim;
     Serial.printf("[remote] %s\n", sim ? "ligado" : "desligado");
-    if (sim) { g_proximaTentativa = 0; carregarId(); }
+    if (sim) { g_proximaTentativa = millis(); carregarId(); }
 }
 
 bool ligado() { return g_ligado; }
+
+bool disponivel() {
+    return g_tls && (g_estado == Estado::Pronto || ocupado()) && (g_ligado || temChave());
+}
+
+void soltarParada(uint32_t ms) {
+    if (!g_tls && g_tarefa == Tarefa::Nenhuma) return;
+    if (g_ligado || ocupado()) return;
+    g_pedidoPausa = ms;
+    // Na tarefa principal quem solta é o atualizar(); nas outras, espera ele rodar.
+    const bool principal = !strcmp(pcTaskGetName(nullptr), "loopTask");
+    for (const uint32_t t0 = millis(); millis() - t0 < 4000;) {
+        if (principal) atualizar();
+        if (!g_pedidoPausa && !g_tls && g_tarefa == Tarefa::Nenhuma) break;
+        delay(10);
+    }
+}
+
+bool liberarMemoria(uint32_t ms) {
+    if (!memoria::cabeTls()) soltarParada(ms);
+    return memoria::cabeTls();
+}
+
 Estado estado() { return g_estado; }
 
 const char* id() { carregarId(); return g_id; }
@@ -1140,16 +1298,21 @@ const char* sessaoCom() { return g_comId; }
 const char* sessaoNome() { return g_comNome; }
 const char* ultimoErro() { return g_erro; }
 
-void responder(bool aceitar) {
+void responder(bool aceitar, bool seguro) {
     if (g_estado != Estado::Pedido || !g_tls) return;
-    JsonDocument d;
-    d["t"] = "resposta";
-    d["de"] = g_pedidoDe;
-    d["aceito"] = aceitar;
-    Serial.printf("[remote] pedido de %s %s\n", g_pedidoDe, aceitar ? "ACEITO" : "recusado");
-    g_estado = Estado::Pronto;  // se aceito, o servidor manda "sessao"
+    Serial.printf("[remote] pedido de %s %s%s\n", g_pedidoDe, aceitar ? "ACEITO" : "recusado",
+                  aceitar && seguro ? " (computador seguro)" : "");
+    char de[10];
+    strlcpy(de, g_pedidoDe, sizeof(de));
     g_pedidoDe[0] = 0;
-    if (!mandarJson(d)) falhar("falha no envio");
+    g_guardar = aceitar && seguro;
+    if (!g_naSessao) { responderServidor(de, aceitar); return; }
+    // O servidor já abriu a sessão (o PC dizia ser seguro e não provou).
+    g_naSessao = false;
+    if (aceitar) { comecarAceita(); return; }
+    g_comId[0] = 0;
+    g_estado = Estado::Pronto;
+    mandarTexto("{\"t\":\"fim\"}");
 }
 
 void encerrarSessao() {
@@ -1259,6 +1422,8 @@ int recentes(Recente* out, int max) {
         if (tab < 0 || fim < 0 || tab > fim) break;
         strlcpy(out[n].id, s.substring(i, tab).c_str(), sizeof(out[n].id));
         strlcpy(out[n].nome, s.substring(tab + 1, fim).c_str(), sizeof(out[n].nome));
+        uint8_t k[32];
+        out[n].seguro = chaveDe(out[n].id, k);
         if (strlen(out[n].id) == 9) n++;
         i = fim + 1;
     }
@@ -1279,7 +1444,9 @@ void esquecerPc(const char* id) {
     if (p.isKey(k)) p.remove(k);
     p.end();
     g_temChave = -1;
-    if (g_link != Link::Servidor && !strcmp(g_comId, id)) encerrarLocal("PC esquecido");
+    if (strcmp(g_comId, id)) return;
+    if (g_link != Link::Servidor) encerrarLocal("PC esquecido");
+    else encerrarSessao();
 }
 
 void mandarCentral(const char* json) {
@@ -1301,7 +1468,7 @@ bool pedidoLocal(const char*& id, const char*& nome) {
     return true;
 }
 
-void responderLocal(bool aceitar) {
+void responderLocal(bool aceitar, bool seguro) {
     if (!g_pendente || g_link == Link::Servidor) return;
     g_pendente = false;
     Serial.printf("[remote] pedido pelo cabo de %s %s\n", g_pendId, aceitar ? "ACEITO" : "recusado");
@@ -1312,8 +1479,10 @@ void responderLocal(bool aceitar) {
         encerrarLocal("recusado no aparelho");
         return;
     }
-    if (!autorizarPc(g_pendId, k)) { encerrarLocal("sem NVS"); return; }
-    aceitarLocal(g_pendId, g_pendNome, g_pendN, k, true);
+    // Seguro: a chave fica guardada nos dois lados. Só desta vez: uma chave qualquer, para a resposta.
+    if (!seguro) { tirarChave(g_pendId); for (uint8_t& b : k) b = (uint8_t)esp_random(); }
+    else if (!autorizarPc(g_pendId, k)) { encerrarLocal("sem NVS"); return; }
+    aceitarLocal(g_pendId, g_pendNome, g_pendN, k, seguro);
 }
 
 bool iniciarUsb() {
@@ -1339,10 +1508,18 @@ void atualizar() {
     const bool quer = (g_estado == Estado::Vendo && g_soEntrada) || (g_central && central::transferindo());
     if (quer != acordado) { acordado = quer; WiFi.setSleep(!quer); }
     if (wifi::estado() == wifi::Estado::Conectado) avisarNaRede();
+    if (g_pedidoPausa) {
+        g_pausaAte = millis() + g_pedidoPausa;
+        g_pausado = true;
+        g_pedidoPausa = 0;
+    }
+    if (g_pausado && (int32_t)(millis() - g_pausaAte) > 0) g_pausado = false;
+    const bool fundo = temChave() && !g_pausado;  // no ar pelos computadores seguros
+    const bool querConectado = g_ligado || fundo || (g_tls && ocupado());
+    recolherTarefa(g_link == Link::Servidor && querConectado && wifi::estado() == wifi::Estado::Conectado);
     if (g_link != Link::Servidor) return;  // durante a sessão local, o servidor espera
-    const bool querConectado = g_ligado || g_estado == Estado::EmSessao || g_estado == Estado::Vendo;
     if (!querConectado) {
-        if (g_tls) fecharConexao("app fechado");
+        if (g_tls) fecharConexao(g_pausado ? "memoria para outro" : "ninguem precisa");
         g_estado = Estado::Desligado;
         return;
     }
@@ -1352,13 +1529,24 @@ void atualizar() {
         return;
     }
     if (!g_tls) {
+        if (g_tarefa != Tarefa::Nenhuma) { g_estado = Estado::Conectando; return; }
         if (g_estado == Estado::Erro && (int32_t)(millis() - g_proximaTentativa) < 0) return;
+        // No boot, a procura de atualização vai primeiro: as duas juntas deixavam só ~40 KB.
+        if (!g_ligado && atualizacao::procurando()) { g_estado = Estado::Conectando; return; }
+        if (!g_ligado && !memoria::cabeTls()) {  // um app grande aberto: tenta depois
+            g_estado = Estado::Erro;
+            strlcpy(g_erro, "sem RAM", sizeof(g_erro));
+            g_proximaTentativa = millis() + 30000;
+            return;
+        }
         conectar();
         return;
     }
     if (!g_tls->connected()) { falhar("conexao caiu"); return; }
     receber();
     if (!g_tls) return;
+    if (g_estado == Estado::Pedido && !g_ligado) responder(false);  // o app fechou sem ninguém responder
+    if (g_estado == Estado::Conferindo && (int32_t)(millis() - g_conferirAte) > 0) naoProvou("sem resposta");
     if (g_estado == Estado::EmSessao && g_buf) transmitir();
     if (g_tls) ecoar();
     if (!g_tls) return;
@@ -1388,7 +1576,7 @@ void definirServidor(const char* hostPorta, bool semTls) {
 
 void imprimirEstado() {
     static const char* const NOMES[] = {"desligado", "sem wi-fi", "conectando", "pronto", "pedido pendente",
-                                        "em sessao", "pedindo acesso", "vendo um PC", "erro"};
+                                        "em sessao", "pedindo acesso", "vendo um PC", "erro", "conferindo"};
     char f[12];
     idFormatado(f);
     carregarServidor();

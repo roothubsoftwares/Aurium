@@ -5,6 +5,7 @@
 #include "cliente_tls.h"
 #include "../ui/barra.h"
 #include "memoria.h"
+#include "m5remote.h"
 #include "raiz_isrg.h"
 #include "rede.h"
 #include "wifi.h"
@@ -35,8 +36,10 @@ int comparar(const char* a, const char* b) {
     return 0;
 }
 
+volatile bool g_procurando = false;
+
 bool procurar() {
-    if (memoria::ler().maiorBloco < 60 * 1024) {  // TLS custa ~45 KB (seção 6)
+    if (!m5remote::liberarMemoria()) {  // TLS custa ~45 KB (seção 6)
         Serial.println("[update] sem RAM para o TLS; fica para o proximo boot");
         return false;
     }
@@ -91,6 +94,7 @@ void tarefa(void*) {
     } else {
         Serial.println("[update] sem Wi-Fi; nao procurou");
     }
+    g_procurando = false;
     vTaskDelete(nullptr);
 }
 
@@ -98,10 +102,14 @@ void tarefa(void*) {
 
 void iniciar() {
     // Pilha de 12 KB: o handshake do mbedTLS usa ~7 KB dela.
-    if (xTaskCreatePinnedToCore(tarefa, "update", 12288, nullptr, 1, nullptr, 0) != pdPASS)
+    g_procurando = true;
+    if (xTaskCreatePinnedToCore(tarefa, "update", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+        g_procurando = false;
         Serial.println("[update] nao consegui criar a tarefa");
+    }
 }
 
+bool procurando() { return g_procurando; }
 bool disponivel() { return g_disponivel; }
 const char* versaoNova() { return g_versao; }
 

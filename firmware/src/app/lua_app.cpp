@@ -26,6 +26,7 @@ extern "C" {
 #include "../core/config.h"
 #include "../core/contas.h"
 #include "../core/idioma.h"
+#include "../core/m5remote.h"
 #include "../core/memoria.h"
 #include "../core/relogio.h"
 #include "../core/sistema.h"
@@ -1319,6 +1320,12 @@ Saida executar(const char* id, int conta) {
     g_pedirFechar = g_redesenhar = g_digitando = g_naBarra = g_focoFechar = g_noQuadro = false;
     g_ritmo = TICK_MS;
     memoria::imprimir("antes do app");
+    // Apertado para um jogo: a ligação parada do Aurium Remote (~45 KB) sai e volta depois.
+    const memoria::Estado ram = memoria::ler();
+    if (ram.livre < 125 * 1024 || ram.maiorBloco < 60 * 1024) {
+        m5remote::soltarParada();
+        memoria::imprimir("sem o remote");
+    }
 
     // Apps não assinados só rodam no modo desenvolvedor (12.1 e 12.3).
     const bool dev = config::aparelho().modoDesenvolvedor;

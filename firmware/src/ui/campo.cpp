@@ -1,4 +1,5 @@
 #include "campo.h"
+#include "../core/idioma.h"
 
 #include <Arduino.h>
 #include "../hal/hal.h"
@@ -143,6 +144,14 @@ void desenharCampo(Campo& c) {
     c.piscou = millis();
     if (c.ativo) historico::reiniciar(&c);
     desenharConteudo(c);
+}
+
+void desenharDica(const Campo& c) {
+    if (c.ativo || c.tam) return;
+    const char* s = idioma::atual() == idioma::Lingua::Pt ? "Enter: digitar"
+                  : idioma::atual() == idioma::Lingua::Es ? "Enter: escribir" : "Enter: type";
+    texto::desenhar(Fundo::cor(0xFFFF), texto::Fonte::R12, s, c.fx + 5,
+                    c.y + (c.altura - texto::altura(texto::Fonte::R12)) / 2, 0x738E);  // #707070
 }
 
 void piscar(Campo& c) {

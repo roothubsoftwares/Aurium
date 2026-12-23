@@ -14,6 +14,10 @@ struct Estado {
 
 Estado ler();
 
+// Cabe mais uma conexão TLS? No pico ela usa ~65 KB, em pedaços de até ~17 KB (os dois
+// buffers do mbedTLS): não precisa de um bloco só, então a RAM espalhada também serve.
+bool cabeTls();
+
 // Imprime "[mem] <rotulo> livre=... maior=... menor=..." (valores em KB).
 void imprimir(const char* rotulo);
 

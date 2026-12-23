@@ -14,6 +14,11 @@ Estado ler() {
     };
 }
 
+bool cabeTls() {
+    const Estado e = ler();
+    return e.livre >= 95 * 1024 && e.maiorBloco >= 32 * 1024;
+}
+
 void imprimir(const char* rotulo) {
     Estado e = ler();
     Serial.printf("[mem] %-12s livre=%.1f KB maior=%.1f KB menor=%.1f KB\n", rotulo,

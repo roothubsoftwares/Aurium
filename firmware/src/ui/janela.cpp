@@ -24,6 +24,8 @@ using texto::Fonte;
 namespace {
 Pedido g_pedido = Pedido::Nenhum;
 int g_larguraFeita = -1;
+const atalho::Marca* g_marcas = nullptr;
+int g_nMarcas = 0, g_letra = -1;
 
 void caminhoEstado(char* out, size_t tam, const char* app, const char* arq) {
     snprintf(out, tam, "/usuarios/%s/tmp/%s%s", config::idConta(), app, arq);
@@ -78,7 +80,12 @@ Tecla seta(const teclado::Evento& ev) {
     return Tecla::Nenhuma;
 }
 
+Atalhos::Atalhos(const atalho::Marca* m, int n) : antes(g_marcas), nAntes(g_nMarcas) { g_marcas = m; g_nMarcas = n; }
+Atalhos::~Atalhos() { g_marcas = antes; g_nMarcas = nAntes; }
+int letraApertada() { return g_letra; }
+
 bool esperar(Tecla& k, const Ocioso& ocioso) {
+    g_letra = -1;
     for (;;) {
         sistema::tick();
         if (sistema::bloqueioPendente()) return false;
@@ -86,7 +93,8 @@ bool esperar(Tecla& k, const Ocioso& ocioso) {
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
             if (ev.tipo != Tipo::Tecla) continue;
-            k = seta(ev);
+            g_letra = atalho::achar(g_marcas, g_nMarcas, ev);
+            k = g_letra >= 0 ? Tecla::Enter : seta(ev);
             if (k != Tecla::Nenhuma) return true;
         }
         if (ocioso && ocioso()) { k = Tecla::Nenhuma; return true; }
@@ -94,6 +102,7 @@ bool esperar(Tecla& k, const Ocioso& ocioso) {
 }
 
 bool naBarra(const Ocioso& ocioso) {
+    const Atalhos nenhum(nullptr, 0);  // aqui o Enter é do Minimizar ou do Fechar
     bool fechar = false;
     Tecla k;
     for (;;) {

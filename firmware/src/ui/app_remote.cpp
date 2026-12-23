@@ -13,7 +13,9 @@
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
 #include "barra.h"
+#include "atalho.h"
 #include "navegar.h"
+#include "pedido_remoto.h"
 #include "campo.h"
 #include "popup.h"
 #include "remote_controle.h"
@@ -73,6 +75,13 @@ const char* textoItem() {
                                                   : L("Acessar um PC", "Access a PC", "Acceder a un PC");
 }
 
+atalho::Marca letraItem() {
+    const char* const nome = textoItem();
+    atalho::Marca m;
+    atalho::escolher(&nome, 1, &m);
+    return m;
+}
+
 void desenharDinamico() {
     const Fundo f = Fundo::cor(corFundo());
     char s[64];
@@ -80,6 +89,7 @@ void desenharDinamico() {
     const uint16_t cor = m5remote::estado() == Estado::Erro || m5remote::estado() == Estado::SemWifi ? 0xB800 : corTexto();
     g_status = texto::trocar(f, g_status, Fonte::R12, s, X, Y_STATUS, cor);
     g_item = texto::trocar(f, g_item, Fonte::R14, textoItem(), 24, Y_ITEM, corTexto());
+    atalho::sublinhar(Fonte::R14, textoItem(), letraItem().pos, 24, Y_ITEM, corTexto());
     seletor::desenhar(24, Y_ITEM, Fonte::R14, true, corFundo());
 }
 
@@ -108,7 +118,11 @@ void perguntar() {
              m5remote::pedidoNome()[0] ? m5remote::pedidoNome() : "PC", de);
     const auto r = popup::mostrar(popup::Categoria::Decisao, L("Pedido de acesso", "Access request", "Solicitud de acceso"),
                                   msg, true);
-    m5remote::responder(r == popup::Escolha::Sim);
+    const bool sim = r == popup::Escolha::Sim;
+    char nome[33];
+    strlcpy(nome, m5remote::pedidoNome(), sizeof(nome));
+    const bool seguro = sim && pedido_remoto::perguntarSeguro(nome);
+    m5remote::responder(sim, seguro);
     desenharTudo();
 }
 
@@ -306,12 +320,15 @@ int perguntarModo() {
     constexpr int XL = 24, Y0 = 68, PASSO = 21;
     const Fundo f = Fundo::cor(corFundo());
     static int sel = 0;  // lembra a última escolha
+    const char* const itens[2] = {
+        L("Acessar a tela do PC", "Access the PC screen", "Acceder a la pantalla del PC"),
+        L("Controlar mouse e teclado", "Control mouse and keyboard", "Controlar ratón y teclado")};
+    atalho::Marca marcas[2];
+    atalho::escolher(itens, 2, marcas);
     auto desenharItens = [&]() {
-        const char* const itens[2] = {
-            L("Acessar a tela do PC", "Access the PC screen", "Acceder a la pantalla del PC"),
-            L("Controlar mouse e teclado", "Control mouse and keyboard", "Controlar ratón y teclado")};
         for (int i = 0; i < 2; i++) {
             texto::desenhar(f, Fonte::R14, itens[i], XL, Y0 + i * PASSO, corTexto());
+            atalho::sublinhar(Fonte::R14, itens[i], marcas[i].pos, XL, Y0 + i * PASSO, corTexto());
             seletor::desenhar(XL, Y0 + i * PASSO, Fonte::R14, i == sel, corFundo());
         }
     };
@@ -328,6 +345,8 @@ int perguntarModo() {
         while (teclado::proximo(ev)) {
             if (ev.tipo != teclado::Tipo::Tecla) continue;
             if (ev.ehEsc() || ev.tecla == Tecla::Del) return -1;
+            const int letra = atalho::achar(marcas, 2, ev);
+            if (letra >= 0) return sel = letra;
             const Tecla t = seta(ev);
             if (t == Tecla::Enter) return sel;
             if (t == Tecla::Cima || t == Tecla::Baixo || t == Tecla::Tab) {
@@ -407,8 +426,10 @@ Sub acessarPc() {
             const int y = Y_LISTA + k * PASSO;
             char idf[12], nome[40];
             formatarId(r.id, idf);
-            cortar(Fonte::R12, r.nome[0] ? r.nome : "PC", nome, sizeof(nome), 120);
+            const char* seguro = r.seguro ? L(" · seguro", " · safe", " · seguro") : "";
+            cortar(Fonte::R12, r.nome[0] ? r.nome : "PC", nome, sizeof(nome), 128 - texto::largura(Fonte::R12, seguro));
             texto::desenhar(f, Fonte::R12, nome, XL, y, corTexto());
+            texto::desenhar(f, Fonte::R12, seguro, XL + texto::largura(Fonte::R12, nome), y, corValor());
             texto::desenhar(f, Fonte::R12, idf, 230, y, corValor(), Alinha::Direita);
             if (sel == topo + k + 1) seletor::desenhar(XL, y, Fonte::R12, true, corFundo());
         }
@@ -468,9 +489,9 @@ Sub acessarPc() {
             }
             if (ev.tecla == Tecla::Del && sel > 0) {
                 const auto& r = rec[sel - 1];
-                char msg[96], idf[12];
+                char msg[140], idf[12];
                 formatarId(r.id, idf);
-                snprintf(msg, sizeof(msg), L("Tirar \"%s\" (%s) da lista?", "Remove \"%s\" (%s) from the list?", "¿Quitar \"%s\" (%s) de la lista?"),
+                snprintf(msg, sizeof(msg), L("Tirar \"%s\" (%s) da lista? Ele vai precisar pedir de novo.", "Remove \"%s\" (%s) from the list? It will have to ask again.", "¿Quitar \"%s\" (%s) de la lista? Tendrá que pedir otra vez."),
                          r.nome[0] ? r.nome : "PC", idf);
                 if (popup::mostrar(popup::Categoria::Decisao, L("Esquecer PC", "Forget PC", "Olvidar PC"), msg) == popup::Escolha::Sim) {
                     m5remote::esquecerPc(r.id);
@@ -567,6 +588,8 @@ Saida executar() {
         teclado::Evento ev;
         while (fim == Fim::Nao && teclado::proximo(ev)) {
             if (ev.tipo != teclado::Tipo::Tecla) continue;
+            const atalho::Marca letra = letraItem();
+            if (atalho::achar(&letra, 1, ev) == 0) { focar(0); ev.tecla = Tecla::Enter; }
             const Tecla t = seta(ev);
             if (ev.ehEsc() || ev.tecla == Tecla::Del) {
                 if (foco) focar(0);
@@ -589,7 +612,7 @@ Saida executar() {
     barra::definirJanela(false);
     if (fim == Fim::Minimizar) salvarMinimizado();
     Serial.printf("[remote] app %s\n", fim == Fim::Minimizar ? "minimizado" : fim == Fim::Bloquear ? "fechado (bloquear)" : "fechado");
-    // Sem sessão, sai do servidor e devolve a RAM do TLS. Com sessão, ela continua.
+    // Sem sessão e sem computadores seguros, sai do servidor e devolve a RAM do TLS.
     m5remote::ligar(false);
     return fim == Fim::Bloquear ? Saida::Bloquear : Saida::Fechar;
 }

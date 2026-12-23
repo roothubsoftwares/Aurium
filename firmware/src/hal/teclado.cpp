@@ -283,6 +283,9 @@ bool simular(const char* s) {
     static const struct { const char* nome; int k; } NOMES[] = {
         {"opt", K_OPT}, {"fn", K_FN}, {"shift", K_SHIFT}, {"ctrl", K_CTRL}, {"alt", K_ALT}, {"esc", id(0, 0)},
         {"del", id(13, 0)}, {"tab", id(0, 1)}, {"enter", id(13, 2)}, {"espaco", id(13, 3)}};
+    // "aperta:enter" e "solta:enter": as duas metades, para testar uma tecla segurada.
+    const bool soAperta = !strncmp(s, "aperta:", 7), soSolta = !strncmp(s, "solta:", 6);
+    s += soAperta ? 7 : soSolta ? 6 : 0;
     int ks[5], n = 0;
     while (*s) {
         const char* f = strchr(s + 1, '+');
@@ -297,8 +300,8 @@ bool simular(const char* s) {
         s += t;
         if (*s == '+') s++;
     }
-    for (int i = 0; i < n; i++) remota(ks[i] % COLUNAS, ks[i] / COLUNAS, true);
-    for (int i = 0; i < n; i++) remota(ks[i] % COLUNAS, ks[i] / COLUNAS, false);
+    for (int i = 0; i < n && !soSolta; i++) remota(ks[i] % COLUNAS, ks[i] / COLUNAS, true);
+    for (int i = 0; i < n && !soAperta; i++) remota(ks[i] % COLUNAS, ks[i] / COLUNAS, false);
     return n > 0;
 }
 

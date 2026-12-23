@@ -207,6 +207,7 @@ void executar(char* linha) {
         if (arg && !strcmp(arg, "on")) m5remote::ligar(true);
         else if (arg && !strcmp(arg, "off")) m5remote::ligar(false);
         else if (arg && !strcmp(arg, "aceitar")) m5remote::responder(true);
+        else if (arg && !strcmp(arg, "seguro")) m5remote::responder(true, true);
         else if (arg && !strcmp(arg, "recusar")) m5remote::responder(false);
         else if (arg && !strcmp(arg, "fim")) m5remote::encerrarSessao();
         else if (arg && !strncmp(arg, "pedir ", 6)) m5remote::pedir(arg + 6);

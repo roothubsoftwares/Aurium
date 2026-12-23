@@ -135,6 +135,7 @@ const Rede& rede(int i) { return g_redes[i]; }
 
 void conectar(const char* ssid, const char* senha) {
     ligarRadio();
+    WiFi.setAutoReconnect(true);
     WiFi.disconnect(false);
     WiFi.begin(ssid, senha && *senha ? senha : nullptr);
     g_estado = Estado::Conectando;
@@ -144,11 +145,21 @@ void conectar(const char* ssid, const char* senha) {
 
 Estado estado() { return g_estado; }
 
+// Desligado mesmo: sem a busca pendente, que conectaria sozinha numa rede salva, e sem a
+// reconexão automática da biblioteca.
 void desligar() {
-    WiFi.disconnect(true);
-    WiFi.mode(WIFI_OFF);
     g_estado = Estado::Desligado;
     g_buscando = false;
+    g_autoConectar = false;
+    g_tentativasBusca = 0;
+    g_nRedes = 0;
+    g_ntpPedido = false;
+    if (WiFi.getMode() != WIFI_OFF) {
+        WiFi.scanDelete();
+        WiFi.setAutoReconnect(false);
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+    }
     Serial.println("[wifi] desligado");
 }
 

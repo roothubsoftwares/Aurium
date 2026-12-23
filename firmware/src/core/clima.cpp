@@ -7,6 +7,7 @@
 #include "config.h"
 #include "fusos.h"
 #include "memoria.h"
+#include "m5remote.h"
 #include "raiz_isrg.h"
 #include "rede.h"
 #include "wifi.h"
@@ -40,7 +41,7 @@ Tipo tipoDe(int c) {
 bool pedir() {
     const int i = fusos::procurar(config::aparelho().fuso);
     if (i < 0) { Serial.println("[clima] fuso sem cidade"); return false; }
-    if (memoria::ler().maiorBloco < 60 * 1024) {
+    if (!m5remote::liberarMemoria()) {
         Serial.println("[clima] sem RAM para o TLS; fica para depois");
         return false;
     }

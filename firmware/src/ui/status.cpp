@@ -34,7 +34,7 @@ enum Linha { Atalhos, Volume, Brilho, N_LINHAS };
 enum Atalho { Wifi, Bluetooth, Mensagens, Remote, N_ATALHOS };
 constexpr uint16_t APAGADO = 0x9CD3;  // #999999
 
-// A geometria: hora e data à esquerda, a bateria à direita da hora, e três linhas bem separadas.
+// A geometria: hora e data à esquerda e três linhas bem separadas. A bateria fica só na barra.
 // Só a data muda com o tamanho do texto, e cabe no mesmo lugar.
 constexpr int PX = 123, PW = 240 - PX, MARGEM = 14, MARGEM_D = 8;
 constexpr int HORA_Y = 12, DATA_Y = 36, ATALHO_Y = 70, VOLUME_Y = 96, BRILHO_Y = 117;
@@ -55,7 +55,7 @@ int valorY(int l) { return l == Volume ? VOLUME_Y : BRILHO_Y; }
 bool ligado(int i) {
     switch (i) {
         case Wifi: return config::aparelho().wifiLigado;
-        case Remote: return m5remote::ligado();
+        case Remote: return m5remote::disponivel();  // no ar para os computadores seguros
         default: return false;  // o Bluetooth ainda não existe no firmware
     }
 }
@@ -118,7 +118,6 @@ void marcar(const Painel& p, bool ativo) {
 void desenhar(Painel& p) {
     hal::tela().fillRect(p.x, 0, PW, 135, p.fundo);
     desenharHora(p);
-    barra::bateriaEm(p.x + PW - MARGEM_D - 24, HORA_Y + 5, p.texto, p.fundo);
     desenharData(p);
     for (int i = 0; i < N_ATALHOS; i++) desenharAtalho(p, i);
     for (int l : {(int)Volume, (int)Brilho}) {
@@ -174,6 +173,7 @@ Saida abrir() {
 
     Saida saida = Saida::Fechou;
     bool sair = false;
+    bool remote = ligado(Remote);
     while (!sair) {
         sistema::tick();
         if (sistema::bloqueioPendente()) break;
@@ -181,8 +181,18 @@ Saida abrir() {
         relogio::horaMinuto(h, m);
         if (m != p.minuto) { desenharHora(p); if (!p.recadoAte) desenharData(p); }
         if (p.recadoAte && (int32_t)(millis() - p.recadoAte) >= 0) { p.recadoAte = 0; desenharData(p); }
+        if (ligado(Remote) != remote) {  // cai e volta sozinho, junto com o Wi-Fi
+            remote = !remote;
+            desenharAtalho(p, Remote);
+        }
         teclado::Evento ev;
         while (!sair && teclado::proximo(ev)) {
+            if (ev.tipo == teclado::Tipo::MenuOpcoes && p.linha == Atalhos) {  // segurou o Enter
+                if (p.atalho == Wifi) saida = Saida::Wifi;
+                else if (p.atalho == Bluetooth) saida = Saida::Bluetooth;
+                sair = saida != Saida::Fechou;
+                continue;
+            }
             if (ev.tipo != teclado::Tipo::Tecla) continue;
             const Tecla k = janela::seta(ev);
             if (k == Tecla::Esc || k == Tecla::Del) { sair = true; break; }
@@ -199,11 +209,20 @@ Saida abrir() {
                     auto& a = config::aparelho();
                     a.wifiLigado = !a.wifiLigado;
                     p.mudou = true;
-                    if (!a.wifiLigado) wifi::desligar();
-                    else if (wifi::redesSalvas()) wifi::conectarSalvas();
-                    else { saida = Saida::Wifi; sair = true; }
+                    if (!a.wifiLigado) {
+                        wifi::desligar();
+                        recado(p, L("Wi-Fi desligado", "Wi-Fi off", "Wi-Fi apagado"));
+                    } else if (wifi::redesSalvas()) {
+                        wifi::conectarSalvas();
+                        recado(p, L("Conectando…", "Connecting…", "Conectando…"));
+                    } else { saida = Saida::Wifi; sair = true; }
+                } else if (atalho == Bluetooth) {
+                    // Sem o Bluetooth no firmware, não há o que ligar: a tela dele.
+                    saida = Saida::Bluetooth;
+                    sair = true;
                 } else if (atalho == Remote) {
-                    m5remote::ligar(!m5remote::ligado());
+                    saida = Saida::Remote;
+                    sair = true;
                 } else {
                     emBreve(p);
                 }

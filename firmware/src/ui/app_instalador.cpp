@@ -128,12 +128,18 @@ bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool noC, bo
     Foco foco = Foco::Instalar;
     const Fundo fd = Fundo::cor(corFundo());
     auto& t = hal::tela();
+    const char* const nomes[2] = {acao, idioma::tr(idioma::T::Cancelar)};
+    atalho::Marca marcas[2];
+    atalho::escolher(nomes, 2, marcas);
+    const janela::Atalhos atalhos(marcas, 2);
 
     auto desenharBotoes = [&] {
         t.fillRect(0, BOTOES_Y - 1, 240, 135 - BOTOES_Y + 1, corFundo());
         const texto::Caixa c = texto::desenhar(fd, Fonte::M12, acao, FIM_X, BOTOES_Y, seletor::cor(), Alinha::Direita);
         const texto::Caixa n = texto::desenhar(fd, Fonte::M12, idioma::tr(idioma::T::Cancelar), c.x - 18, BOTOES_Y,
                                                corTexto(), Alinha::Direita);
+        atalho::sublinhar(Fonte::M12, nomes[0], marcas[0].pos, c.x, BOTOES_Y, seletor::cor());
+        atalho::sublinhar(Fonte::M12, nomes[1], marcas[1].pos, n.x, BOTOES_Y, corTexto());
         if (foco == Foco::Instalar) seletor::desenhar(c.x, BOTOES_Y, Fonte::M12, true, corFundo());
         if (foco == Foco::Cancelar) seletor::desenhar(n.x, BOTOES_Y, Fonte::M12, true, corFundo());
     };
@@ -179,7 +185,7 @@ bool confirmar(fs::FS& fs, const char* arquivo, const aup::Info& a, bool noC, bo
             case Tecla::Cima: foco = Foco::Barra; break;
             case Tecla::Esquerda: foco = Foco::Cancelar; break;
             case Tecla::Direita: foco = Foco::Instalar; break;
-            case Tecla::Enter: return foco == Foco::Instalar;
+            case Tecla::Enter: return janela::letraApertada() >= 0 ? janela::letraApertada() == 0 : foco == Foco::Instalar;
             default: break;
         }
         if (foco == antes) continue;
@@ -297,12 +303,17 @@ bool escolherDisco(const char* nome, uint8_t permissoes, bool& noC) {
     bool naJanela = false;
     const Fundo fd = Fundo::cor(corFundo());
     char tit[64], livre[2][24] = {"", ""};
+    const char* const nomes[2] = {tem[0] ? nomeDisco(true) : nullptr, tem[1] ? nomeDisco(false) : nullptr};
+    atalho::Marca marcas[2];
+    atalho::escolher(nomes, 2, marcas);
+    const janela::Atalhos atalhos(marcas, 2);
     snprintf(tit, sizeof(tit), L("Instalar %s", "Install %s", "Instalar %s"), nome);
     auto linha = [&](int i) {
         const int y = LIN_Y[i];
         hal::tela().fillRect(0, y - 1, 240, 16, corFundo());
         if (!tem[i]) return;
         texto::desenhar(fd, Fonte::R12, nomeDisco(i == 0), LIN_X, y, corTexto());
+        atalho::sublinhar(Fonte::R12, nomes[i], marcas[i].pos, LIN_X, y, corTexto());
         texto::desenhar(fd, Fonte::R12, livre[i], FIM_X, y, corValor(), Alinha::Direita);
         if (i == foco && !naJanela) seletor::desenhar(LIN_X, y, Fonte::R12, true, corFundo());
     };
@@ -320,7 +331,7 @@ bool escolherDisco(const char* nome, uint8_t permissoes, bool& noC) {
     Tecla k;
     while (esperar(k)) {
         if (k == Tecla::Esc || k == Tecla::Del) return false;
-        if (k == Tecla::Enter) { noC = foco == 0; return true; }
+        if (k == Tecla::Enter) { noC = (janela::letraApertada() >= 0 ? janela::letraApertada() : foco) == 0; return true; }
         const int outro = 1 - foco;
         const bool sobe = k == Tecla::Cima, desce = k == Tecla::Baixo, tab = k == Tecla::Tab;
         if (tem[outro] && ((sobe && foco == 1) || ((desce || tab) && foco == 0))) {

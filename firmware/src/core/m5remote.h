@@ -46,12 +46,27 @@ enum class Estado : uint8_t {
     Pedindo,       // este aparelho pediu para acessar um PC: esperando o PC aceitar
     Vendo,         // este aparelho está vendo e controlando um PC
     Erro,          // falhou; tenta de novo sozinho
+    Conferindo,    // um computador seguro está entrando pela internet: falta ele provar a chave
 };
 
 // O app (ou o shell) quer o aparelho disponível. Desligar fecha a conexão, a não ser
 // que haja uma sessão (aí desliga quando a sessão acabar).
 void ligar(bool sim);
 bool ligado();
+
+// Computadores seguros (2026-12-23): o PC que a pessoa aceitou e marcou como seguro tem uma chave
+// e entra sem o pop-up, pela rede local, pelo cabo ou pela internet, mesmo com o app fechado. Para
+// isso, com algum PC seguro na lista, o aparelho fica conectado ao servidor sempre que há Wi-Fi.
+// Pela internet, antes de ver a tela, o PC responde a um desafio: 'N' + 16 bytes daqui, 'H' +
+// HMAC-SHA256(chave, "pc-net" + desafio em hex + ID deste aparelho) de lá. Os PCs que não são
+// seguros só são ouvidos com o app aberto.
+bool disponivel();  // no ar: um PC seguro consegue entrar agora
+// Solta a ligação parada com o servidor se falta RAM para outra conexão TLS; ela volta sozinha
+// depois de 'ms'. Pode ser chamada de qualquer tarefa. Devolve se agora há RAM.
+bool liberarMemoria(uint32_t ms = 60000);
+// Solta a ligação parada (nunca uma sessão nem com o app aberto), por pelo menos 'ms'. Quem abre
+// um app usa quando a RAM está apertada; ela só volta quando couber de novo.
+void soltarParada(uint32_t ms = 60000);
 
 Estado estado();
 const char* id();          // "482913057"
@@ -60,7 +75,7 @@ void idFormatado(char* out12);  // "482 913 057"
 // Pedido pendente (Estado::Pedido): quem quer acessar.
 const char* pedidoDe();    // ID
 const char* pedidoNome();  // nome do equipamento de quem pediu
-void responder(bool aceitar);
+void responder(bool aceitar, bool seguro = false);
 
 const char* sessaoCom();   // ID do outro lado durante a sessão
 const char* sessaoNome();
@@ -92,6 +107,7 @@ constexpr int MAX_RECENTES = 5;
 struct Recente {
     char id[10];
     char nome[33];
+    bool seguro;   // tem a chave: entra sem perguntar
 };
 int recentes(Recente* out, int max);
 void esquecerPc(const char* id);  // também tira a autorização dele
@@ -102,7 +118,7 @@ bool iniciarUsb();
 bool usbAtivo();
 // PC sem a chave pedindo pelo cabo: o sistema mostra o pop-up de Decisão e responde.
 bool pedidoLocal(const char*& id, const char*& nome);
-void responderLocal(bool aceitar);
+void responderLocal(bool aceitar, bool seguro);
 void quem();  // "remote quem": imprime "aurium-remote <id> <nome>" (o PC procura o aparelho no cabo)
 
 // Modo central (core/central.h): respostas ao PC pela ligação local.

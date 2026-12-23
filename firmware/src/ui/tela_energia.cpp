@@ -138,10 +138,14 @@ Escolha painel(bool escuro, bool comBloquear, bool comTrocar, int px, int py, in
     if (comBloquear) { icones[n] = en_bloquear; itens[n++] = Escolha::Bloquear; }
     if (comTrocar) { icones[n] = en_conta; itens[n++] = Escolha::TrocarConta; }
     int foco = 0;
+    const char* nomes[5];
+    atalho::Marca marcas[5];
+    for (int i = 0; i < n; i++) nomes[i] = rotulo(itens[i]);
+    atalho::escolher(nomes, n, marcas);
     auto desenhar = [&](int i, bool emFoco) {
         const int y = y0 + i * linha::PASSO_MENU;
         t.fillRect(px, y, pw, linha::PASSO, fundo);
-        linha::desenhar(icones[i], rotulo(itens[i]), px, y, emFoco, corTexto, fundo);
+        linha::desenhar(icones[i], nomes[i], px, y, emFoco, corTexto, fundo, marcas[i].pos);
     };
     for (int i = 0; i < n; i++) desenhar(i, i == foco);
     Serial.println("[energia] menu");
@@ -159,6 +163,8 @@ Escolha painel(bool escuro, bool comBloquear, bool comTrocar, int px, int py, in
                 (ev.tecla == Tecla::Caractere && ev.c == ','))
                 return Escolha::Nenhuma;
             if (ev.tecla == Tecla::Enter) return itens[foco];
+            const int letra = atalho::achar(marcas, n, ev);
+            if (letra >= 0) return itens[letra];
             if (cima || baixo) {
                 desenhar(foco, false);
                 foco = (foco + (baixo ? 1 : n - 1)) % n;

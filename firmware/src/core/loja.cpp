@@ -12,6 +12,7 @@
 #include "drives.h"
 #include "idioma.h"
 #include "memoria.h"
+#include "m5remote.h"
 #include "raizes_github.h"
 #include "rede.h"
 #include "wifi.h"
@@ -32,7 +33,6 @@ constexpr const char* ARQ_PACOTE = "/cache/loja/pacote.aup";
 constexpr const char* ARQ_SERIE = "/config/loja.json";  // no C:, fora do cartão
 constexpr size_t MAX_SIG = 640, MAX_CATALOGO = 256 * 1024, MAX_IMAGEM = 48 * 1024;
 constexpr size_t MAX_PACOTE = 8 * 1024 * 1024;
-constexpr size_t RAM_TLS = 60 * 1024;  // bloco livre pedido antes de um TLS (~45 KB)
 constexpr uint32_t PARADO_MS = 12000;
 constexpr uint32_t PILHA = 12288;  // o mbedTLS usa ~7 KB e o Ed25519 com a FAT, ~6 KB
 
@@ -90,7 +90,7 @@ Erro ligar(const char* host) {
     if (g_cli && !strcmp(g_host, host) && g_cli->connected()) return Erro::Ok;
     desligar();
     if (wifi::estado() != wifi::Estado::Conectado) return Erro::SemWifi;
-    if (memoria::ler().maiorBloco < RAM_TLS) {
+    if (!m5remote::liberarMemoria()) {
         Serial.printf("[loja] sem RAM para o TLS (maior bloco %u)\n", (unsigned)memoria::ler().maiorBloco);
         return Erro::SemMemoria;
     }

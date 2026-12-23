@@ -47,6 +47,8 @@ struct Campo {
 
 void desenharCampo(Campo& c);      // rótulo + caixa + conteúdo
 void desenharConteudo(Campo& c);   // só o que está dentro da caixa
+// Vazia e sem digitar (ativo = false), a caixa mostra "Enter: digitar" (2026-12-23).
+void desenharDica(const Campo& c);
 void piscar(Campo& c);             // chamar a cada volta: cursor e o caractere revelado
 // Digitação, Del e Ctrl + A, C, X, V, Z e Y; true se usou a tecla. De uma senha não se copia
 // nem se recorta, e ela não entra no desfazer.

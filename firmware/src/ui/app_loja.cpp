@@ -160,6 +160,7 @@ public:
         m_estado = estadoDe(m_a);
         desenhar();
         Tecla k;
+        const janela::Atalhos atalhos(m_marcas, 2);
         while (esperar(k, [this] { return ocioso(); })) {
             if (k == Tecla::Esc || (k == Tecla::Del)) return;
             tecla(k);
@@ -181,6 +182,7 @@ private:
     uint16_t m_ini[64], m_tam[64];
     int m_nLinhas = 0;
     Baixador m_baixador;
+    atalho::Marca m_marcas[2];  // o botão e o Desinstalar (ui/atalho.h)
 
     bool serve() const { return hal::modelo() == hal::Modelo::Adv ? m_f.adv : m_f.classico; }
 
@@ -213,11 +215,15 @@ private:
     // --- Desenho ---
     void desenharBotao() {
         const int w = texto::largura(Fonte::M12, acao());
+        const char* const nomes[2] = {serve() || instalado() ? acao() : nullptr, instalado() ? remover() : nullptr};
+        atalho::escolher(nomes, 2, m_marcas);
         const bool cinza = !serve() && m_estado == Estado::NaoTem;
         texto::desenhar(Fundo::cor(corFundo()), Fonte::M12, acao(), FIM_X, TITULO_Y, cinza ? corValor() : seletor::cor(), Alinha::Direita);
+        atalho::sublinhar(Fonte::M12, acao(), m_marcas[0].pos, FIM_X - w, TITULO_Y, seletor::cor());
         seletor::desenhar(FIM_X - w, TITULO_Y, Fonte::M12, m_foco == BOTAO, corFundo());
         if (!instalado()) return;
         texto::desenhar(Fundo::cor(corFundo()), Fonte::M12, remover(), FIM_X, REMOVER_Y, corVermelho(), Alinha::Direita);
+        atalho::sublinhar(Fonte::M12, remover(), m_marcas[1].pos, FIM_X - texto::largura(Fonte::M12, remover()), REMOVER_Y, corVermelho());
         seletor::desenhar(FIM_X - texto::largura(Fonte::M12, remover()), REMOVER_Y, Fonte::M12, m_foco == REMOVER, corFundo());
     }
 
@@ -385,6 +391,10 @@ private:
     }
 
     void tecla(Tecla k) {
+        if (janela::letraApertada() >= 0) {  // a letra de um botão (só no topo eles aparecem)
+            if (m_parte != TOPO) return;
+            focar(janela::letraApertada() == 0 ? BOTAO : REMOVER);
+        }
         if (k == Tecla::Tab) {
             if (m_parte == TOPO && m_foco == BOTAO && instalado()) focar(REMOVER);
             else if (m_parte == TOPO && m_foco < 0 && m_f.nPrints) focar(m_primeiro);
@@ -591,7 +601,7 @@ private:
 
     void seletorFoco(bool ligado) {
         const int xi = x(m_foco), cy = y(m_foco);
-        if (ligado) seletor::triangulo(xi, cy);
+        if (ligado) seletor::triangulo(xi, cy, corTexto());
         else fundo::restaurar(g_fundo, xi - seletor::RECUO, cy - seletor::ALTURA / 2 - 1, seletor::LARGURA + 1, seletor::ALTURA + 2);
     }
 

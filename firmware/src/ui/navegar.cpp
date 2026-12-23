@@ -301,6 +301,8 @@ void verificar() {
             const status::Saida s = status::abrir();
             tela_guardada::restaurar("sistema");
             if (s == status::Saida::Wifi) pedirItem(configuracoes::ITEM_WIFI);
+            else if (s == status::Saida::Bluetooth) pedirItem(configuracoes::ITEM_BLUETOOTH);
+            else if (s == status::Saida::Remote && strcmp(barra::appNaTela(), "remote")) pedirApp("remote");
         }
     } else {
         porCima(a == Aviso::Gerenciador ? L("Gerenciador de tarefas", "Task manager", "Administrador de tareas")

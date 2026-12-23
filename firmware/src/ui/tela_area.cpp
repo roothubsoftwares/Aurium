@@ -406,6 +406,25 @@ constexpr int BUSCA_W = 84, BUSCA_H = 17;
 
 uint16_t lanFundo() { return cor::tema(config::conta().temaEscuro).fundo; }
 uint16_t lanTexto() { return cor::tema(config::conta().temaEscuro).texto; }
+// O nome dos itens e as letras de atalho deles (ui/atalho.h); o Pesquisar fica com a que sobrar.
+const char* nomeLan(int i) {
+    switch (i) {
+        case LanBuscar: return L3("Pesquisar", "Search", "Buscar");
+        case LanApps: return idioma::tr(idioma::T::LanApps);
+        case LanNotificacoes: return idioma::tr(idioma::T::LanNotificacoes);
+        case LanConfig: return idioma::tr(idioma::T::LanConfiguracoes);
+        default: return L3("Energia", "Power", "Energía");
+    }
+}
+atalho::Marca g_marcasLan[LAN_N];
+void letrasLan() {
+    const char* nomes[LAN_N];
+    atalho::Marca m[LAN_N];
+    for (int i = 0; i < LAN_N; i++) nomes[i] = nomeLan((i + 1) % LAN_N);
+    atalho::escolher(nomes, LAN_N, m);
+    for (int i = 0; i < LAN_N; i++) g_marcasLan[(i + 1) % LAN_N] = m[i];
+}
+
 int buscaY() { return min(barra::altura() + 4, 21); }
 
 void limparLan() { hal::tela().fillRect(0, barra::altura(), LAN_W, 135 - barra::altura(), lanFundo()); }
@@ -418,8 +437,6 @@ void desenharLupa(bool foco) {
 
 void desenharItemLan(int i, bool foco) {
     static const uint8_t* const ICONES[] = {lan_apps, lan_notificacoes, lan_config, ic_energia};
-    const char* const TEXTOS[] = {idioma::tr(idioma::T::LanApps), idioma::tr(idioma::T::LanNotificacoes),
-                                  idioma::tr(idioma::T::LanConfiguracoes), L3("Energia", "Power", "Energía")};
     auto& t = hal::tela();
     const uint16_t fundo = lanFundo(), corTexto = lanTexto();
     if (i == LanBuscar) {
@@ -427,22 +444,18 @@ void desenharItemLan(int i, bool foco) {
         desenharLupa(foco);
         t.fillRect(LAN_TEXTO_X, y, BUSCA_W, BUSCA_H, cor::BRANCO);
         t.drawRect(LAN_TEXTO_X, y, BUSCA_W, BUSCA_H, seletor::cor());
-        texto::desenhar(Fundo::cor(cor::BRANCO), Fonte::R12, L3("Pesquisar", "Search", "Buscar"), LAN_TEXTO_X + 5,
-                        y + (BUSCA_H - texto::altura(Fonte::R12)) / 2, 0x738E, Alinha::Esquerda);  // #707070
+        const int ty = y + (BUSCA_H - texto::altura(Fonte::R12)) / 2;
+        texto::desenhar(Fundo::cor(cor::BRANCO), Fonte::R12, nomeLan(i), LAN_TEXTO_X + 5, ty, 0x738E);  // #707070
+        atalho::sublinhar(Fonte::R12, nomeLan(i), g_marcasLan[i].pos, LAN_TEXTO_X + 5, ty, 0x738E);
         return;
     }
     const int y = LAN_Y0 + (i - LanApps) * LAN_PASSO;
     t.fillRect(LAN_ICONE_X - seletor::RECUO, y, LAN_W - LAN_ICONE_X + seletor::RECUO, linha::PASSO, fundo);
-    linha::desenhar(ICONES[i - LanApps], TEXTOS[i - LanApps], 0, y, foco, corTexto, fundo);
+    linha::desenhar(ICONES[i - LanApps], nomeLan(i), 0, y, foco, corTexto, fundo, g_marcasLan[i].pos);
 }
 
-// Uma letra ou um número: fora de uma caixa de texto do Lançador, começa a busca.
-bool letra(const teclado::Evento& ev) {
-    return ev.tipo == Tipo::Tecla && ev.tecla == Tecla::Caractere && !ev.ctrl && !ev.alt && isalnum((uint8_t)ev.c);
-}
-
-// Devolve o item escolhido, ou -1 se fechou (Esc, Del, ←). 'primeira': a letra que começou a busca.
-int escolherLauncher(int& foco, teclado::Evento& primeira) {
+// Devolve o item escolhido, ou -1 se fechou (Esc, Del, ←).
+int escolherLauncher(int& foco) {
     for (;;) {
         sistema::tick();
         if (g_bloquear || sistema::bloqueioPendente()) return -1;
@@ -452,7 +465,8 @@ int escolherLauncher(int& foco, teclado::Evento& primeira) {
             const Tecla t = seta(ev);
             if (ehEsc(ev) || ev.tecla == Tecla::Del || t == Tecla::Esquerda) return -1;
             if (t == Tecla::Enter) return foco;
-            if (letra(ev)) { primeira = ev; return LanBuscar; }
+            const int letra = atalho::achar(g_marcasLan, LAN_N, ev);
+            if (letra >= 0) return letra;
             int novo = foco;
             if (t == Tecla::Baixo || ev.tecla == Tecla::Tab) novo = (foco + 1) % LAN_N;
             else if (t == Tecla::Cima) novo = (foco + LAN_N - 1) % LAN_N;
@@ -479,12 +493,18 @@ void cortar(Fonte f, const char* txt, char* out, size_t tam, int largura) {
 
 // "Apps" do Lançador (protótipo de 2026-12-20): todos os apps em lista no mesmo painel, ícone de
 // 20 px e nome em Roboto 12, 4 por tela. Com 'buscando' (2026-12-22), a caixa Pesquisar em cima e
-// só os apps cujo nome tem o texto; na lista, digitar uma letra começa a busca.
+// só os apps cujo nome tem o texto. Na lista, a letra sublinhada de um app o abre.
 // Devolve o app escolhido, ou -1 (Esc, Del: volta ao menu).
-int escolherApp(bool buscando, const teclado::Evento& primeira) {
+int escolherApp(bool buscando) {
     const uint16_t fundo = lanFundo(), corTexto = lanTexto();
     constexpr int VIS = 4, PASSO = 24, ICONE_X = 14, TEXTO_X = 46, SETA_X = 60, SETA_Y = 120;
     std::vector<int> achados;
+    std::vector<atalho::Marca> marcas(n());
+    if (!buscando) {
+        std::vector<const char*> nomes(n());
+        for (int i = 0; i < n(); i++) nomes[i] = apps::nome(i);
+        atalho::escolher(nomes.data(), n(), marcas.data());
+    }
     int foco = 0, topo = 0;
     auto& t = hal::tela();
     campo::Campo c;
@@ -514,6 +534,7 @@ int escolherApp(bool buscando, const teclado::Evento& primeira) {
         char nome[40];
         cortar(f, apps::nome(i), nome, sizeof(nome), (buscando ? 114 : 118) - TEXTO_X);
         texto::desenhar(Fundo::cor(fundo), f, nome, TEXTO_X, y + 5, corTexto);
+        atalho::sublinhar(f, apps::nome(i), nome, marcas[i].pos, TEXTO_X, y + 5, corTexto);
         seletor::desenharEm(ICONE_X, y + 12, emFoco, fundo);
     };
     auto lista = [&]() {
@@ -548,7 +569,6 @@ int escolherApp(bool buscando, const teclado::Evento& primeira) {
         lista();
     };
     tudo();
-    if (letra(primeira)) digitar(primeira);
     for (;;) {
         sistema::tick();
         if (g_bloquear || sistema::bloqueioPendente()) return -1;
@@ -566,12 +586,13 @@ int escolherApp(bool buscando, const teclado::Evento& primeira) {
                 if (total) return achados[foco];
                 continue;
             }
+            const int letra = buscando ? -1 : atalho::achar(marcas.data(), marcas.size(), ev);
+            if (letra >= 0) return letra;
             int novo = foco;
             if (tc == Tecla::Baixo || ev.tecla == Tecla::Tab) novo = total ? (foco + 1) % total : 0;
             else if (tc == Tecla::Cima) novo = total ? (foco + total - 1) % total : 0;
             else if (tc == Tecla::Esquerda || tc == Tecla::Direita) continue;
             else if (buscando) { digitar(ev); continue; }
-            else if (letra(ev)) { buscando = true; tudo(); digitar(ev); continue; }
             if (novo == foco) continue;
             const int topoAntes = topo;
             if (novo < topo) topo = novo;
@@ -584,6 +605,7 @@ int escolherApp(bool buscando, const teclado::Evento& primeira) {
 
 void abrirMenuLauncher(Estado& e) {
     int foco = LanApps;
+    letrasLan();
     const int A = barra::altura();
     auto desenharMenu = [&](int) {
         limparLan();
@@ -593,12 +615,11 @@ void abrirMenuLauncher(Estado& e) {
     gaveta::Gaveta g(0, A, LAN_W, 135 - A, true);
     g.abrir(desenharMenu);
     for (;;) {
-        teclado::Evento primeira;
-        const int i = escolherLauncher(foco, primeira);
+        const int i = escolherLauncher(foco);
         int app = -1;
         if (i == LanBuscar || i == LanApps) {
             foco = i;
-            app = escolherApp(i == LanBuscar, primeira);
+            app = escolherApp(i == LanBuscar);
             if (app < 0 && !g_bloquear && !sistema::bloqueioPendente()) { desenharMenu(0); continue; }  // Esc: volta ao menu
         }
         if (i < 0 || (app < 0 && (i == LanBuscar || i == LanApps))) {
@@ -651,6 +672,8 @@ void enterBarra(Estado& e) {
             if (navegar::destino() == navegar::Destino::Launcher) desenharTudo(e);
             if (navegar::pendente() || sistema::bloqueioPendente()) break;
             if (s == status::Saida::Wifi) abrir(e, "configuracoes", configuracoes::ITEM_WIFI);
+            else if (s == status::Saida::Bluetooth) abrir(e, "configuracoes", configuracoes::ITEM_BLUETOOTH);
+            else if (s == status::Saida::Remote) abrir(e, "remote");
             else desenharTudo(e);
             break;
         }

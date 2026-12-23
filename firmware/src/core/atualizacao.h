@@ -8,6 +8,7 @@ namespace atualizacao {
 // Chamar no boot. Cria a tarefa, que espera o Wi-Fi (até 2 min) e procura uma vez.
 void iniciar();
 
+bool procurando();  // a procura do boot ainda não acabou (outra conexão TLS espera por ela)
 bool disponivel();
 const char* versaoNova();  // "" se não houver
 
