@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <M5GFX.h>
+#include <memory>
+#include <new>
 #include "../core/apps.h"
 #include "../core/arquivos.h"
 #include "../core/config.h"
@@ -729,8 +731,9 @@ void cmdEcho(int argc, char** argv) {
     File f = cam::abrir(j, somar && cam::existe(j) ? FILE_APPEND : FILE_WRITE);
     if (!f) { erro("echo", L("não foi possível gravar", "cannot write", "no se pudo escribir"), dest); return; }
     for (int i = 1; i < fim; i++) { f.print(argv[i]); if (i + 1 < fim) f.write(' '); }
-    f.write('\n');
+    const bool ok = f.write('\n') == 1;
     f.close();
+    if (!ok) erro("echo", L("não foi possível gravar", "cannot write", "no se pudo escribir"), dest);
 }
 
 // locate [-i] texto: procura nos dois discos o que a conta vê.
@@ -745,11 +748,13 @@ struct Busca {
     const char* padrao;
     bool semCaixa;
     int achados, vistos;
+    char v[TAM_CAM], j[TAM_CAM], m[TAM_CAM];  // um caminho só, que cresce e encolhe: na pilha, 8 níveis não cabiam
 };
-void procurar(Busca& b, const char* v, int nivel) {
+void procurar(Busca& b, int nivel) {
     if (nivel > 8 || b.achados >= 40 || b.vistos >= 4000) return;
-    char j[TAM_CAM];
-    if (!paraJanela(v, j, sizeof(j)) || !j[0]) return;
+    char* const j = b.j;
+    const size_t base = strlen(b.v);
+    if (!paraJanela(b.v, j, TAM_CAM) || !j[0]) return;
     File d = cam::abrir(j, FILE_READ);
     if (!d || !d.isDirectory()) { if (d) d.close(); return; }
     // Os nomes das subpastas vão para uma lista curta, para não deixar várias pastas abertas.
@@ -760,12 +765,11 @@ void procurar(Busca& b, const char* v, int nivel) {
         b.vistos++;
         const char* nm = nomeBase(f.name());
         if (cam::visivel(j, nm)) {
-            char filho[TAM_CAM];
-            snprintf(filho, sizeof(filho), "%s/%s", v, nm);
             if (contem(nm, b.padrao, b.semCaixa)) {
-                char m[TAM_CAM];
-                mostrado(filho, m, sizeof(m));
-                g_out.println(m);
+                snprintf(b.v + base, TAM_CAM - base, "/%s", nm);
+                mostrado(b.v, b.m, TAM_CAM);
+                b.v[base] = 0;
+                g_out.println(b.m);
                 b.achados++;
             }
             if (f.isDirectory() && sub && ns < MAX_SUB) strlcpy(sub[ns++], nm, 64);
@@ -775,21 +779,24 @@ void procurar(Busca& b, const char* v, int nivel) {
     }
     d.close();
     for (int i = 0; i < ns; i++) {
-        char filho[TAM_CAM];
-        snprintf(filho, sizeof(filho), "%s/%s", v, sub[i]);
-        procurar(b, filho, nivel + 1);
+        if (base + 1 + strlen(sub[i]) >= TAM_CAM) continue;  // o caminho não cabe
+        snprintf(b.v + base, TAM_CAM - base, "/%s", sub[i]);
+        procurar(b, nivel + 1);
+        b.v[base] = 0;
     }
     free(sub);
 }
 void cmdLocate(int argc, char** argv) {
-    Busca b{nullptr, false, 0, 0};
+    std::unique_ptr<Busca> dono(new (std::nothrow) Busca());
+    if (!dono) { erro("locate", L("sem memória", "out of memory", "sin memoria")); return; }
+    Busca& b = *dono;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-i")) b.semCaixa = true;
         else b.padrao = argv[i];
     }
     if (!b.padrao) { erro("locate", L("falta o que procurar", "no pattern", "falta qué buscar")); return; }
-    if (drives::cMontado()) procurar(b, "/int", 0);
-    if (hal::sdMontado()) procurar(b, "/sd", 0);
+    if (drives::cMontado()) { strlcpy(b.v, "/int", TAM_CAM); procurar(b, 0); }
+    if (hal::sdMontado()) { strlcpy(b.v, "/sd", TAM_CAM); procurar(b, 0); }
     if (b.achados >= 40) { g_out.attr = Cinza; g_out.println(L("(mostrando os 40 primeiros)", "(first 40 shown)", "(se muestran los 40 primeros)")); g_out.attr = Branco; }
 }
 
@@ -797,7 +804,7 @@ void cmdPs() {
     tarefas::Tarefa t[tarefas::MAX];
     const int n = tarefas::listar(config::idConta(), t, tarefas::MAX);
     g_out.attr = NEGRITO;
-    g_out.println("APP            RESUMO");
+    g_out.println(L("APP            RESUMO", "APP            SUMMARY", "APP            RESUMEN"));
     g_out.attr = Branco;
     g_out.printf("%-14s %s\n", "terminal", L("(na tela)", "(on screen)", "(en pantalla)"));
     for (int i = 0; i < n; i++) g_out.printf("%-14s %s\n", t[i].id, t[i].resumo);

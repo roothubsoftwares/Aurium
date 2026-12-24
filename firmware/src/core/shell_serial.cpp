@@ -344,8 +344,11 @@ void atualizar() {
             if (!strncmp(g_linha, "conta-criar", 11)) Serial.println("> conta-criar ...");
             else if (!strncmp(g_linha, "conta-testar", 12)) Serial.println("> conta-testar ...");
             else Serial.printf("> %s\n", g_linha);
-            executar(g_linha);
+            // Uma cópia: um comando que espera a pessoa ("popup") volta a ler a serial aqui dentro.
+            char linha[sizeof(g_linha)];
+            memcpy(linha, g_linha, g_tam + 1);
             g_tam = 0;
+            executar(linha);
         } else if (g_tam < sizeof(g_linha) - 1) {
             g_linha[g_tam++] = (char)c;
         }

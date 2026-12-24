@@ -57,11 +57,13 @@ void gravar(const char* conta, const Tarefa* lista, int n) {
     char pasta[64];
     snprintf(pasta, sizeof(pasta), "/usuarios/%s/tmp", conta);
     arquivos::criarPastas(pasta);
-    if (drives::existe(c)) drives::c().remove(c);
-    File f = drives::c().open(c, FILE_WRITE);
+    char novo[72];
+    snprintf(novo, sizeof(novo), "%s.novo", c);
+    File f = drives::c().open(novo, FILE_WRITE);
     if (!f) return;
     serializeJson(doc, f);
     f.close();
+    if (!arquivos::trocar(drives::c(), novo, c, measureJson(doc))) Serial.println("[tarefas] nao gravou a lista");
 }
 
 }  // namespace

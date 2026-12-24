@@ -616,18 +616,28 @@ bool pedirNome(const char* titulo, const char* inicial, char* out, size_t tam) {
 void erro(const char* msg) { popup::mostrar(popup::Categoria::Erro, L("Arquivos", "Files", "Archivos"), msg); }
 
 // "nome (2).txt" se "nome.txt" já existe na pasta.
-void nomeLivre(const char* pasta, const char* nome, char* out, size_t tam) {
+// Um nome comprido perde o fim da base, nunca o número: sem ele, a cópia cairia em cima do original.
+bool nomeLivre(const char* pasta, const char* nome, char* out, size_t tam) {
     char c[224];
     juntar(c, sizeof(c), pasta, nome);
     strlcpy(out, nome, tam);
-    if (!existeJ(c)) return;
+    if (!existeJ(c)) return true;
     const char* ponto = strrchr(nome, '.');
     const size_t base = ponto && ponto != nome ? (size_t)(ponto - nome) : strlen(nome);
     for (int k = 2; k < 100; k++) {
-        snprintf(out, tam, "%.*s (%d)%s", (int)base, nome, k, nome + base);
+        char fim[72];
+        const size_t nf = snprintf(fim, sizeof(fim), " (%d)%s", k, nome + base);
+        if (nf + 2 > tam) return false;
+        size_t b = base;
+        if (b + nf + 1 > tam) {
+            b = tam - 1 - nf;
+            while (b > 0 && ((uint8_t)nome[b] & 0xC0) == 0x80) b--;  // não corta no meio de um acento
+        }
+        snprintf(out, tam, "%.*s%s", (int)b, nome, fim);
         juntar(c, sizeof(c), pasta, out);
-        if (!existeJ(c)) return;
+        if (!existeJ(c)) return true;
     }
+    return false;
 }
 
 bool copiarArquivo(const char* de, const char* para, uint8_t* buf, size_t tb) {
@@ -635,15 +645,24 @@ bool copiarArquivo(const char* de, const char* para, uint8_t* buf, size_t tb) {
     if (!a) return false;
     File b = abrir(para, FILE_WRITE);
     if (!b) { a.close(); return false; }
-    bool ok = true;
-    while (ok) {
-        const int n = a.read(buf, tb);
-        if (n <= 0) break;
-        ok = b.write(buf, n) == (size_t)n;
+    // read() devolve 0 tanto no fim quanto num erro do cartão: quem diz o fim é o tamanho. Quem
+    // chama pode apagar a origem depois, então confere também o que ficou gravado.
+    const size_t total = a.size();
+    size_t feito = 0;
+    while (feito < total) {
+        const size_t n = a.read(buf, tb);
+        if (!n || b.write(buf, n) != n) break;
+        feito += n;
         sistema::tick();
     }
     a.close();
     b.close();
+    bool ok = feito == total;
+    if (ok) {
+        File f = abrir(para);
+        ok = f && f.size() == total;
+        if (f) f.close();
+    }
     if (!ok) removerJ(para);
     return ok;
 }
@@ -669,6 +688,12 @@ bool copiarTudo(const char* de, const char* para, uint8_t* buf, size_t tb, int n
     }
     d.close();
     return ok;
+}
+
+// 'para' é a própria 'de', ou fica dentro dela: copiar não teria fim e mover perderia a pasta.
+bool dentroDeSi(const char* de, const char* para) {
+    const size_t n = strlen(de);
+    return !strncasecmp(para, de, n) && (!para[n] || para[n] == '/');
 }
 
 // Mover: no mesmo disco, renomeia; de um disco para o outro, copia e apaga a origem.
@@ -771,7 +796,7 @@ void desfazer(Estado& e, bool refazer) {
             if (!hal::sdMontado()) { falhas++; continue; }
             if (!SD.exists(l)) SD.mkdir(l);
             separarCaminho(p.para.c_str(), pasta, sizeof(pasta), n, sizeof(n));
-            nomeLivre(l, n, livre, sizeof(livre));
+            if (!nomeLivre(l, n, livre, sizeof(livre))) { falhas++; continue; }
             juntar(c, sizeof(c), l, livre);
             p.de = c;
         }
@@ -844,7 +869,7 @@ void colar(Estado& e) {
         const size_t ld = strlen(de);
         if (!strncmp(e.caminho, de, ld) && (e.caminho[ld] == 0 || e.caminho[ld] == '/')) { falhas++; continue; }
         if (g_clip.mover && !strcmp(g_clip.pasta, e.caminho)) continue;  // já está aqui
-        nomeLivre(e.caminho, g_clip.nomes[k], nome, sizeof(nome));
+        if (!nomeLivre(e.caminho, g_clip.nomes[k], nome, sizeof(nome))) { falhas++; continue; }
         juntar(para, sizeof(para), e.caminho, nome);
         const bool ok = g_clip.mover ? moverJ(de, para, buf, 2048) : copiarTudo(de, para, buf, 2048);
         if (!ok) { falhas++; Serial.printf("[pastas] falhou: %s -> %s\n", de, para); continue; }
@@ -957,7 +982,7 @@ void paraLixeira(Estado& e) {
         const Item& it = g_itens[idx[k]];
         char de[224], para[224], nome[64];
         juntar(de, sizeof(de), e.caminho, it.nome);
-        nomeLivre(l, it.nome, nome, sizeof(nome));
+        if (!nomeLivre(l, it.nome, nome, sizeof(nome))) { falhas++; continue; }
         juntar(para, sizeof(para), l, nome);
         if (!moverComOrigem(de, para)) { falhas++; continue; }
         m.passos.push_back({String(de), String(para)});
@@ -1000,7 +1025,7 @@ void restaurarItens(Estado& e) {
             paraDocs = true;
         }
         juntar(de, sizeof(de), e.caminho, it.nome);
-        nomeLivre(pasta, it.nome, nome, sizeof(nome));
+        if (!nomeLivre(pasta, it.nome, nome, sizeof(nome))) { falhas++; continue; }
         juntar(para, sizeof(para), pasta, nome);
         if (!moverComOrigem(de, para)) { falhas++; continue; }
         m.passos.push_back({String(de), String(para)});
@@ -1686,8 +1711,13 @@ bool existe(const char* caminho) { return existeJ(caminho); }
 File abrir(const char* caminho, const char* modo) { return app_pastas::abrir(caminho, modo); }
 bool criarPasta(const char* caminho) { return criarPastaJ(caminho); }
 bool apagarTudo(const char* caminho) { return apagarTudoJ(caminho); }
-bool mover(const char* de, const char* para) { return moverJ(de, para); }
+bool mover(const char* de, const char* para) {
+    // Só trocar maiúsculas do nome é permitido.
+    if (dentroDeSi(de, para) && (para[strlen(de)] || !strcmp(de, para))) return false;
+    return moverJ(de, para);
+}
 bool copiar(const char* de, const char* para) {
+    if (dentroDeSi(de, para)) return false;
     uint8_t* buf = (uint8_t*)malloc(2048);
     if (!buf) return false;
     const bool ok = copiarTudo(de, para, buf, 2048);

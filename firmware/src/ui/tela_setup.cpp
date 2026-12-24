@@ -81,7 +81,6 @@ bool ehCima(const teclado::Evento& ev) {
 bool ehBaixo(const teclado::Evento& ev) {
     return ev.tecla == Tecla::Baixo || (ev.tecla == Tecla::Caractere && ev.c == '.');
 }
-bool ehVoltar(const teclado::Evento& ev) { return ev.ehEsc() || ev.tecla == Tecla::Esquerda; }
 // Nas listas do setup as setas, o Esc e o Del valem com ou sem o Fn (2026-12-19); só nas
 // caixas de texto o Fn faz diferença.
 bool ehEsquerda(const teclado::Evento& ev) {
@@ -872,7 +871,13 @@ Resultado passoWifi() {
     auto sair = [&](Resultado r) { g_optI = nullptr; return r; };
     for (;;) {
         teclado::Evento ev = esperarTecla([&] {
-            if (buscando && !wifi::buscando()) {  // a busca terminou: mostra as redes
+            const bool agora = wifi::buscando();
+            if (agora && !buscando) {  // o sistema procurou de novo sozinho: a lista antiga não vale mais
+                buscando = true;
+                montarListaWifi(true);
+                if (foco == Foco::Lista) foco = Foco::Pular;
+                mostrarFoco();
+            } else if (buscando && !agora) {  // a busca terminou: mostra as redes
                 buscando = false;
                 montarListaWifi(false);
                 if (wifi::quantidadeRedes() > 0 && foco == Foco::Pular) foco = Foco::Lista;  // vai para a primeira

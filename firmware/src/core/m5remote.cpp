@@ -46,12 +46,16 @@ void carregarServidor() {
 constexpr const char* CAMINHO = "/ws";
 
 // --- PCs recentes (NVS "remote", chave "pcs": "id\tnome\n", o mais novo primeiro) ---------
+int g_temChave = -1;  // algum PC tem a chave? -1 = não sabe ainda
+
 void lembrarPc(const char* id, const char* nome) {
     if (strlen(id) != 9) return;
     Preferences p;
     p.begin("remote", false);
     String antes = p.isKey("pcs") ? p.getString("pcs") : String();
-    String novo = String(id) + "\t" + String(nome).substring(0, 32) + "\n";
+    String limpo = String(nome).substring(0, 32);
+    for (char& c : limpo) if (c == '\t' || c == '\n' || c == '\r') c = ' ';  // separam a lista
+    String novo = String(id) + "\t" + limpo + "\n";
     int n = 1, i = 0;
     while (i < (int)antes.length() && n < MAX_RECENTES) {
         int fim = antes.indexOf('\n', i);
@@ -61,15 +65,18 @@ void lembrarPc(const char* id, const char* nome) {
         i = fim + 1;
     }
     // Quem saiu da lista (passou de MAX_RECENTES) perde a autorização.
+    bool tirou = false;
     while (i < (int)antes.length()) {
         int fim = antes.indexOf('\n', i);
         if (fim < 0) break;
         String velho = "k" + antes.substring(i, i + 9);
-        if (p.isKey(velho.c_str())) p.remove(velho.c_str());
+        // Com a lista cheia, a linha antiga deste mesmo PC cai aqui: ele não saiu.
+        if (velho.substring(1) != id && p.isKey(velho.c_str())) { p.remove(velho.c_str()); tirou = true; }
         i = fim + 1;
     }
     p.putString("pcs", novo);
     p.end();
+    if (tirou) g_temChave = -1;
 }
 
 // --- PCs autorizados ----------------------------------------------------------------------
@@ -77,7 +84,6 @@ void lembrarPc(const char* id, const char* nome) {
 // ('P' + chave, pela sessão). Com ela, ele entra depois pela rede local, pelo cabo USB ou pela
 // internet sem o pop-up, mesmo com o app fechado. NVS "remote", chave "k<id do PC>". Esquecer o PC
 // na lista do app apaga a chave.
-int g_temChave = -1;  // -1 = não sabe ainda
 
 bool chaveDe(const char* id, uint8_t k[32]) {
     if (strlen(id) != 9) return false;
@@ -356,6 +362,7 @@ void novoId() {  // o servidor disse que o ID é de outro aparelho
     p.begin("remote", false);
     p.clear();
     p.end();
+    g_temChave = -1;
     g_id[0] = 0;
     carregarId();
 }

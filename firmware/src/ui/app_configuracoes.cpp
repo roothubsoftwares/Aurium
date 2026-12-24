@@ -654,7 +654,7 @@ bool pedirNova(const char* tit, char* saida) {
     for (;;) {
         char a[33] = "", b[33] = "";
         if (!pedirTexto(tit, idioma::tr(idioma::T::Senha), a, 32, true)) return false;
-        if (!pedirTexto(tit, idioma::tr(idioma::T::Repetir), b, 32, true)) { memset(a, 0, sizeof(a)); return false; }
+        if (!pedirTexto(tit, idioma::tr(idioma::T::Repetir), b, 32, true, false, nullptr, true)) { memset(a, 0, sizeof(a)); return false; }
         bool iguais = !strcmp(a, b);
         if (iguais) strlcpy(saida, a, 33);
         memset(a, 0, sizeof(a));
@@ -665,12 +665,18 @@ bool pedirNova(const char* tit, char* saida) {
     }
 }
 
+void naoGravou(const char* tit) {
+    aviso(popup::Categoria::Erro, tit,
+          L("Não foi possível gravar. Nada mudou.", "Could not save. Nothing changed.", "No se pudo guardar. Nada cambió."));
+}
+
 void criarSenha() {
     const char* tit = L("Criar senha", "Create password", "Crear contraseña");
     char nova[33];
     if (!pedirNova(tit, nova)) return;
-    contas::definirSenha(g_conta, nova);
+    const bool ok = contas::definirSenha(g_conta, nova);
     memset(nova, 0, sizeof(nova));
+    if (!ok) { naoGravou(tit); return; }
     aviso(popup::Categoria::Sucesso, tit, L("Senha criada.", "Password created.", "Contraseña creada."));
 }
 
@@ -679,8 +685,9 @@ void alterarSenha() {
     if (!conferirAtual(tit)) return;
     char nova[33];
     if (!pedirNova(tit, nova)) return;
-    contas::definirSenha(g_conta, nova);
+    const bool ok = contas::definirSenha(g_conta, nova);
     memset(nova, 0, sizeof(nova));
+    if (!ok) { naoGravou(tit); return; }
     aviso(popup::Categoria::Sucesso, tit, L("Senha alterada.", "Password changed.", "Contraseña cambiada."));
 }
 
@@ -691,7 +698,7 @@ void removerSenha() {
                        L("Qualquer pessoa poderá usar a conta.", "Anyone will be able to use the account.",
                          "Cualquier persona podrá usar la cuenta.")) != popup::Escolha::Sim)
         return;
-    contas::definirSenha(g_conta, nullptr);
+    if (!contas::definirSenha(g_conta, nullptr)) naoGravou(tit);
 }
 
 // Acrescenta as linhas de senha à lista e devolve o índice da primeira.
@@ -837,6 +844,8 @@ void itemWifi(const char* tit) {
     Rolagem r;
     config::Aparelho& a = config::aparelho();
     bool buscando = false;
+    char naTela[33] = "";  // a rede que aparece como Conectada
+    auto emUso = [] { const char* s = wifi::conectadaEm(); return s ? s : ""; };
     if (a.wifiLigado) { wifi::iniciarBusca(); buscando = true; }
     constexpr int PRIMEIRA_REDE = 2;  // 0 = a chave, 1 = "Redes disponíveis"
     auto montar = [&] {
@@ -844,10 +853,10 @@ void itemWifi(const char* tit) {
         add("Wi-Fi", "", a.wifiLigado).icone = cf_wifi;
         if (!a.wifiLigado) return;
         secao(L("Redes disponíveis", "Available networks", "Redes disponibles"));
-        const char* conectada = wifi::conectadaEm();
+        strlcpy(naTela, emUso(), sizeof(naTela));
         for (int i = 0; i < wifi::quantidadeRedes(); i++) {
             const wifi::Rede& n = wifi::rede(i);
-            Linha& l = add(n.ssid, conectada && !strcmp(conectada, n.ssid) ? L("Conectada", "Connected", "Conectada") : "");
+            Linha& l = add(n.ssid, naTela[0] && !strcmp(naTela, n.ssid) ? L("Conectada", "Connected", "Conectada") : "");
             l.atalho = false;
             // Força do sinal: 3 barras a partir de -60 dBm, 2 a partir de -75, senão 1.
             l.icone = n.rssi >= -60 ? wf_sinal3 : n.rssi >= -75 ? wf_sinal2 : wf_sinal1;
@@ -861,8 +870,10 @@ void itemWifi(const char* tit) {
     for (;;) {
         int e = lista(tit, r, false, [&] {
             if (wifi::buscando()) { buscando = true; return false; }  // também a busca que o sistema faz sozinho
-            if (buscando) { buscando = false; montar(); return true; }
-            return false;
+            if (!buscando && !strcmp(naTela, emUso())) return false;
+            buscando = false;
+            montar();
+            return a.wifiLigado;
         });
         if (e < 0) return;
         if (e == 0) {
@@ -1193,18 +1204,18 @@ constexpr int TF_ESC_Y = 118;
 // Painel ⋮ à direita (protótipo): Imagem e Cor sólida. Devolve 0, 1 ou -1.
 int painelModo(bool cor) {
     constexpr int PX = 113;
-    escurecerTela(0, 0, PX, 135);
+    escurecerTela(0, CAB_Y, PX, 135 - CAB_Y);  // abaixo da barra, que continua se atualizando
     auto& t = hal::tela();
     int foco = cor ? 1 : 0;
     const char* const nm[2] = {L("Imagem", "Picture", "Imagen"), L("Cor sólida", "Solid color", "Color sólido")};
     atalho::Marca marcas[2];
     atalho::escolher(nm, 2, marcas);
     auto desenhar = [&] {
-        t.fillRect(PX, 0, 240 - PX, 135, corFundo());
-        alvo::painel(PX, 0, 240 - PX, 135, 239, 134);
+        t.fillRect(PX, CAB_Y, 240 - PX, 135 - CAB_Y, corFundo());
+        alvo::painel(PX, CAB_Y, 240 - PX, 135 - CAB_Y, 239, 134);
         const uint8_t* ic[2] = {ps_imagem, ps_cores};
         for (int i = 0; i < 2; i++) {
-            linha::desenhar(ic[i], nm[i], PX, 6 + i * linha::PASSO, i == foco, corTexto(), corFundo(), marcas[i].pos);
+            linha::desenhar(ic[i], nm[i], PX, CAB_Y + 6 + i * linha::PASSO, i == foco, corTexto(), corFundo(), marcas[i].pos);
         }
     };
     desenhar();
@@ -1832,7 +1843,7 @@ void itemBateria(const char* tit) {
     constexpr int G1_ROT_Y = 124, G1_Y0 = 141, G1_Y1 = 190, G1_X0 = 10, G1_X1 = 202, G1_EIXO_X = 207;
     constexpr int G2_Y = 200, G2_H = 54, G2_X = 6, G2_W = 228, G2_ROT_Y = 204, G2_Y0 = 221, G2_Y1 = 248;
     constexpr int G2_X0 = 14, G2_X1 = 225;
-    constexpr int OP_Y0 = 262, OP_PASSO = linha::PASSO, NOTA_Y = OP_Y0 + 3 * OP_PASSO + 1, VIS_Y0 = 30, VIS_Y1 = 134;
+    constexpr int OP_Y0 = 262, OP_PASSO = linha::PASSO, NOTA_Y = OP_Y0 + 3 * OP_PASSO + 1;
     // Paradas da rolagem: 0 topo, 1 gráfico, 2 previsão, 3.. as opções.
     enum { TOPO, GRAF, PREV, CONSUMO, PORCENT, SAUDE, N_PARADAS };
     const char* NOTA = L("Avisa para carregar o aparelho em 20% e para tirar da tomada em 80%.",
@@ -2495,7 +2506,10 @@ void acertarDataHora(const char* tit) {
     for (;;) {
         campo::Campo& c = ativo == 1 ? hora : data;
         teclado::Evento ev;
-        if (!esperar(ev, [&] { if (ativo >= 0) campo::piscar(c); })) return;
+        if (!esperar(ev, [&] { if (ativo >= 0) campo::piscar(c); })) {
+            if (jz != Zona::Lista) g_digitando++;  // na faixa da janela já tinha saído da conta
+            return;
+        }
         if (jz != Zona::Lista) {
             const RJanela rj = janelaTecla(jz, ev, desenhar);
             if (rj == RJanela::Sair) { g_digitando++; return; }
@@ -2533,7 +2547,7 @@ void acertarDataHora(const char* tit) {
             }
             aviso(popup::Categoria::Erro, idioma::tr(idioma::T::DataInvalida), idioma::tr(idioma::T::ConfiraDataHora));
             if (g_sair) return;
-            ativo = relogio::acertar(ano, mes, dia, 0, 0) ? 1 : 0;  // (só confere a data)
+            ativo = hh > 23 || mm > 59 ? 1 : 0;  // o foco vai para a caixa errada
             desenhar();
             continue;
         }
@@ -2835,7 +2849,7 @@ void itemArmazenamento(const char* tit) {
         const Fundo fd = fundoTela();
         char tam[16], linha[48];
         for (int i = 0; i < 4; i++) {
-            int lx = i % 2 ? 125 : 20, ly = i < 2 ? 60 : 73;
+            int lx = i % 2 ? 142 : 20, ly = i < 2 ? 58 : 72;
             t.fillRect(lx, ly + 3, 8, 8, cats[i].cor);
             formatarBytes(cats[i].b, tam, sizeof(tam));
             snprintf(linha, sizeof(linha), "%s %s", cats[i].nome, tam);
@@ -3207,7 +3221,7 @@ void minhaConta(const char* tit) {
         if (e == 0) {
             char nome[24];
             strlcpy(nome, eu().nome, sizeof(nome));
-            if (pedirTexto(tit, idioma::tr(idioma::T::Nome), nome, 20, false)) contas::renomear(g_conta, nome);
+            if (pedirTexto(tit, idioma::tr(idioma::T::Nome), nome, 20, false) && nome[0] && !contas::renomear(g_conta, nome)) naoGravou(tit);
         } else if (e == 1) {
             emConstrucao();  // falta a tela de escolher a foto (ui/avatar.h)
         } else {
@@ -3284,7 +3298,9 @@ void contasDoAparelho(const char* tit) {
         Rolagem r2;
         int a = lista(alvo.nome, r2);
         if (a == 0) {
-            if (ultimoAdmin || !contas::definirAdmin(e, !alvo.admin))
+            if (!ultimoAdmin) {
+                if (!contas::definirAdmin(e, !alvo.admin)) naoGravou(alvo.nome);
+            } else
                 aviso(popup::Categoria::Erro, alvo.nome,
                       L("Precisa sobrar pelo menos um administrador.", "At least one administrator must remain.",
                         "Debe quedar al menos un administrador."));
@@ -3410,6 +3426,7 @@ void apagarMinimizado() {
 
 Saida executar(int& conta, int direto) {
     g_conta = conta;
+    g_digitando = 0;
     g_sair = false;
     g_saida = Saida::Fechar;
     g_nTrilha = 0;

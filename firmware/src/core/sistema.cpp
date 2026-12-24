@@ -33,6 +33,7 @@ constexpr uint32_t RELATORIO_RAM_MS = 10000;
 
 uint32_t g_ultimoRelatorio = 0;
 bool g_apagada = false;
+uint32_t g_atividadeAoApagar = 0;  // uma tecla depois disso acende, mesmo numa volta demorada
 bool g_bloqueio = false;
 bool g_saida = false;            // outra tela foi pedida (ui/navegar)
 bool g_troca = false;            // o bloqueio no lugar terminou em "trocar de perfil"
@@ -81,11 +82,12 @@ void tick() {
     if (cfg.bloquearSeg && parado >= cfg.bloquearSeg * 1000UL) g_bloqueio = true;
     if (!g_apagada && cfg.apagarTelaSeg && parado >= cfg.apagarTelaSeg * 1000UL) {
         g_apagada = true;
+        g_atividadeAoApagar = teclado::ultimaAtividade();
         if (!cfg.bloquearSeg) g_bloqueio = true;  // "Bloquear após: ao apagar a tela"
         hal::brilho(0);
         Serial.println("[sistema] tela apagada");
         registro::evento("Tela apagada por falta de uso");
-    } else if (g_apagada && parado < 50) {
+    } else if (g_apagada && teclado::ultimaAtividade() != g_atividadeAoApagar) {
         // Alguma tecla: acende e engole essa tecla.
         teclado::ignorarAteSoltar();
         g_apagada = false;

@@ -28,6 +28,19 @@ uint32_t g_inicioConexao = 0;
 bool g_ntpPedido = false;
 bool g_horaAvisada = false;
 
+// Sem rede (caiu, não respondeu ou não havia nenhuma salva por perto): procura de novo sozinho,
+// de 30 s a 5 min, enquanto o Wi-Fi estiver ligado nas Configurações.
+constexpr uint32_t VOLTA_MIN_MS = 30000, VOLTA_MAX_MS = 5 * 60000;
+constexpr size_t VOLTA_RAM = 40 * 1024;  // com menos que isso livre, espera
+bool g_voltar = false;
+uint32_t g_voltarEm = 0, g_voltarPasso = VOLTA_MIN_MS;
+
+void agendarVolta() {
+    g_voltar = true;
+    g_voltarEm = millis() + g_voltarPasso;
+    g_voltarPasso = min(g_voltarPasso * 2, VOLTA_MAX_MS);
+}
+
 Preferences g_nvs;
 
 void coletarBusca(int n) {
@@ -82,6 +95,7 @@ void conectarNaMelhorSalva() {
     }
     g_nvs.end();
     Serial.println("[wifi] nenhuma rede salva ao alcance");
+    if (n) agendarVolta();
 }
 
 }  // namespace
@@ -134,6 +148,8 @@ int quantidadeRedes() { return g_nRedes; }
 const Rede& rede(int i) { return g_redes[i]; }
 
 void conectar(const char* ssid, const char* senha) {
+    g_voltar = false;
+    g_autoConectar = false;  // uma busca em andamento não troca a rede que a pessoa escolheu
     ligarRadio();
     WiFi.setAutoReconnect(true);
     WiFi.disconnect(false);
@@ -149,6 +165,8 @@ Estado estado() { return g_estado; }
 // reconexão automática da biblioteca.
 void desligar() {
     g_estado = Estado::Desligado;
+    g_voltar = false;
+    g_voltarPasso = VOLTA_MIN_MS;
     g_buscando = false;
     g_autoConectar = false;
     g_tentativasBusca = 0;
@@ -266,6 +284,8 @@ void atualizar() {
         wl_status_t st = WiFi.status();
         if (st == WL_CONNECTED) {
             g_estado = Estado::Conectado;
+            g_voltar = false;
+            g_voltarPasso = VOLTA_MIN_MS;
             Serial.printf("[wifi] conectado em \"%s\" (%s)\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
             memoria::imprimir("wifi ok");
         } else if (millis() - g_inicioConexao > TEMPO_CONEXAO_MS || st == WL_CONNECT_FAILED ||
@@ -273,12 +293,17 @@ void atualizar() {
             g_estado = Estado::Falhou;
             WiFi.disconnect(false);
             Serial.printf("[wifi] falhou (status %d)\n", (int)st);
+            agendarVolta();
         }
     } else if (g_estado == Estado::Conectado && WiFi.status() != WL_CONNECTED) {
         Serial.println("[wifi] conexao caiu; tentando de novo");
         g_estado = Estado::Conectando;
         g_inicioConexao = millis();
         WiFi.reconnect();
+    } else if (g_voltar && !g_buscando && g_estado != Estado::Conectado && (int32_t)(millis() - g_voltarEm) >= 0) {
+        if (!config::aparelho().wifiLigado) g_voltar = false;
+        else if (memoria::ler().livre < VOLTA_RAM) g_voltarEm = millis() + VOLTA_MIN_MS;
+        else { g_voltar = false; conectarSalvas(); }
     }
 
     // Hora pela internet (9.5), assim que conecta. Mantém o fuso (TZ) já aplicado.

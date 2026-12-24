@@ -20,7 +20,6 @@ bool prepararEstrutura() {
     int criadas = 0;
     for (const char* p : PASTAS) {
         if (!drives::montado(p)) continue;
-        fs::FS& fs = drives::de(p);
         if (!drives::existe(p)) {
             if (criarPastas(p)) {
                 criadas++;
@@ -31,6 +30,19 @@ bool prepararEstrutura() {
     }
     if (criadas) Serial.printf("[arquivos] %d pastas criadas\n", criadas);
     return hal::sdMontado();
+}
+
+bool trocar(fs::FS& fs, const char* novo, const char* destino, size_t bytes) {
+    File f = fs.open(novo, FILE_READ);
+    const bool inteiro = f && f.size() == bytes;
+    if (f) f.close();
+    if (!inteiro) { fs.remove(novo); return false; }
+    // No LittleFS o rename troca os dois de uma vez, e uma queda de energia deixa o antigo ou o
+    // novo, nunca nenhum. A FAT não substitui: precisa apagar antes.
+    if (&fs == &SD && SD.exists(destino)) SD.remove(destino);
+    if (fs.rename(novo, destino)) return true;
+    fs.remove(novo);
+    return false;
 }
 
 bool apagarRecursivo(const char* caminho) {

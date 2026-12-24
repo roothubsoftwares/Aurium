@@ -143,7 +143,17 @@ void quebrar(const char* msg, Linhas& L) {
             if (len >= (int)sizeof(tentativa)) len = sizeof(tentativa) - 1;
             memcpy(tentativa, ini, len);
             tentativa[len] = 0;
-            if (fimBom != ini && texto::largura(Fonte::R12, tentativa) > TXT_LARG) break;  // vai para a próxima
+            if (texto::largura(Fonte::R12, tentativa) > TXT_LARG) {
+                if (fimBom != ini) break;  // vai para a próxima
+                // Uma palavra só, mais larga que a linha (um endereço, um nome de arquivo): corta onde cabe.
+                int n = len;
+                do {
+                    do { n--; } while (n > 0 && ((uint8_t)tentativa[n] & 0xC0) == 0x80);
+                    tentativa[n] = 0;
+                } while (n > 1 && texto::largura(Fonte::R12, tentativa) > TXT_LARG);
+                fimBom = ini + (n > 0 ? n : 1);
+                break;
+            }
             fimBom = fimPalavra;
             if (*fimPalavra != ' ') break;  // fim do texto ou do parágrafo
             q = fimPalavra + 1;

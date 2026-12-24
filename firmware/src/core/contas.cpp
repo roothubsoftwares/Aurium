@@ -347,11 +347,12 @@ int criar(const char* nome, const char* senha, bool admin) {
 bool definirSenha(int i, const char* senha) {
     if (i < 0 || i >= g_n) return false;
     Registro& r = g_reg[i];
+    const Registro antes = r;
     r.c.temSenha = senha && *senha;
     if (r.c.temSenha) {
         esp_fill_random(r.salt, TAM_SALT);  // salt novo a cada senha nova
         r.iter = ITERACOES;
-        if (!calcularHash(senha, r.salt, r.iter, r.hash)) return false;
+        if (!calcularHash(senha, r.salt, r.iter, r.hash)) { r = antes; return false; }
     } else {
         memset(r.salt, 0, TAM_SALT);
         memset(r.hash, 0, TAM_HASH);
@@ -359,16 +360,18 @@ bool definirSenha(int i, const char* senha) {
     }
     r.falhas = 0;
     r.liberaEm = 0;
-    salvar();
+    if (!salvar()) { r = antes; return false; }  // senão a senha de antes voltaria no próximo boot
     Serial.printf("[contas] '%s': senha %s\n", r.c.id, r.c.temSenha ? "definida" : "removida");
     return true;
 }
 
 bool renomear(int i, const char* nome) {
     if (i < 0 || i >= g_n || !nome || !*nome) return false;
+    const Conta antes = g_reg[i].c;
     strlcpy(g_reg[i].c.nome, nome, sizeof(g_reg[i].c.nome));
-    salvar();
-    return true;
+    if (salvar()) return true;
+    g_reg[i].c = antes;
+    return false;
 }
 
 int administradores() {
@@ -380,9 +383,11 @@ int administradores() {
 bool definirAdmin(int i, bool admin) {
     if (i < 0 || i >= g_n) return false;
     if (!admin && g_reg[i].c.admin && administradores() <= 1) return false;
+    const bool antes = g_reg[i].c.admin;
     g_reg[i].c.admin = admin;
-    salvar();
-    return true;
+    if (salvar()) return true;
+    g_reg[i].c.admin = antes;
+    return false;
 }
 
 bool apagar(int i) {

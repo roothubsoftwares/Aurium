@@ -53,8 +53,7 @@ bool gravarJson(const char* caminho, const JsonDocument& doc) {
     if (!f) return false;
     serializeJsonPretty(doc, f);
     f.close();
-    if (drives::existe(caminho)) fs.remove(caminho);
-    return fs.rename(tmp, caminho);
+    return !doc.overflowed() && arquivos::trocar(fs, tmp.c_str(), caminho, measureJsonPretty(doc));
 }
 
 void caminhoConta(const char* id, char* out, size_t tam) {

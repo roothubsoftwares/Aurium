@@ -1190,22 +1190,29 @@ int ir_enviar(lua_State* l) {
 // API: json
 // ==========================================================================================
 
+// Fora das funções: se o Lua ficar sem memória no meio, ele sai com um longjmp, que pula os
+// destrutores. Assim o que sobrou é solto na próxima chamada ou ao fechar o app.
+JsonDocument g_json;
+String g_jsonTexto;
+
 int json_codificar(lua_State* l) {
-    JsonDocument doc;
-    if (lua_istable(l, 1)) paraJson(l, 1, doc.to<JsonVariant>(), 0);
-    else valorParaJson(l, 1, doc.to<JsonVariant>(), 0);
-    String s;
-    serializeJson(doc, s);
-    lua_pushlstring(l, s.c_str(), s.length());
+    g_json.clear();
+    g_jsonTexto = "";
+    if (lua_istable(l, 1)) paraJson(l, 1, g_json.to<JsonVariant>(), 0);
+    else valorParaJson(l, 1, g_json.to<JsonVariant>(), 0);
+    serializeJson(g_json, g_jsonTexto);
+    g_json.clear();
+    lua_pushlstring(l, g_jsonTexto.c_str(), g_jsonTexto.length());
+    g_jsonTexto = String();
     return 1;
 }
 
 int json_decodificar(lua_State* l) {
     size_t n;
     const char* s = luaL_checklstring(l, 1, &n);
-    JsonDocument doc;
-    if (deserializeJson(doc, s, n)) { lua_pushnil(l); return 1; }
-    deJson(l, doc.as<JsonVariantConst>());
+    if (deserializeJson(g_json, s, n)) { g_json.clear(); lua_pushnil(l); return 1; }
+    deJson(l, g_json.as<JsonVariantConst>());
+    g_json.clear();
     return 1;
 }
 
@@ -1274,6 +1281,19 @@ void montarAmbiente() {
     registrarModulo("json", JSON);
 }
 
+// deJson fora de uma função do app: sem memória, o erro do Lua derrubaria o sistema.
+int deJsonProtegido(lua_State* l) {
+    deJson(l, *(const JsonVariantConst*)lua_touserdata(l, 1));
+    return 1;
+}
+bool porJson(JsonVariantConst v) {  // na pilha: o valor, ou nada se falhou
+    lua_pushcfunction(L, deJsonProtegido);
+    lua_pushlightuserdata(L, &v);
+    if (lua_pcall(L, 1, 1, 0) == LUA_OK) return true;
+    lua_pop(L, 1);
+    return false;
+}
+
 // Textos do app: lang/<idioma>.json vira a tabela global L; sem o idioma, cai para o inglês.
 void carregarTextos() {
     char c[64];
@@ -1287,8 +1307,7 @@ void carregarTextos() {
     JsonDocument doc;
     DeserializationError erro = deserializeJson(doc, f);
     f.close();
-    if (erro) lua_newtable(L);
-    else deJson(L, doc.as<JsonVariantConst>());
+    if (erro || !porJson(doc.as<JsonVariantConst>())) lua_newtable(L);
     lua_setglobal(L, "L");
 }
 
@@ -1456,6 +1475,8 @@ void empurrarTecla(const teclado::Evento& ev) {
     lua_pushboolean(L, ev.repeticao); lua_setfield(L, -2, "repetida");
 }
 
+void apagarEstado();
+
 // Suspende: on_suspend() -> JSON em /usuarios/<conta>/tmp/<id>/state.json (seção 7).
 bool suspender() {
     char pasta[80], caminho[96];
@@ -1477,9 +1498,19 @@ bool suspender() {
     if (doc.isNull()) doc.to<JsonObject>();
     arquivos::criarPastas(pasta);
     File f = drives::de(caminho).open(caminho, FILE_WRITE);  // tmp/ fica no C:
-    if (!f) return false;
-    size_t n = serializeJson(doc, f);
-    f.close();
+    size_t n = f ? serializeJson(doc, f) : 0;
+    if (f) f.close();
+    f = n ? drives::de(caminho).open(caminho, FILE_READ) : File();
+    const bool gravou = f && f.size() == measureJson(doc) && !doc.overflowed();
+    if (f) f.close();
+    if (!gravou) {  // sem espaço no C:: um estado cortado faria o app voltar estragado
+        apagarEstado();
+        strlcpy(g_erro, idioma::atual() == idioma::Lingua::Pt   ? "Sem espaço na memória interna: o que estava aberto não foi guardado."
+                        : idioma::atual() == idioma::Lingua::Es ? "Sin espacio en la memoria interna: lo que estaba abierto no se guardó."
+                                                                : "No space in the internal storage: what was open was not kept.", sizeof(g_erro));
+        mostrarErro();
+        return false;
+    }
     tarefas::registrar(g_conta, g_id, resumo);
     registrar("suspenso (%u bytes de estado)", (unsigned)n);
     return true;
@@ -1908,9 +1939,9 @@ Saida executar(const char* id, int conta) {
             JsonDocument doc;
             bool ok = !deserializeJson(doc, f);
             f.close();
-            if (ok) deJson(L, doc.as<JsonVariantConst>());
-            else lua_newtable(L);
-            r = chamar("on_resume", 1);
+            if (!ok) lua_newtable(L);
+            else if (!porJson(doc.as<JsonVariantConst>())) r = Res::Memoria;
+            if (r == Res::Ok) r = chamar("on_resume", 1);
             if (r == Res::NaoExiste) r = chamar("on_start");
             registrar("retomado");
         } else {
@@ -1924,6 +1955,7 @@ Saida executar(const char* id, int conta) {
     }
 
     soltarLugar();
+    const uint32_t abriuEm = millis();
     Saida saida = Saida::Fechou;
     uint32_t ultimoTick = millis();
     const bool temTick = [] { lua_getglobal(L, "on_tick"); bool t = lua_isfunction(L, -1); lua_pop(L, 1); return t; }();
@@ -2007,6 +2039,8 @@ Saida executar(const char* id, int conta) {
         apagarEstado();
         telaAzul();
     } else if (r == Res::Erro) {
+        // Falhou logo ao voltar: o estado guardado pode ser a causa, e o app falharia sempre.
+        if (millis() - abriuEm < 5000) apagarEstado();
         mostrarErro();
         saida = Saida::Erro;
     }
@@ -2015,6 +2049,8 @@ Saida executar(const char* id, int conta) {
     esquecerPasta();
     lua_close(L);
     L = nullptr;
+    g_json.clear();
+    g_jsonTexto = String();
     delete g_faixa;
     g_faixa = nullptr;
     Serial.printf("[app:%s] pico de memoria: %u KB (sobra %u bytes nao devolvidos)\n", g_id,

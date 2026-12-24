@@ -46,21 +46,20 @@ bool copiarEntre(fs::FS& fo, const char* origem, fs::FS& fd, const char* destino
         return false;
     }
     uint8_t buf[512];
-    bool ok = true;
-    for (;;) {
-        const int n = o.read(buf, sizeof(buf));
-        if (n < 0) { ok = false; break; }
-        if (n == 0) break;
-        if (d.write(buf, n) != (size_t)n) { ok = false; break; }
+    const size_t total = o.size();
+    size_t feito = 0;
+    while (feito < total) {  // read() devolve 0 tanto no fim quanto num erro: quem diz o fim é o tamanho
+        const size_t n = o.read(buf, sizeof(buf));
+        if (!n || d.write(buf, n) != n) break;
+        feito += n;
     }
     o.close();
     d.close();
-    if (!ok) {
+    if (feito != total) {
         fd.remove(parte);
         return false;
     }
-    if (existe(destino)) fd.remove(destino);
-    return fd.rename(parte, destino);
+    return arquivos::trocar(fd, parte, destino, total);
 }
 
 // Copia uma pasta do cartão para o C:, só os arquivos que ainda não existem no C:.

@@ -197,7 +197,7 @@ bool executar(char* linha, Print& out, Origem origem) {
         else { const auto e = memoria::ler(); out.printf("livre %.1f KB, maior bloco %.1f KB, menor marca %.1f KB\n", e.livre / 1024.0f, e.maiorBloco / 1024.0f, e.menorMarca / 1024.0f); }
     } else if (!strcmp(linha, "uptime")) {
         uint32_t s = millis() / 1000;
-        out.printf("ligado ha %luh %02lum %02lus\n", s / 3600, (s / 60) % 60, s % 60);
+        out.printf("ligado ha %luh %02lum %02lus\n", (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
     } else if (!strcmp(linha, "df")) {
         if (!hal::sdMontado()) out.println("sd: nao montado");
         else out.printf("sd: %.2f GB usados de %.2f GB\n", SD.usedBytes() / 1e9, SD.totalBytes() / 1e9);
