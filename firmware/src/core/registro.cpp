@@ -412,4 +412,35 @@ int listar(Print& saida, int n) {
     });
 }
 
+int listarPartes(Parte* out, int max) {
+    if (!drives::cMontado()) return 0;
+    soltarTeclas();
+    gravar();
+    int menor, maior, k = 0;
+    if (!partes(menor, maior)) return 0;
+    if (menor < maior - max + 1) menor = maior - max + 1;
+    for (int n = menor; n <= maior && k < max; n++) {
+        char c[32];
+        caminho(n, c, sizeof(c));
+        if (!drives::existeEm(drives::c(), c)) continue;
+        File f = drives::c().open(c, FILE_READ);
+        if (!f) continue;
+        out[k++] = {n, (uint32_t)f.size()};
+        f.close();
+    }
+    return k;
+}
+
+size_t ler(int parte, uint32_t pos, uint8_t* out, size_t tam) {
+    if (!drives::cMontado() || parte < 0) return 0;
+    char c[32];
+    caminho(parte, c, sizeof(c));
+    if (!drives::existeEm(drives::c(), c)) return 0;
+    File f = drives::c().open(c, FILE_READ);
+    if (!f) return 0;
+    const size_t n = pos < f.size() && f.seek(pos) ? f.read(out, tam) : 0;
+    f.close();
+    return n;
+}
+
 }  // namespace registro

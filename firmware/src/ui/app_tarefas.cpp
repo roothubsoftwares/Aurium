@@ -128,7 +128,7 @@ void numero(const Tela& v) {
     const int w = texto::largura(Fonte::M26, b);
     texto::faixa(f, Fonte::M26, b, X, 15, w, 31, janela::corTexto());
     const int x = X + w, desce = 11 - (texto::altura(estilo::leitura()) - texto::altura(Fonte::R12));
-    texto::faixa(f, estilo::leitura(), L("KB livres", "KB free", "KB libres"), x + 5, 15, 154 - x, 31, janela::corTexto(),
+    texto::faixa(f, estilo::leitura(), L("KB livres", "KB free", "KB libres"), x + 5, 15, tarefas_paginas::antesDasAbas() - 5 - x, 31, janela::corTexto(),
                  texto::Alinha::Esquerda, -1, desce);
     hal::tela().fillRect(x, 15, 5, 31, janela::corFundo());
 }
@@ -323,18 +323,21 @@ struct Mapa : tarefas_paginas::Pagina {
 
 // --- As abas ----------------------------------------------------------------------------------
 
-enum class Aba : uint8_t { Tarefas, Desempenho, AoLigar, Dispositivos };
+enum class Aba : uint8_t { Tarefas, Desempenho, AoLigar, Dispositivos, Erros };
 
 void desenharAbas(const Aba* abas, int n, int atual, bool foco) {
     auto& t = hal::tela();
     const uint16_t fd = janela::corFundo();
-    t.fillRect(160, 15, 80, 20, fd);
+    const int x0 = tarefas_paginas::antesDasAbas() + 1;
+    t.fillRect(x0, 15, 240 - x0, 20, fd);
     for (int i = 0; i < n; i++) {
         const int x = 163 + 18 * (4 - n + i);
         const uint16_t c = i == atual ? seletor::cor() : janela::corValor();
         if (abas[i] == Aba::Desempenho) {
             static constexpr int H[] = {4, 7, 5, 11};
             for (int k = 0; k < 4; k++) t.fillRect(x + 1 + 3 * k, 29 - H[k], 2, H[k], c);
+        } else if (abas[i] == Aba::Erros) {
+            icone_alfa::mascara(dv_alerta, 14, 14, x, 16, c, fd);
         } else {
             icone_alfa::mascara(abas[i] == Aba::Tarefas ? tg_tarefas : abas[i] == Aba::AoLigar ? tg_ligar : tg_disp, 13, 13, x, 17, c, fd);
         }
@@ -358,11 +361,11 @@ Saida executar(int conta) {
     const String guardada = janela::retomar("tarefas");  // a página em que estava
     barra::definirJanela(true);
 
-    // "Ao ligar" só existe para o administrador, com o modo desenvolvedor ligado.
-    Aba abas[4];
+    // "Ao ligar" e "Erros" só existem para o administrador, com o modo desenvolvedor ligado.
+    Aba abas[5];
     int n = 0, atual = 0;
-    for (Aba a : {Aba::Tarefas, Aba::Desempenho, Aba::AoLigar, Aba::Dispositivos})
-        if (a != Aba::AoLigar || inicio::vale()) {
+    for (Aba a : {Aba::Tarefas, Aba::Desempenho, Aba::AoLigar, Aba::Dispositivos, Aba::Erros})
+        if ((a != Aba::AoLigar && a != Aba::Erros) || inicio::vale()) {
             if ((int)a == guardada.toInt()) atual = n;
             abas[n++] = a;
         }
@@ -381,6 +384,7 @@ Saida executar(int conta) {
             case Aba::Desempenho: p = tarefas_paginas::desempenho(); break;
             case Aba::AoLigar: p = tarefas_paginas::aoLigar(); break;
             case Aba::Dispositivos: p = tarefas_paginas::dispositivos(); break;
+            case Aba::Erros: p = tarefas_paginas::erros(); break;
         }
         desenhar();
         if (nasAbas) p->foco(false);

@@ -14,6 +14,7 @@
 #include "rom/crc.h"
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
+#include "../ui/ponteiro.h"
 #include "config.h"
 #include "memoria.h"
 #include "rede.h"
@@ -436,6 +437,15 @@ bool mandarJson(JsonDocument& d) {
 }
 
 // --- Conexão -----------------------------------------------------------------------------
+bool g_mouse = false;  // o mouse do PC está por cima da tela
+
+// O PC saiu: solta as teclas e o mouse dele.
+void soltarControle() {
+    teclado::soltarRemotas();
+    if (g_mouse) ponteiro::largar();
+    g_mouse = false;
+}
+
 void soltarCaptura() {
     if (g_buf) { free(g_buf); g_buf = nullptr; }
     g_mensagemAberta = false;
@@ -444,7 +454,7 @@ void soltarCaptura() {
 }
 
 void fecharConexao(const char* motivo) {
-    teclado::soltarRemotas();
+    soltarControle();
     soltarCaptura();
     if (g_tls) {
         g_tls->stop();
@@ -787,7 +797,7 @@ void tratarTexto(const char* s) {
         else comecarAceita();
     } else if (!strcmp(t, "fim")) {
         Serial.printf("[remote] sessao encerrada (%s)\n", (const char*)(d["motivo"] | ""));
-        teclado::soltarRemotas();
+        soltarControle();
         if (g_estado == Estado::Pedindo) strlcpy(g_resultado, "recusado", sizeof(g_resultado));
         soltarCaptura();
         g_comId[0] = 0;
@@ -831,6 +841,11 @@ void tratarBinario(const uint8_t* p, size_t n) {
     for (size_t i = 0; i < n;) {
         if (p[i] == 'K' && i + 4 <= n) { teclado::remota(p[i + 1], p[i + 2], p[i + 3] != 0); i += 4; }
         else if (p[i] == 'R') { teclado::soltarRemotas(); i++; }
+        else if (p[i] == 'U' && i + 5 <= n) {  // o mouse do PC por cima da tela
+            if (p[i + 1] > 239 || p[i + 2] > 134) { if (g_mouse) ponteiro::largar(); g_mouse = false; }
+            else { g_mouse = true; ponteiro::apontar(p[i + 1], p[i + 2], (int8_t)p[i + 4], p[i + 3]); }
+            i += 5;
+        }
         else if (p[i] == 'X') {  // o PC perdeu um pedaço: manda a tela inteira de novo
             for (int j = 0; j < MAX_FAIXAS; j++) g_crcValido[j] = false;
             g_mandarInfo = true;
@@ -1045,7 +1060,7 @@ void abrirLocal() {
 void encerrarLocal(const char* motivo) {
     if (g_link == Link::Servidor) return;
     if (g_fase == Fase::Sessao) mandarTexto("{\"t\":\"fim\"}");
-    teclado::soltarRemotas();
+    soltarControle();
     soltarCaptura();
     const bool eraCentral = g_central;
     g_central = false;
@@ -1212,11 +1227,6 @@ bool temSeguro() { return temChave(); }
 
 namespace {
 
-bool ocupado() {
-    return g_estado == Estado::Pedido || g_estado == Estado::EmSessao || g_estado == Estado::Pedindo ||
-           g_estado == Estado::Vendo || g_estado == Estado::Conferindo;
-}
-
 void atualizarLocal() {
     const bool wifiOk = wifi::estado() == wifi::Estado::Conectado;
     const bool ouvir = wifiOk && temChave() && !g_parado;
@@ -1267,6 +1277,11 @@ void atualizarLocal() {
 
 // ==========================================================================================
 
+bool ocupado() {
+    return g_estado == Estado::Pedido || g_estado == Estado::EmSessao || g_estado == Estado::Pedindo ||
+           g_estado == Estado::Vendo || g_estado == Estado::Conferindo;
+}
+
 void ligar(bool sim) {
     if (sim) g_parado = false;
     if (sim == g_ligado) return;
@@ -1306,10 +1321,8 @@ void soltarParada(uint32_t ms) {
 
 Segurar::Segurar(bool sim) { if (sim) ligar(); }
 void Segurar::ligar() {
-    if (m_sim) return;
-    m_sim = true;
-    g_segurando++;
-    soltarParada();
+    if (!m_sim) { m_sim = true; g_segurando++; }
+    soltarParada();  // de novo, mesmo já segurando: antes podia haver uma sessão, que não é solta
 }
 Segurar::~Segurar() { if (m_sim) g_segurando--; }
 
@@ -1358,6 +1371,12 @@ void encerrarSessao() {
     }
     if (g_estado != Estado::EmSessao && g_estado != Estado::Vendo) return;
     mandarTexto("{\"t\":\"fim\"}");
+}
+
+void encerrarEsperando() {
+    encerrarSessao();
+    for (const uint32_t t0 = millis(); ocupado() && millis() - t0 < 1500;) { atualizar(); delay(10); }
+    if (ocupado()) falhar("encerrado no aparelho");  // o servidor não respondeu
 }
 
 bool pedir(const char* id9, bool soEntrada) {

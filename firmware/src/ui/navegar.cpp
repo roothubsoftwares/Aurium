@@ -197,8 +197,11 @@ Filtro atalho(const Evento& ev) {
             if (escrevendo && !ev.fn) return Filtro::Engolir;
             pedir(Destino::Area);
             return Filtro::Parar;
-        case ',': case '<':
-            return escrevendo ? Filtro::Engolir : pedirApp("tarefas");
+        case 'q':  // fecha o que está na tela, como o X da barra; na área de trabalho não faz nada
+            if (!barra::emJanela()) return Filtro::Engolir;
+            pedir(Destino::Area);
+            g_pedido.fechar = true;
+            return Filtro::Parar;
         case 's': return pedirApp("configuracoes");
         case 't': return pedirApp("terminal");
         case 'v': return pedirItem(configuracoes::ITEM_VOLUME);

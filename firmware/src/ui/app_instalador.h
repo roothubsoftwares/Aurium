@@ -13,7 +13,7 @@ enum class Saida { Fechar, Minimizar, Bloquear };
 // O app: a lista dos .aup de /instalar/ do cartão.
 Saida executar();
 
-// Abre um pacote (pelo Arquivos ou pelo Terminal). Desenha por cima da tela; quem chamou
+// Abre um pacote (pelo Arquivos, pelo Terminal ou, com daLoja, pela Loja, que só aceita assinados). Desenha por cima da tela; quem chamou
 // redesenha depois. true = instalou.
 struct Combinado {  // o que a pessoa já aceitou na Loja: instala sem perguntar de novo
     const char* id;
@@ -21,7 +21,7 @@ struct Combinado {  // o que a pessoa já aceitou na Loja: instala sem perguntar
     uint8_t permissoes;
     bool noC;
 };
-bool abrir(fs::FS& fs, const char* arquivo, const Combinado* c = nullptr);
+bool abrir(fs::FS& fs, const char* arquivo, const Combinado* c = nullptr, bool daLoja = false);
 
 // "Onde você quer instalar?": C: ou D:, com o espaço livre e as permissões do app. Falso se
 // a pessoa desistiu.

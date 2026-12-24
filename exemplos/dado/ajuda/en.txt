@@ -8,6 +8,6 @@ The score
 Total is the sum of the last roll. Rolls counts how many times you have rolled since installing the app; it is kept even after turning the device off.
 
 Tip
-Opt + H keeps the table as it is. When you come back, the same dice show up again.
+Opt + . keeps the table as it is. When you come back, the same dice show up again.
 
 This is an Aurium OS example app, made to show the API: drawing, keys, animation, texts in 3 languages, app files and suspension.

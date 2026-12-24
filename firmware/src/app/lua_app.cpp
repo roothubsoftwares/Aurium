@@ -31,6 +31,7 @@ extern "C" {
 #include "../core/ir.h"
 #include "../core/m5remote.h"
 #include "../core/memoria.h"
+#include "../core/registro.h"
 #include "../core/relogio.h"
 #include "../core/sistema.h"
 #include "../hal/hal.h"
@@ -1382,6 +1383,8 @@ void telaInicial() {
 
 // Tela azul (seção 6): o app passou do limite. O aparelho fica nela até religar pela chave.
 [[noreturn]] void telaAzul() {
+    // Antes de soltar a memória do app, para a RAM livre do registro ser a do erro.
+    registro::evento("Memória cheia: %s, maior bloco %u KB", g_nome, (unsigned)(memoria::ler().maiorBloco / 1024));
     char m[64];
     // Longe do limite: quem ficou sem memória foi o aparelho, e não o app.
     if (g_pico + 8 * 1024 < g_limite)
@@ -1399,6 +1402,7 @@ void telaInicial() {
 
 void mostrarErro() {
     registrar("erro: %s", g_erro);
+    registro::evento("Erro no app: %s, %s", g_nome, g_erro);
     hal::tela().clearClipRect();
     popup::mostrar(popup::Categoria::Erro, g_nome, g_erro);
 }
@@ -1738,6 +1742,7 @@ Saida executarPython(char* codigo, size_t n) {
         telaAzul();
     } else if (g_pyFim == FIM_ERRO) {
         resumirErro();
+        registro::evento("Erro no app: %s, %s", g_nome, g_erro);
         popup::mostrar(popup::Categoria::Erro, g_nome, g_erro);
         saida = Saida::Erro;
     }
@@ -1845,6 +1850,26 @@ Saida executar(const char* id, int conta) {
     if (bluetooth::ligado() && (memoria::ler().livre < (size_t)(memoriaDoApp(id) + 60) * 1024 || memoria::ler().maiorBloco < 50 * 1024)) {
         bluetooth::pausar(true);
         memoria::imprimir("sem o bt");
+    }
+    // Com alguém acessando o aparelho, a ligação do Aurium Remote não sai sozinha, e um jogo ficava
+    // sem RAM no meio (tela azul no Fórmula GT, 2026-12-24). Os 45 KB: a tela do jogo e o piso.
+    if (m5remote::ocupado() && (memoria::ler().livre < (size_t)(memoriaDoApp(id) + 45) * 1024 || memoria::ler().maiorBloco < 32 * 1024)) {
+        if (popup::mostrar(popup::Categoria::Decisao, g_nome,
+                           janela::L("Não há memória para este app junto com o acesso remoto. Encerrar o acesso e abrir o app?",
+                                     "There is not enough memory for this app during remote access. End the access and open the app?",
+                                     "No hay memoria para esta app durante el acceso remoto. ¿Terminar el acceso y abrir la app?")) != popup::Escolha::Sim)
+            return Saida::Fechou;
+        m5remote::encerrarEsperando();
+        semRemote.ligar();
+        memoria::imprimir("sem o acesso remoto");
+        if (memoria::ler().livre < (size_t)(memoriaDoApp(id) + 20) * 1024) {  // melhor um aviso que a tela azul
+            registro::evento("Sem memória para abrir: %s, maior bloco %u KB", g_nome, (unsigned)(memoria::ler().maiorBloco / 1024));
+            popup::mostrar(popup::Categoria::Erro, g_nome,
+                           janela::L("Ainda falta memória para abrir este app. Reinicie o aparelho e tente de novo.",
+                                     "There is still not enough memory to open this app. Restart the device and try again.",
+                                     "Aún falta memoria para abrir esta app. Reinicia el equipo e inténtalo de nuevo."));
+            return Saida::Fechou;
+        }
     }
 
     // Apps não assinados só rodam no modo desenvolvedor (12.1 e 12.3).

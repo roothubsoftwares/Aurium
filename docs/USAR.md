@@ -25,6 +25,7 @@ O Cardputer não tem mouse nem tela de toque: tudo se faz pelo teclado. Com cinc
 | **Alt + Tab** | troca de app |
 | **Opt + Tab** | mostra os apps abertos |
 | **Opt + .** | minimiza o app (numa caixa de texto, com o Fn) |
+| **Opt + Q** | fecha o app que está na tela (o que não foi salvo se perde) |
 | **Opt + I** | ajuda da tela ou do app |
 | **Opt + S** | Configurações |
 | **Opt + W**, **Opt + B**, **Opt + V** | Wi-Fi, Bluetooth, volume |

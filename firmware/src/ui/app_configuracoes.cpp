@@ -1596,6 +1596,32 @@ void itemCores(const char* tit) {
     }
 }
 
+// 9.9: quando a tela apaga e bloqueia (saiu de "Tela e bloqueio" em 2026-12-24).
+struct OpcaoTempo { uint16_t seg; const char* nome[3]; };
+const OpcaoTempo APAGAR[] = {
+    {60, {"1 min", "1 min", "1 min"}}, {180, {"3 min", "3 min", "3 min"}},
+    {300, {"5 min", "5 min", "5 min"}}, {0, {"Nunca", "Never", "Nunca"}},
+};
+const OpcaoTempo BLOQUEAR[] = {
+    {0, {"Ao apagar a tela", "When the screen turns off", "Al apagar la pantalla"}},
+    {30, {"30 s", "30 s", "30 s"}}, {60, {"1 min", "1 min", "1 min"}}, {120, {"2 min", "2 min", "2 min"}},
+    {180, {"3 min", "3 min", "3 min"}}, {300, {"5 min", "5 min", "5 min"}},
+};
+
+template <size_t N>
+int indiceTempo(const OpcaoTempo (&ops)[N], uint16_t seg) {
+    for (size_t i = 0; i < N; i++) if (ops[i].seg == seg) return i;
+    return 0;
+}
+
+template <size_t N>
+void escolherTempo(const char* tit, const OpcaoTempo (&ops)[N], uint16_t& seg) {
+    novaLista();
+    for (auto& o : ops) add(o.nome[idioma::indice()]);
+    int e = escolha(tit, indiceTempo(ops, seg));
+    if (e >= 0) seg = ops[e].seg;
+}
+
 void itemPersonalizar(const char* tit) {
     Rolagem r;
     config::Aparelho& a = config::aparelho();
@@ -1604,12 +1630,17 @@ void itemPersonalizar(const char* tit) {
         const char* cores = L("Cores", "Colors", "Colores");
         const char* brilho = L("Brilho", "Brightness", "Brillo");
         const char* bloq = L("Tela de bloqueio", "Lock screen", "Pantalla de bloqueo");
+        const char* apagar = L("Apagar a tela", "Turn off screen", "Apagar la pantalla");
+        const char* bloquear = L("Bloquear após", "Lock after", "Bloquear tras");
         const char* dev = L("Modo desenvolvedor", "Developer mode", "Modo desarrollador");
+        const int lng = idioma::indice();
         novaLista();
         add(fundoT).icone = ps_imagem;
         add(cores).icone = ps_cores;
         add(brilho).icone = ps_brilho;
         add(bloq).icone = ps_bloqueio;
+        add(apagar, APAGAR[indiceTempo(APAGAR, a.apagarTelaSeg)].nome[lng]).icone = cf_tela;
+        add(bloquear, BLOQUEAR[indiceTempo(BLOQUEAR, a.bloquearSeg)].nome[lng]).icone = ps_bloqueio;
         if (eu().admin) add(dev, "", a.modoDesenvolvedor).icone = ps_dev;  // só administrador (9.13)
         int e = lista(tit, r);
         if (e < 0) return;
@@ -1618,7 +1649,9 @@ void itemPersonalizar(const char* tit) {
             case 1: itemCores(cores); break;
             case 2: barraValor(brilho, a.brilho, 10, [](uint8_t v) { sistema::definirBrilho(v * 255 / 100); }, ps_brilho); break;
             case 3: telaFundo(bloq, true); break;
-            case 4: alternarDesenvolvedor(); break;
+            case 4: escolherTempo(apagar, APAGAR, a.apagarTelaSeg); config::salvar(); break;
+            case 5: escolherTempo(bloquear, BLOQUEAR, a.bloquearSeg); config::salvar(); break;
+            case 6: alternarDesenvolvedor(); break;
         }
         if (g_sair) return;
     }
@@ -2709,62 +2742,6 @@ void itemSom(const char* tit) {
 }
 
 // ==========================================================================================
-// 9.9 Tela e bloqueio
-// ==========================================================================================
-
-struct OpcaoTempo { uint16_t seg; const char* nome[3]; };
-const OpcaoTempo APAGAR[] = {
-    {60, {"1 min", "1 min", "1 min"}}, {180, {"3 min", "3 min", "3 min"}},
-    {300, {"5 min", "5 min", "5 min"}}, {0, {"Nunca", "Never", "Nunca"}},
-};
-const OpcaoTempo BLOQUEAR[] = {
-    {0, {"Ao apagar a tela", "When the screen turns off", "Al apagar la pantalla"}},
-    {30, {"30 s", "30 s", "30 s"}}, {60, {"1 min", "1 min", "1 min"}}, {120, {"2 min", "2 min", "2 min"}},
-    {180, {"3 min", "3 min", "3 min"}}, {300, {"5 min", "5 min", "5 min"}},
-};
-
-template <size_t N>
-int indiceTempo(const OpcaoTempo (&ops)[N], uint16_t seg) {
-    for (size_t i = 0; i < N; i++) if (ops[i].seg == seg) return i;
-    return 0;
-}
-
-template <size_t N>
-void escolherTempo(const char* tit, const OpcaoTempo (&ops)[N], uint16_t& seg) {
-    novaLista();
-    for (auto& o : ops) add(o.nome[idioma::indice()]);
-    int e = escolha(tit, indiceTempo(ops, seg));
-    if (e >= 0) seg = ops[e].seg;
-}
-
-void itemTela(const char* tit) {
-    Rolagem r;
-    config::Aparelho& a = config::aparelho();
-    for (;;) {
-        const int lng = idioma::indice();
-        const char* brilho = L("Brilho", "Brightness", "Brillo");
-        const char* apagar = L("Apagar a tela", "Turn off screen", "Apagar la pantalla");
-        const char* bloquear = eu().temSenha ? L("Bloquear com senha após", "Lock with password after", "Bloquear con contraseña tras")
-                                             : L("Bloquear após", "Lock after", "Bloquear tras");
-        char pct[8];
-        snprintf(pct, sizeof(pct), "%d%%", a.brilho);
-        novaLista();
-        add(brilho, pct);
-        add(apagar, APAGAR[indiceTempo(APAGAR, a.apagarTelaSeg)].nome[lng]);
-        add(bloquear, BLOQUEAR[indiceTempo(BLOQUEAR, a.bloquearSeg)].nome[lng]);
-        int iSenha = linhasSenha();
-        int e = lista(tit, r);
-        if (e < 0) return;
-        if (e == 0) barraValor(brilho, a.brilho, 10, [](uint8_t v) { sistema::definirBrilho(v * 255 / 100); }, ps_brilho);
-        else if (e == 1) escolherTempo(apagar, APAGAR, a.apagarTelaSeg);
-        else if (e == 2) escolherTempo(bloquear, BLOQUEAR, a.bloquearSeg);
-        else acaoSenha(e - iSenha);
-        config::salvar();
-        if (g_sair) return;
-    }
-}
-
-// ==========================================================================================
 // 9.10 Armazenamento
 // ==========================================================================================
 
@@ -2818,15 +2795,17 @@ void itemArmazenamento(const char* tit) {
         cats[4] = {L("Livre", "Free", "Libre"), livre, escuro() ? cor::ESCURO.trilho : cor::BRANCO};
     };
     calcular();
-    const char* ops[2] = {L("Gerenciador de tarefas", "Task manager", "Administrador de tareas"),
+    enum { OP_APPS, OP_TAREFAS, OP_USB, N_OPS };
+    const char* ops[N_OPS] = {L("Apps", "Apps", "Apps"),
+                          L("Gerenciador de tarefas", "Task manager", "Administrador de tareas"),
                           L("Armazenamento USB", "USB storage", "Almacenamiento USB")};
-    constexpr int TOPO_OP[2] = {101, 117};
-    atalho::Marca marcas[2];
-    atalho::escolher(ops, 2, marcas);
+    constexpr int TOPO_OP[N_OPS] = {87, 103, 119};
+    atalho::Marca marcas[N_OPS];
+    atalho::escolher(ops, N_OPS, marcas);
     int foco = 0;
 
     auto marcador = [&] {
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < N_OPS; i++) {
             int t = TOPO_OP[i];
             hal::tela().fillRect(0, t, 240, linha::PASSO, corFundo());
             linha::desenhar(nullptr, ops[i], 0, t, i == foco, corTexto(), corFundo(), marcas[i].pos);
@@ -2836,20 +2815,20 @@ void itemArmazenamento(const char* tit) {
         limparTela();
         titulo(tit);
         auto& t = hal::tela();
-        // Barra de 200x12 dividida por categoria, proporcional ao espaço.
+        // Barra de 200x8 dividida por categoria, proporcional ao espaço.
         int x = 20;
         for (int i = 0; i < 5; i++) {
             int w = total ? (int)(200.0 * cats[i].b / total + 0.5) : 0;
             if (i == 4) w = 220 - x;  // o resto (arredondamentos) fica no Livre
-            if (w > 0) t.fillRect(x, 44, w, 12, cats[i].cor);
+            if (w > 0) t.fillRect(x, 35, w, 8, cats[i].cor);
             x += w;
         }
-        t.drawRect(19, 43, 202, 14, corValor());
+        t.drawRect(19, 34, 202, 10, corValor());
         // Legenda em duas colunas.
         const Fundo fd = fundoTela();
         char tam[16], linha[48];
         for (int i = 0; i < 4; i++) {
-            int lx = i % 2 ? 142 : 20, ly = i < 2 ? 58 : 72;
+            int lx = i % 2 ? 142 : 20, ly = i < 2 ? 45 : 59;
             t.fillRect(lx, ly + 3, 8, 8, cats[i].cor);
             formatarBytes(cats[i].b, tam, sizeof(tam));
             snprintf(linha, sizeof(linha), "%s %s", cats[i].nome, tam);
@@ -2864,9 +2843,9 @@ void itemArmazenamento(const char* tit) {
         else
             snprintf(linha, sizeof(linha), L("%s livre: %s de %s", "%s free: %s of %s", "%s libre: %s de %s"),
                      disco ? "sd" : "int", l1, l2);
-        texto::desenhar(fd, Fonte::R12, linha, 20, 86, corValor());
+        texto::desenhar(fd, Fonte::R12, linha, 20, 73, corValor());
         // ◀ ▶ à direita da linha: há outro disco para ver.
-        texto::desenhar(fd, Fonte::R12, disco ? "< int" : "sd >", 196, 86, corValor());
+        texto::desenhar(fd, Fonte::R12, disco ? "< int" : "sd >", 196, 73, corValor());
         marcador();
     };
     desenhar();
@@ -2882,18 +2861,22 @@ void itemArmazenamento(const char* tit) {
             continue;
         }
         if (voltar(ev)) return;
-        const int letra = porLetra(marcas, 2, ev);
+        const int letra = porLetra(marcas, N_OPS, ev);
         if (letra >= 0) foco = letra;
-        const bool sobe = (ev.tecla == Tecla::Cima && foco == 0) || (ev.tecla == Tecla::Tab && foco == 1);
+        const bool sobe = (ev.tecla == Tecla::Cima && foco == 0) || (ev.tecla == Tecla::Tab && foco == N_OPS - 1);
         if (sobe) { voltarPara = foco; foco = -1; marcador(); janelaEntrar(jz); continue; }
-        if (ev.tecla == Tecla::Cima) { foco = 0; marcador(); }
-        else if (ev.tecla == Tecla::Baixo || ev.tecla == Tecla::Tab) { foco = 1; marcador(); }
+        if (ev.tecla == Tecla::Cima) { foco--; marcador(); }
+        else if (ev.tecla == Tecla::Baixo || ev.tecla == Tecla::Tab) { if (foco < N_OPS - 1) foco++; marcador(); }
         else if ((ev.tecla == Tecla::Esquerda && disco == 1) || (ev.tecla == Tecla::Direita && disco == 0)) {
             disco = 1 - disco;
             calcular();
             desenhar();
         } else if (ev.tecla == Tecla::Enter) {
-            if (foco == 1) {
+            if (foco == OP_APPS) {
+                itemAplicativos(ops[OP_APPS]);
+                if (g_sair) return;
+                calcular();  // um app pode ter saído ou mudado de disco
+            } else if (foco == OP_USB) {
                 // O bloqueio espera o cartão voltar (a tela de baixo é guardada nele).
                 sistema::pausarBloqueioNoLugar(true);
                 usb_pendrive::executar();
@@ -3351,7 +3334,7 @@ void itemUsuarios(const char* tit) {
 // Menu principal
 // ==========================================================================================
 
-enum Item { BT, WIFI, PERS, BATERIA, APPS, DATA, IDIOMA, ACESS, SOM, TELA, ENTRADAS, ARMAZ, UPDATE, SISTEMA, USUARIOS, N_ITENS };
+enum Item { BT, WIFI, PERS, BATERIA, APPS, DATA, IDIOMA, ACESS, SOM, ENTRADAS, ARMAZ, UPDATE, SISTEMA, USUARIOS, N_ITENS };
 
 const char* nomeItem(int i) {
     switch (i) {
@@ -3364,7 +3347,6 @@ const char* nomeItem(int i) {
         case IDIOMA: return L("Região e idioma", "Region and language", "Región e idioma");
         case ACESS: return L("Acessibilidade", "Accessibility", "Accesibilidad");
         case SOM: return L("Volume", "Volume", "Volumen");
-        case TELA: return L("Tela e bloqueio", "Display and lock", "Pantalla y bloqueo");
         case ENTRADAS: return L("Teclado e mouse", "Keyboard and mouse", "Teclado y ratón");
         case ARMAZ: return L("Armazenamento", "Storage", "Almacenamiento");
         case UPDATE: return "Aurium Update";
@@ -3375,14 +3357,14 @@ const char* nomeItem(int i) {
 
 const uint8_t* iconeItem(int i) {
     static const uint8_t* const ICONES[N_ITENS] = {cf_bluetooth, cf_wifi, cf_personalizar, cf_bateria, cf_apps, cf_data,
-                                                    cf_idioma, cf_acess, cf_som, cf_tela, cf_entradas, cf_armaz,
+                                                    cf_idioma, cf_acess, cf_som, cf_entradas, cf_armaz,
                                                     cf_update, cf_sistema, cf_usuarios};
     return i >= 0 && i < N_ITENS ? ICONES[i] : nullptr;
 }
 
 }  // namespace
 
-static_assert(WIFI == ITEM_WIFI && SOM == ITEM_VOLUME && TELA == ITEM_TELA && UPDATE == ITEM_UPDATE && BT == ITEM_BLUETOOTH, "itens de abertura direta");
+static_assert(WIFI == ITEM_WIFI && SOM == ITEM_VOLUME && UPDATE == ITEM_UPDATE && BT == ITEM_BLUETOOTH, "itens de abertura direta");
 
 // Minimizar (seção 7): /usuarios/<conta>/tmp/configuracoes/state.json guarda o item em que
 // a janela estava (-1: o menu principal). Os abertos só listam apps com esse arquivo.
@@ -3462,7 +3444,6 @@ Saida executar(int& conta, int direto) {
             case IDIOMA: itemIdioma(); break;
             case ACESS: itemAcessibilidade(tit); break;
             case SOM: itemSom(tit); break;
-            case TELA: itemTela(tit); break;
             case ENTRADAS: itemEntradas(tit); break;
             case ARMAZ: itemArmazenamento(tit); break;
             case UPDATE: itemUpdate(tit); break;

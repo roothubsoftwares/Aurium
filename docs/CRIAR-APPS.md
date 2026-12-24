@@ -154,6 +154,6 @@ O recurso mais disputado é a memória: são 512 KB, sem expansão, e não há c
 
 ## Compartilhar o seu app
 
-- **Com alguém:** gere um pacote `.aup` com a [ferramenta da Aurium Store](https://github.com/roothubsoftwares/AuriumStore#criar-um-pacote). A pessoa copia o arquivo para a pasta `instalar` do cartão. Sem a assinatura da loja, ela precisa ligar o modo desenvolvedor.
+- **Com alguém:** gere um pacote `.aup` com a [ferramenta da Aurium Store](https://github.com/roothubsoftwares/AuriumStore#criar-um-pacote). A pessoa copia o arquivo para a pasta `instalar` do cartão. Sem a assinatura da loja, o Instalador pergunta se ela quer ligar o modo desenvolvedor e continua (só numa conta de administrador).
 - **Na loja:** apps de outras pessoas [ainda não estão abertos](https://github.com/roothubsoftwares/AuriumStore/blob/main/terceiros/README.md).
 - **Licença:** um app só em Lua pode ter a licença que você quiser ([exceção](licenca/EXCECAO-APPS.md)).

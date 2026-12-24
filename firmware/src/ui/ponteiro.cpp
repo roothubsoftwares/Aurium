@@ -325,6 +325,29 @@ void clicar(bool direito) {
     if (a->que == Que::Valor) g_ida.querido = constrain((g_x - a->x) * 100 / max(1, a->w - 1), 0, 100);
 }
 
+// O que o mouse fez, com a seta já no lugar novo.
+void agir(bool andou, int roda, uint8_t novos, uint8_t botoes) {
+    if (!pode()) return;
+    if (roda && alvo::g_foco.ha && alvo::g_foco.fora && !popup::aberto()) {
+        mandar(Tecla::Baixo);  // o foco estava num botão do cabeçalho: volta para a lista
+    } else if (roda) {
+        const Alvo* r = popup::aberto() ? nullptr : alvo::achar(Que::RodaDeLado);
+        const bool lado = r && !r->dado, shift = r && r->dado;
+        for (int i = min(abs(roda), 4); i > 0; i--)
+            mandar(roda > 0 ? lado ? Tecla::Esquerda : Tecla::Cima : lado ? Tecla::Direita : Tecla::Baixo, 0, shift);
+        g_rodouParaCima = roda > 0 && !r;
+    }
+    if (novos & ESQUERDO) clicar(false);
+    else if (novos & DIREITO) clicar(true);
+    else if (novos & VOLTAR) mandar(Tecla::Esc);
+    else if ((botoes & ESQUERDO) && g_ida.ha && g_ida.a.que == Que::Valor)  // arrastando a barra de volume
+        g_ida.querido = constrain((g_x - g_ida.a.x) * 100 / max(1, g_ida.a.w - 1), 0, 100);
+    else if ((botoes & ESQUERDO) && andou && !g_ida.ha) {
+        const Alvo* a = alvo::em(g_x, g_y);
+        if (a && a->que == Que::Valor) clicar(false);
+    }
+}
+
 }  // namespace
 
 void iniciar() { hal::aoDesenhar(aoDesenhar); }
@@ -350,25 +373,24 @@ void mover(int dx, int dy, int roda, uint8_t botoes) {
         rx %= 100;
         ry %= 100;
     }
-    if (!pode()) return;
-    if (roda && alvo::g_foco.ha && alvo::g_foco.fora && !popup::aberto()) {
-        mandar(Tecla::Baixo);  // o foco estava num botão do cabeçalho: volta para a lista
-    } else if (roda) {
-        const Alvo* r = popup::aberto() ? nullptr : alvo::achar(Que::RodaDeLado);
-        const bool lado = r && !r->dado, shift = r && r->dado;
-        for (int i = min(abs(roda), 4); i > 0; i--)
-            mandar(roda > 0 ? lado ? Tecla::Esquerda : Tecla::Cima : lado ? Tecla::Direita : Tecla::Baixo, 0, shift);
-        g_rodouParaCima = roda > 0 && !r;
-    }
-    if (novos & ESQUERDO) clicar(false);
-    else if (novos & DIREITO) clicar(true);
-    else if (novos & VOLTAR) mandar(Tecla::Esc);
-    else if ((botoes & ESQUERDO) && g_ida.ha && g_ida.a.que == Que::Valor)  // arrastando a barra de volume
-        g_ida.querido = constrain((g_x - g_ida.a.x) * 100 / max(1, g_ida.a.w - 1), 0, 100);
-    else if ((botoes & ESQUERDO) && (dx || dy) && !g_ida.ha) {
-        const Alvo* a = alvo::em(g_x, g_y);
-        if (a && a->que == Que::Valor) clicar(false);
-    }
+    agir(dx || dy, roda, novos, botoes);
+}
+
+void apontar(int x, int y, int roda, uint8_t botoes) {
+    teclado::marcarAtividade();
+    const uint8_t novos = botoes & ~g_botoes;
+    g_botoes = botoes;
+    if (sistema::telaApagada()) return;  // só acorda a tela
+    g_apertados |= novos;
+    if (g_captura && !popup::aberto()) return;  // o mouse está controlando um computador
+    const bool andou = x != g_x || y != g_y;
+    irPara(x, y);
+    agir(andou, roda, novos, botoes);
+}
+
+void largar() {
+    g_botoes = 0;
+    sumir();
 }
 
 void irPara(int x, int y) {

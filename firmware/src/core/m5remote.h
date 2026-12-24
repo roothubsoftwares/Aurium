@@ -14,7 +14,8 @@
 //   'S' y(u8) h(u8) modo(u8: 0 cru, 1 RLE) n(u16 LE) dados[n]   ... repetido ...   'F'
 //   cru: w*h pixels RGB565 big-endian; RLE: (repetições u8, pixel u16 big-endian)...
 // No começo da sessão vai antes 'I' w(u16 LE) h(u16 LE). Do PC chegam 'K' x y estado
-// (tecla da matriz apertada/solta) e 'R' (soltar todas).
+// (tecla da matriz apertada/solta), 'R' (soltar todas) e 'U' x y botões rodinha(i8): o mouse do PC
+// por cima da tela (x 0 a 239, y 0 a 134; botões: 1 esquerdo, 2 direito; x = 255: saiu de cima).
 //
 // RAM: ~45 KB do TLS enquanto conectado ao servidor, mais 3,8 KB da faixa na sessão. Fica
 // conectado só com o app aberto ou durante uma sessão.
@@ -93,6 +94,9 @@ void responder(bool aceitar, bool seguro = false);
 const char* sessaoCom();   // ID do outro lado durante a sessão
 const char* sessaoNome();
 void encerrarSessao();
+// O mesmo, mas só volta com a sessão fechada (até 1,5 s). Só na tarefa principal.
+void encerrarEsperando();
+bool ocupado();  // uma sessão, ou um pedido em andamento
 
 const char* ultimoErro();
 

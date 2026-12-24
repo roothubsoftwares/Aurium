@@ -977,7 +977,7 @@ void baixar(const Baixa& b) {
     loja::fechar();
     memoria::imprimir("baixou");
     const app_instalador::Combinado c{b.id, b.versao, b.permissoes, b.noC};
-    if (ok && erro == loja::Erro::Ok) app_instalador::abrir(loja::disco(), loja::arquivoPacote(), b.novo ? &c : nullptr);
+    if (ok && erro == loja::Erro::Ok) app_instalador::abrir(loja::disco(), loja::arquivoPacote(), b.novo ? &c : nullptr, true);
     else if (ok) avisarErro(b.nome, erro);
     loja::apagarPacote();
     memoria::imprimir("instalou");

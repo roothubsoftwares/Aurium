@@ -61,6 +61,9 @@ constexpr uint8_t ESQUERDO = 1, DIREITO = 2, MEIO = 4, VOLTAR = 8;
 void iniciar();
 // Um aviso do mouse: quanto andou, em px, a rodinha (+ = para cima) e os botões apertados.
 void mover(int dx, int dy, int roda, uint8_t botoes);
+// O mesmo, com o lugar exato na tela: o mouse do computador, no Aurium Remote (2026-12-24).
+void apontar(int x, int y, int roda, uint8_t botoes);
+void largar();              // esse mouse saiu: solta os botões e a seta some
 void irPara(int x, int y);  // teste
 void teclou();              // uma tecla do teclado USB: a seta some até o mouse se mexer
 void sumir();               // o mouse saiu, ou a pessoa voltou ao teclado

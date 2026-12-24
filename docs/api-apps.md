@@ -37,7 +37,7 @@ Funções globais que o app pode definir (todas opcionais):
 - **Setas sem o Fn:** `; . , /` chegam como `"cima"`, `"baixo"`, `"esquerda"` e `"direita"`. Numa caixa de texto,
   chame `ui.digitar(true)` para recebê-las como `"char"`, e `ui.digitar(false)` ao sair dela.
 - **Opt + qualquer tecla é do sistema:** o app não recebe. Um toque no Opt abre o
-  Lançador, Opt + . minimiza, Opt + L bloqueia, Opt + Tab abre a Visão de tarefas e Opt + Espaço tira um
+  Lançador, Opt + . minimiza, Opt + Q fecha, Opt + L bloqueia, Opt + Tab abre a Visão de tarefas e Opt + Espaço tira um
   print. `"opcoes"` só chega ao segurar o Enter. As teclas com Ctrl chegam ao app com `t.ctrl`. **Alt + Tab** (troca rápida) também é do sistema.
 - Um callback que passe de **5 s** é interrompido com erro (um app travado não trava o sistema).
 - **Memória:** limite de **120 KB** (provisório) para tudo o que o Lua do app aloca. Passou disso: tela azul

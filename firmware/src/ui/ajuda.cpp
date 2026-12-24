@@ -269,6 +269,7 @@ String textoSistema() {
         {"Alt + Tab", "Trocar de app", "Switch apps", "Cambiar de app"},
         {"Opt + Tab", "Visão de tarefas", "Task view", "Vista de tareas"},
         {"Opt + .", "Minimizar o app", "Minimize the app", "Minimizar la app"},
+        {"Opt + Q", "Fechar o app", "Close the app", "Cerrar la app"},
         {"Opt + L", "Bloquear a tela", "Lock the screen", "Bloquear la pantalla"},
         {"Opt + S", "Configurações", "Settings", "Ajustes"},
         {"Opt + V", "Volume", "Volume", "Volumen"},

@@ -387,8 +387,8 @@ void apertou(uint8_t u, bool repeticao) {
     if (u == 0x65) { mandar(Tipo::MenuOpcoes, Tecla::Enter); return; }       // a tecla do menu
     if (const Tecla e = especial(u); e != Tecla::Nenhuma) {
         g_acento = 0;
-        // Win + ↓ e Win + ← fazem o que o Opt faz com . e , no aparelho.
-        if (win && (e == Tecla::Baixo || e == Tecla::Esquerda)) mandar(Tipo::Atalho, e, e == Tecla::Baixo ? '.' : ',');
+        // Win + ↓ faz o que o Opt faz com o . no aparelho.
+        if (win && e == Tecla::Baixo) mandar(Tipo::Atalho, e, '.');
         else mandar(win ? Tipo::Atalho : Tipo::Tecla, e, 0, repeticao);
         return;
     }

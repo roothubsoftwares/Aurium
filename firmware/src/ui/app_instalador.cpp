@@ -246,6 +246,22 @@ void avisarErro(const char* titulo, aup::Resultado r, const aup::Info& a) {
     popup::mostrar(c, titulo, m);
 }
 
+// Um app sem assinatura (todo .py é) com o modo desenvolvedor desligado: oferece ligá-lo aqui
+// mesmo, com a mesma espera das Configurações, e a instalação continua. Quem chamou já conferiu
+// que a conta é de administrador.
+bool ligarDesenvolvedor() {
+    if (popup::mostrarComEspera(L("App não assinado", "Unsigned app", "App sin firma"),
+                                L("Ligar o modo desenvolvedor e continuar? Apps assim podem danificar o sistema.",
+                                  "Turn on developer mode and continue? Apps like this may damage the system.",
+                                  "¿Activar el modo desarrollador y seguir? Estas apps pueden dañar el sistema."),
+                                10) != popup::Escolha::Ok)
+        return false;
+    config::aparelho().modoDesenvolvedor = true;
+    config::salvar();
+    registro::evento("Ligou o modo desenvolvedor pelo Instalador");
+    return true;
+}
+
 // --- A lista de /instalar/ ---------------------------------------------------------------
 constexpr const char* PASTA = "/instalar";
 constexpr int MAX_LISTA = 16, VIS = 4, PASSO = 20, LISTA_Y = 40;
@@ -388,7 +404,7 @@ bool desinstalar(const char* id, const char* nome) {
     return ok;
 }
 
-bool abrir(fs::FS& fs, const char* arquivo, const Combinado* c) {
+bool abrir(fs::FS& fs, const char* arquivo, const Combinado* c, bool daLoja) {
     janela::limparPedido();
     const char* b = strrchr(arquivo, '/');
     char titulo[64];
@@ -396,10 +412,18 @@ bool abrir(fs::FS& fs, const char* arquivo, const Combinado* c) {
     // Instalar vale para o aparelho todo: só um administrador (9.13).
     // [ABERTO: pedir aqui a senha de um administrador, em vez de recusar.]
     if (!permitido(titulo)) return false;
-    telaProgresso(titulo, L("Conferindo o pacote…", "Checking the package…", "Comprobando el paquete…"));
     m5remote::Segurar semRemote;
     aup::Info a;
-    aup::Resultado r = aup::conferir(fs, arquivo, a, progresso);
+    auto conferir = [&] {
+        telaProgresso(titulo, L("Conferindo o pacote…", "Checking the package…", "Comprobando el paquete…"));
+        return aup::conferir(fs, arquivo, a, progresso);
+    };
+    aup::Resultado r = conferir();
+    // O que vem da Loja tem de ser assinado: ali não se oferece nada.
+    if (r == aup::Resultado::NaoAssinado && !daLoja) {
+        if (!ligarDesenvolvedor()) return false;
+        r = conferir();
+    }
     if (r != aup::Resultado::Ok) { avisarErro(titulo, r, a); return false; }
 
     bool noC = a.instalado ? a.instaladoNoC : !hal::sdMontado();

@@ -40,4 +40,10 @@ int exportar(Print& saida);
 // As últimas n linhas em UTF-8, a mais nova primeiro (shell).
 int listar(Print& saida, int n);
 
+// Para o Aurium Remote do PC (core/central.h), que lê as partes como estão na flash.
+constexpr int MAX_PARTES = 8;
+struct Parte { int n; uint32_t tam; };
+int listarPartes(Parte* out, int max);  // da mais antiga para a mais nova; grava o que espera antes
+size_t ler(int parte, uint32_t pos, uint8_t* out, size_t tam);  // 0 = acabou, ou a parte não existe mais
+
 }  // namespace registro

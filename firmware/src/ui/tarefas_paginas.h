@@ -26,5 +26,8 @@ struct Pagina {
 std::unique_ptr<Pagina> desempenho();
 std::unique_ptr<Pagina> aoLigar();
 std::unique_ptr<Pagina> dispositivos();
+std::unique_ptr<Pagina> erros();  // só no modo desenvolvedor, como a Ao ligar
+
+int antesDasAbas();  // até onde vai um texto na linha das abas (x)
 
 }  // namespace tarefas_paginas

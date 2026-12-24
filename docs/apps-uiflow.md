@@ -9,11 +9,12 @@ na barra. O motor é o MicroPython 1.26.1, gravado no firmware; o projeto fica e
 2. No PC, cole no Bloco de Notas e salve com o nome que o app vai ter, terminado em `.py` (ex.: `Contador.py`).
    Se o Windows salvar como `Contador.py.txt`, funciona igual.
 3. Copie o arquivo para a pasta **`instalar`** do cartão SD.
-4. No Cardputer, abra o **Instalador de pacotes**, escolha o arquivo e onde instalar (C: ou D:). Dar Enter no
-   arquivo pela janela de pastas, ou `install <arquivo>` no Terminal, abre a mesma tela.
+4. No Cardputer, abra o **Instalador de pacotes**, escolha o arquivo e onde instalar (C: ou D:). Abrir o
+   arquivo pela janela de pastas (Enter ou clique), ou `install <arquivo>` no Terminal, abre a mesma tela.
 5. O app aparece no Launcher, em **Apps**, com o nome do arquivo.
 
 - Precisa de uma conta de **administrador** e do **modo desenvolvedor** ligado, porque o projeto não é assinado.
+  Se ele estiver desligado, o Instalador pergunta se você quer ligar e continua.
   Com ele desligado, o app some da lista.
 - **O arquivo `.m5f2`** (menu "Export project to local file" do site) **não serve**: ele guarda só os blocos. O
   Instalador avisa e explica o que fazer.

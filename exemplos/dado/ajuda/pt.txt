@@ -8,6 +8,6 @@ O placar
 Total é a soma dos dados da última jogada. Jogadas conta quantas vezes você jogou desde que instalou o app; esse número fica guardado mesmo depois de desligar.
 
 Dica
-Opt + H guarda a mesa como está. Ao voltar, os mesmos dados aparecem de novo.
+Opt + . guarda a mesa como está. Ao voltar, os mesmos dados aparecem de novo.
 
 Este é um app de exemplo do Aurium OS, feito para mostrar a API: desenho, teclas, animação, textos em 3 idiomas, arquivos do app e a suspensão.

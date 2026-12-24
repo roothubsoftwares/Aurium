@@ -10,10 +10,12 @@
 #include "../core/desempenho.h"
 #include "../core/dispositivos.h"
 #include "../core/drives.h"
+#include "../core/erros.h"
 #include "../core/idioma.h"
 #include "../core/inicio.h"
 #include "../core/m5remote.h"
 #include "../core/memoria.h"
+#include "../core/relogio.h"
 #include "../core/usb_modo.h"
 #include "../core/wifi.h"
 #include "../hal/hal.h"
@@ -41,6 +43,30 @@ using texto::Fonte;
 Fundo fundoTema() { return Fundo::cor(janela::corFundo()); }
 uint16_t trilho() { return cor::tema(janela::escuro()).trilho; }
 
+// Quebra por palavra, em até 'linhas' linhas.
+void paragrafo(const char* s, int x, int y, int larg, int linhas) {
+    const Fonte f = estilo::leitura();
+    while (*s && linhas--) {
+        char b[96] = "";
+        size_t cabe = 0;
+        for (size_t i = 0; i < sizeof(b) - 1; i++) {
+            if (s[i] && s[i] != ' ') { b[i] = s[i]; b[i + 1] = 0; continue; }
+            b[i] = 0;
+            if (cabe && texto::largura(f, b) > larg) break;
+            cabe = i;
+            if (!s[i]) break;
+            b[i] = ' ';
+            b[i + 1] = 0;
+        }
+        if (!cabe) return;
+        b[cabe] = 0;
+        texto::desenhar(fundoTema(), f, b, x, y, janela::corTexto());
+        y += texto::altura(f);
+        s += cabe;
+        while (*s == ' ') s++;
+    }
+}
+
 // O número grande com a legenda ao lado, até onde começam as abas.
 void numeroGrande(int n, const char* legenda) {
     const Fundo f = fundoTema();
@@ -51,8 +77,8 @@ void numeroGrande(int n, const char* legenda) {
     hal::tela().fillRect(10 + w, 15, 5, 31, f.corSolida);
     const int x = 15 + w, desce = 11 - (texto::altura(estilo::leitura()) - texto::altura(Fonte::R12));
     char c[48];
-    janela::cortar(estilo::leitura(), legenda, c, sizeof(c), 158 - x);
-    texto::faixa(f, estilo::leitura(), c, x, 15, 159 - x, 31, janela::corTexto(), Alinha::Esquerda, -1, desce);
+    janela::cortar(estilo::leitura(), legenda, c, sizeof(c), antesDasAbas() - 1 - x);
+    texto::faixa(f, estilo::leitura(), c, x, 15, antesDasAbas() - x, 31, janela::corTexto(), Alinha::Esquerda, -1, desce);
 }
 
 void rolagem(int y, int h, int n, int visiveis, int topo) {
@@ -585,30 +611,6 @@ struct Dispositivos : Pagina {
         botoes(p);
     }
 
-    // Quebra por palavra.
-    void paragrafo(const char* s, int x, int y, int larg, int linhas) {
-        const Fonte f = estilo::leitura();
-        while (*s && linhas--) {
-            char b[96] = "";
-            size_t cabe = 0;
-            for (size_t i = 0; i < sizeof(b) - 1; i++) {
-                if (s[i] && s[i] != ' ') { b[i] = s[i]; b[i + 1] = 0; continue; }
-                b[i] = 0;
-                if (cabe && texto::largura(f, b) > larg) break;
-                cabe = i;
-                if (!s[i]) break;
-                b[i] = ' ';
-                b[i + 1] = 0;
-            }
-            if (!cabe) return;
-            b[cabe] = 0;
-            texto::desenhar(fundoTema(), f, b, x, y, janela::corTexto());
-            y += texto::altura(f);
-            s += cabe;
-            while (*s == ' ') s++;
-        }
-    }
-
     void desenhar() override {
         lembrar();
         if (ficha >= 0) { desenharFicha(); return; }
@@ -719,8 +721,219 @@ struct Dispositivos : Pagina {
     }
 };
 
+// --- Erros ----------------------------------------------------------------------------------
+
+using ::erros::Erro;
+using TipoErro = ::erros::Tipo;
+
+struct Erros : Pagina {
+    static constexpr int VISIVEIS = 6, Y0 = 44, PASSO = 16, OQUE_X = 102;
+    std::unique_ptr<Erro[]> l;
+    int n = 0, sel = 0, topo = 0;
+    bool ficha = false, ativo = true, leu = false;
+    char hoje[11] = "", ontem[11] = "";
+
+    bool comAbas() const override { return !ficha; }
+
+    void ler() {
+        leu = true;
+        if (relogio::acertado()) {
+            time_t t = time(nullptr);
+            struct tm m;
+            localtime_r(&t, &m);
+            strftime(hoje, sizeof(hoje), "%d/%m/%Y", &m);
+            m.tm_mday--;
+            m.tm_hour = 12;
+            t = mktime(&m);
+            localtime_r(&t, &m);
+            strftime(ontem, sizeof(ontem), "%d/%m/%Y", &m);
+        }
+        l.reset(new (std::nothrow) Erro[::erros::MAX]);
+        n = l ? ::erros::ler(l.get(), ::erros::MAX) : -1;
+    }
+
+    const char* quem(const Erro& e) const {
+        if (e.tipo == TipoErro::Peca) return nomePeca((Peca)constrain((int)e.peca, 0, PECAS - 1));
+        return e.quem[0] ? e.quem : L("Sistema", "System", "Sistema");
+    }
+
+    void oQue(const Erro& e, char* b, size_t tam) const {
+        const char* s = "";
+        switch (e.tipo) {
+            case TipoErro::Memoria: s = L("Memória cheia", "Out of memory", "Memoria llena"); break;
+            case TipoErro::NaoAbriu: s = L("Não abriu", "Did not open", "No se abrió"); break;
+            case TipoErro::App: s = L("Erro no app", "App error", "Error en la app"); break;
+            case TipoErro::Travou: s = L("Travou", "Crashed", "Se bloqueó"); break;
+            case TipoErro::Preso: s = L("Não respondia", "Not responding", "No respondía"); break;
+            case TipoErro::Energia: s = L("Faltou energia", "Power dropped", "Faltó energía"); break;
+            case TipoErro::Peca: s = L("Com erro", "Error", "Con error"); break;
+            case TipoErro::Ram: s = L("RAM com defeito", "Faulty RAM", "RAM defectuosa"); break;
+            case TipoErro::Pouca: s = L("Pouca memória", "Low memory", "Poca memoria"); break;
+            case TipoErro::Lento:
+                snprintf(b, tam, L("Lento por %u,%u s", "Slow for %u.%u s", "Lento %u,%u s"), (unsigned)(e.lentoMs / 1000), (unsigned)(e.lentoMs / 100 % 10));
+                return;
+        }
+        strlcpy(b, s, tam);
+    }
+
+    // Hoje: a hora. Ontem: "ontem". Antes: o dia. Sem a data (o relógio não estava certo), a hora.
+    void quando(const Erro& e, char* b, size_t tam) const {
+        const bool en = idioma::atual() != idioma::Lingua::Pt && idioma::atual() != idioma::Lingua::Es;
+        if (e.data[0] == '?' || !strcmp(e.data, hoje) || strlen(e.data) < 10) strlcpy(b, e.hora, tam);
+        else if (!strcmp(e.data, ontem) && !en) strlcpy(b, L("ontem", "", "ayer"), tam);
+        else dia(e, b, tam, en);
+    }
+    static void dia(const Erro& e, char* b, size_t tam, bool en) {
+        if (en) snprintf(b, tam, "%.2s/%.2s", e.data + 3, e.data);
+        else snprintf(b, tam, "%.5s", e.data);
+    }
+
+    void linha(int i) {
+        if (i < topo || i >= topo + VISIVEIS || i >= n) return;
+        const Erro& e = l[i];
+        const Fundo f = fundoTema();
+        const Fonte fl = estilo::leitura();
+        const int cy = Y0 + (i - topo) * PASSO, y = cy - texto::altura(fl) / 2;
+        const bool foco = i == sel && ativo;
+        hal::tela().fillRect(0, cy - 8, 232, PASSO, f.corSolida);
+        janela::escrever(foco ? estilo::info() : fl, quem(e), 14, y, janela::corTexto(), OQUE_X - 18);
+        char b[40], c[48];
+        quando(e, b, sizeof(b));
+        const auto h = texto::desenhar(f, fl, b, 228, y, janela::corTexto(), Alinha::Direita);
+        oQue(e, c, sizeof(c));
+        janela::escrever(fl, c, OQUE_X, y, ::erros::grave(e.tipo) ? janela::corVermelho() : janela::corValor(), h.x - OQUE_X - 6);
+        alvo::item(0, cy - 8, 232, PASSO, 40, cy);
+        if (foco) seletor::desenharEm(14, cy, true, f.corSolida);
+    }
+
+    void itens() {
+        hal::tela().fillRect(232, 36, 8, 97, janela::corFundo());
+        for (int k = 0; k < VISIVEIS; k++) linha(topo + k);
+        rolagem(37, 94, n, VISIVEIS, topo);
+    }
+
+    // "; ↑  OK  FN ↓ x3" vira "cima, OK, baixo x3": a fonte não tem as setas.
+    static void teclasLegiveis(const char* s, char* out, size_t tam) {
+        static const struct { const char* de; const char* pt; const char* en; const char* es; } T[] = {
+            {"↑", "cima", "up", "arriba"}, {"↓", "baixo", "down", "abajo"},
+            {"←", "esquerda", "left", "izquierda"}, {"→", "direita", "right", "derecha"}};
+        out[0] = 0;
+        while (*s) {
+            const char* fim = strstr(s, "  ");
+            char um[32];
+            snprintf(um, sizeof(um), "%.*s", (int)(fim ? fim - s : strlen(s)), s);
+            if (out[0]) strlcat(out, ", ", tam);
+            const char* seta = nullptr;
+            for (auto& t : T)
+                if ((seta = strstr(um, t.de))) {
+                    strlcat(out, L(t.pt, t.en, t.es), tam);
+                    strlcat(out, seta + strlen(t.de), tam);
+                    break;
+                }
+            if (!seta) strlcat(out, um, tam);
+            if (!fim) break;
+            s = fim + 2;
+        }
+    }
+
+    void desenharFicha() {
+        const Erro& e = l[sel];
+        const Fundo f = fundoTema();
+        const Fonte fl = estilo::leitura();
+        const uint16_t c = ::erros::grave(e.tipo) ? janela::corVermelho() : janela::corValor();
+        char b[120], d[40];
+        for (auto& x : letras) x = {};
+        strlcpy(d, e.hora, sizeof(d));
+        if (e.data[0] != '?' && strcmp(e.data, hoje) && strlen(e.data) >= 10) {
+            dia(e, d, sizeof(d), idioma::atual() != idioma::Lingua::Pt && idioma::atual() != idioma::Lingua::Es);
+            strlcat(d, "  ", sizeof(d));
+            strlcat(d, e.hora, sizeof(d));
+        }
+        icone_alfa::mascara(dv_alerta, 14, 14, 12, 21, c, f.corSolida);
+        const auto h = texto::desenhar(f, fl, d, 228, 28 - texto::altura(fl) / 2, janela::corValor(), Alinha::Direita);
+        janela::escrever(estilo::titulo(), quem(e), 34, 28 - texto::altura(estilo::titulo()) / 2, janela::corTexto(), h.x - 42);
+
+        int y = 42;
+        const int passo = max(15, texto::altura(fl));
+        auto por = [&](const char* nome, const char* v) {
+            if (!v[0] || y + texto::altura(fl) > 135) return;
+            const auto r = texto::desenhar(f, fl, nome, 12, y, janela::corValor());
+            char cv[120];
+            janela::cortar(fl, v, cv, sizeof(cv), 220 - r.x - r.w);
+            texto::desenhar(f, fl, cv, 228, y, janela::corTexto(), Alinha::Direita);
+            y += passo;
+        };
+        oQue(e, b, sizeof(b));
+        if (e.vezes > 1) snprintf(b + strlen(b), sizeof(b) - strlen(b), "  (%u x)", e.vezes);
+        por(L("O que houve", "What happened", "Qué pasó"), b);
+        if (!e.quem[0]) por(L("Onde", "Where", "Dónde"), e.lugar);
+        snprintf(b, sizeof(b), "%u KB", e.livre);
+        por(L("Memória livre", "Free memory", "Memoria libre"), b);
+        // O erro de um app é uma frase comprida: vai por último, com a largura toda.
+        if (e.tipo != TipoErro::App) {
+            const char* v = strstr(e.detalhe, ": ");  // "Memória cheia: o app usava…": o começo já foi dito
+            por(L("Detalhe", "Detail", "Detalle"), v && e.tipo == TipoErro::Memoria ? v + 2 : e.detalhe);
+        }
+        teclasLegiveis(e.teclas, b, sizeof(b));
+        // Se não couber, valem as últimas.
+        const char* t = b;
+        const int cabe = 208 - texto::largura(fl, L("Antes disso", "Before that", "Antes de eso"));
+        while (texto::largura(fl, t) > cabe) {
+            const char* v = strstr(t, ", ");
+            if (!v) break;
+            t = v + 2;
+        }
+        por(L("Antes disso", "Before that", "Antes de eso"), t);
+        por(L("Versão", "Version", "Versión"), e.versao);
+        if (e.tipo == TipoErro::App) paragrafo(e.detalhe, 12, y, 216, min(3, (135 - y) / texto::altura(fl)));
+    }
+
+    void desenhar() override {
+        if (ficha) { desenharFicha(); return; }
+        const Fundo f = fundoTema();
+        texto::desenhar(f, estilo::info(), L("Erros", "Errors", "Errores"), 4, 16, janela::corTexto());
+        if (!leu) ler();
+        if (n > 0) { itens(); return; }
+        texto::desenhar(f, estilo::leitura(), n < 0 ? L("Não foi possível ler o registro", "Could not read the log", "No se pudo leer el registro")
+                                                    : L("Nenhum erro guardado", "No errors saved", "Ningún error guardado"),
+                        120, 74, janela::corValor(), Alinha::Centro);
+    }
+
+    void foco(bool sim) override {
+        ativo = sim;
+        if (!ficha && n > 0) linha(sel);
+    }
+
+    Depois tecla(Tecla k, int) override {
+        if (ficha) {
+            if (k == Tecla::Tab) return Depois::Barra;
+            const int antes = sel;
+            if (k == Tecla::Cima) { if (!sel) return Depois::Barra; sel--; }  // o erro ao lado, sem voltar à lista
+            else if (k == Tecla::Baixo) sel = min(n - 1, sel + 1);
+            else if (k == Tecla::Esc || k == Tecla::Del || k == Tecla::Esquerda || k == Tecla::Enter) ficha = false;
+            else return Depois::Nada;
+            topo = constrain(topo, max(0, sel - VISIVEIS + 1), sel);
+            return !ficha || sel != antes ? Depois::Redesenhar : Depois::Nada;
+        }
+        if (k == Tecla::Tab || (k == Tecla::Cima && !sel)) return Depois::Abas;
+        if (k == Tecla::Esc || k == Tecla::Del) return Depois::Fechar;
+        if (n <= 0) return Depois::Nada;
+        if (k == Tecla::Enter || k == Tecla::Direita) { ficha = true; return Depois::Redesenhar; }
+        const int antes = sel, tAntes = topo;
+        if (k == Tecla::Cima) sel--;
+        if (k == Tecla::Baixo) sel = min(n - 1, sel + 1);
+        if (sel == antes) return Depois::Nada;
+        topo = constrain(topo, max(0, sel - VISIVEIS + 1), sel);
+        if (topo != tAntes) itens();
+        else { linha(antes); linha(sel); }
+        return Depois::Nada;
+    }
+};
+
 }  // namespace
 
+int antesDasAbas() { return inicio::vale() ? 141 : 159; }  // com cinco abas, elas começam 18 px antes
+std::unique_ptr<Pagina> erros() { return std::unique_ptr<Pagina>(new Erros); }
 std::unique_ptr<Pagina> desempenho() { return std::unique_ptr<Pagina>(new Desempenho); }
 std::unique_ptr<Pagina> aoLigar() { return std::unique_ptr<Pagina>(new AoLigar); }
 std::unique_ptr<Pagina> dispositivos() { return std::unique_ptr<Pagina>(new Dispositivos); }

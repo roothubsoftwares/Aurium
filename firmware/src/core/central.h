@@ -11,9 +11,12 @@
 //   {"t":"info"}                              {"t":"info",...}, um {"t":"app",...} por app, {"t":"info_fim"}
 //   {"t":"app","tam":N,"c":bool}              {"t":"pode"} ou {"t":"nao","motivo":..}
 //   {"t":"sistema","sig":"<as 2 linhas>"}     {"t":"confirme"}, e depois {"t":"pode"} ou {"t":"nao",..}
+//   {"t":"log"}                               {"t":"log","partes":[[numero,bytes],...]}
+//   {"t":"log","n":N,"pos":P}                 'L' numero(u32 LE) posição(u32 LE) dados (vazio = acabou)
 //   'D' posição(u32 LE) dados                 'a' recebido(u32 LE), a cada pedaço
 //   {"t":"cancelar"}                          {"t":"confirme"}, {"t":"prog","feito":..,"total":..},
 //                                             {"t":"feito","versao":..} ou {"t":"nao","motivo":..}
+// O registro (core/registro.h) só vai com o modo desenvolvedor ligado: senão, {"t":"log","impede":"dev"}.
 // Um pedaço fora da posição esperada não é gravado: o 'a' diz de onde continuar.
 
 #include <stddef.h>
@@ -26,7 +29,7 @@ void comecar(const char* nomePc);
 void texto(const char* json);
 void binario(const uint8_t* p, size_t n);
 void fim();              // a ligação caiu ou o PC saiu
-bool transferindo();     // chegando um arquivo: a ligação merece mais tempo por volta
+bool transferindo();     // chegando um arquivo, ou o PC lendo o registro: a ligação merece mais tempo por volta
 
 // No sistema::tick(): os pop-ups e a instalação, por cima da tela atual.
 void verificar();

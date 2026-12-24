@@ -43,6 +43,7 @@ constexpr uint32_t MAX_PACOTE = 8 * 1024 * 1024;
 constexpr uint32_t FOLGA_C = 64 * 1024;
 constexpr uint32_t PARADO_MS = 20000;  // sem um pedaço novo: desiste
 constexpr size_t MAX_SIG = 480;
+constexpr size_t PEDACO_LOG = 1024;
 
 bool g_ligada = false;
 bool g_mostrando = false;
@@ -52,6 +53,7 @@ File g_arq;
 bool g_noC = false;          // onde o PC pediu para instalar
 bool g_pacoteNoC = false;    // onde o pacote está sendo guardado
 uint32_t g_total = 0, g_feito = 0, g_ultimo = 0;
+uint32_t g_lendoAte = 0;     // o PC está lendo o registro
 char* g_sig = nullptr;       // as duas linhas, só durante a pergunta
 
 void mandar(JsonDocument& d) {
@@ -131,6 +133,7 @@ void info() {
     d["dev"] = config::aparelho().modoDesenvolvedor;
     const char* imp = impedimento();
     if (imp) d["impede"] = imp;
+    d["log"] = true;  // sabe mandar o registro (só no modo desenvolvedor)
     if (drives::cMontado()) {
         d["c"].add(drives::cUsado());
         d["c"].add(drives::cTotal());
@@ -156,6 +159,44 @@ void info() {
     }
     dizer("info_fim");
 }
+
+// O registro de uso e de travamentos. O PC pede um pedaço por vez e guarda o que já leu: na
+// próxima leitura só vem o que é novo. A mesma regra do "registro" na serial (6.1).
+void mandarLog(JsonDocument& d) {
+    if (!config::aparelho().modoDesenvolvedor) {
+        JsonDocument r;
+        r["t"] = "log";
+        r["impede"] = "dev";
+        mandar(r);
+        return;
+    }
+    g_lendoAte = millis() + 500;
+    if (!d["n"].is<int>()) {
+        registro::Parte p[registro::MAX_PARTES];
+        const int k = registro::listarPartes(p, registro::MAX_PARTES);
+        JsonDocument r;
+        r["t"] = "log";
+        JsonArray lista = r["partes"].to<JsonArray>();
+        for (int i = 0; i < k; i++) {
+            JsonArray x = lista.add<JsonArray>();
+            x.add(p[i].n);
+            x.add(p[i].tam);
+        }
+        mandar(r);
+        return;
+    }
+    const uint32_t n = d["n"].as<uint32_t>(), pos = d["pos"] | 0u;
+    uint8_t* b = (uint8_t*)malloc(9 + PEDACO_LOG);
+    if (!b) return;  // sem RAM agora: o PC pede de novo
+    b[0] = 'L';
+    memcpy(b + 1, &n, 4);
+    memcpy(b + 5, &pos, 4);
+    const size_t k = registro::ler((int)n, pos, b + 9, PEDACO_LOG);
+    m5remote::mandarCentral(b, 9 + k);
+    free(b);
+}
+
+bool recebendo() { return g_passo == Passo::RecebendoApp || g_passo == Passo::RecebendoSistema; }
 
 void pedirApp(JsonDocument& d) {
     if (g_passo != Passo::Nada) { negar("ocupado"); return; }
@@ -344,25 +385,27 @@ void comecar(const char* nomePc) {
 
 void fim() {
     g_ligada = false;
+    g_lendoAte = 0;
     // Com um pop-up ou uma instalação em curso, quem limpa é o verificar() que os abriu.
     if (g_mostrando && g_passo != Passo::RecebendoSistema) return;
     soltar();
 }
 
-bool transferindo() { return g_passo == Passo::RecebendoApp || g_passo == Passo::RecebendoSistema; }
+bool transferindo() { return recebendo() || (g_lendoAte && (int32_t)(g_lendoAte - millis()) > 0); }
 
 void texto(const char* json) {
     JsonDocument d;
     if (deserializeJson(d, json)) return;
     const char* t = d["t"] | "";
     if (!strcmp(t, "info")) info();
+    else if (!strcmp(t, "log")) mandarLog(d);
     else if (!strcmp(t, "app")) pedirApp(d);
     else if (!strcmp(t, "sistema")) pedirSistema(d);
-    else if (!strcmp(t, "cancelar") && transferindo()) { soltar(); negar("cancelado"); }
+    else if (!strcmp(t, "cancelar") && recebendo()) { soltar(); negar("cancelado"); }
 }
 
 void binario(const uint8_t* p, size_t n) {
-    if (n < 6 || p[0] != 'D' || !transferindo()) return;
+    if (n < 6 || p[0] != 'D' || !recebendo()) return;
     uint32_t pos;
     memcpy(&pos, p + 1, 4);
     p += 5;

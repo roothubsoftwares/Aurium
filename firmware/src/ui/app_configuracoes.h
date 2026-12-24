@@ -9,7 +9,7 @@ enum class Saida { Fechar, Bloquear, Minimizar };
 
 // Itens que outras telas abrem direto (a barra superior e o menu do Launcher). Sempre por
 // estes nomes: o static_assert de app_configuracoes.cpp confere com a ordem do menu.
-constexpr int ITEM_BLUETOOTH = 0, ITEM_WIFI = 1, ITEM_VOLUME = 8, ITEM_TELA = 9, ITEM_UPDATE = 12;
+constexpr int ITEM_BLUETOOTH = 0, ITEM_WIFI = 1, ITEM_VOLUME = 8, ITEM_UPDATE = 11;
 
 // 'conta' pode mudar de índice se outra conta for excluída (Usuários). Com 'direto' >= 0,
 // abre só aquele item e fecha ao sair dele.
