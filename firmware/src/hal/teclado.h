@@ -37,6 +37,7 @@ enum class Tipo : uint8_t {
 struct Evento {
     Tipo tipo = Tipo::Tecla;
     Tecla tecla = Tecla::Nenhuma;
+    char c2 = 0;         // o 2.º byte de uma letra com acento (UTF-8), só do teclado USB
     char c = 0;          // caractere já com Shift/Caps (para Tecla::Caractere e Atalho)
     bool shift = false;
     bool ctrl = false;
@@ -55,6 +56,14 @@ void atualizar();
 
 // Tira o próximo evento da fila. Devolve false se não houver.
 bool proximo(Evento& ev);
+// Teclado e mouse USB (core/receptor, ui/ponteiro): um evento pronto, com os modificadores que quem
+// chama já preencheu. externa(): a tecla da posição está apertada lá, para quem usa apertada().
+void injetar(const Evento& ev);
+void externa(int x, int y, bool apertada);
+void soltarExternas();
+bool posicaoDe(char c, int& x, int& y);  // onde fica um caractere na matriz
+void alternarCaps();
+bool pendente();  // há um evento esperando? (não o tira)
 
 // Todo evento passa antes pelo filtro (ui/navegar): os atalhos do sistema, a barra e o
 // registro de uso. Passar = a tela recebe o evento; Engolir = a tela não vê; Parar = a tela
@@ -75,6 +84,9 @@ void marcarAtividade();
 // Descarta os eventos pendentes e ignora o teclado até todas as teclas serem soltas
 // (usado ao acordar a tela: a tecla que acorda não faz mais nada).
 void ignorarAteSoltar();
+
+// Religa a leitura do teclado e solta tudo o que ficou preso: tecla, Fn, Aa e a fila.
+void religar();
 
 bool fnFixado();
 bool capsLock();

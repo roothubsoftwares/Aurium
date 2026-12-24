@@ -15,6 +15,7 @@
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
 #include "../recursos/gerado/recursos.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "cores.h"
 #include "barra.h"
@@ -1466,11 +1467,16 @@ void aoBaixar(void* ctx, pacotes::Etapa etapa, size_t lido, size_t total) {
 }
 
 int passoAtualizacao() {
+    // Sem o cartão não há o que baixar (CLAUDE.md 13.1): vai direto para a área de trabalho.
+    bool algum = false;
+    for (int i = 0; i < pacotes::quantidade(); i++) algum |= pacotes::cabe(pacotes::item(i));
+    if (!algum) { Serial.println("[setup] sem o cartao: nada para baixar"); return 0; }
     progresso::abrir(su_atualizar, tr(T::Atualizando));
     Baixando b{0, pacotes::quantidade(), -1};
     int instalados = 0;
     for (; b.item < b.total; b.item++) {
         b.etapa = -1;
+        if (!pacotes::cabe(pacotes::item(b.item)) || pacotes::apagado(pacotes::item(b.item))) continue;
         if (pacotes::instalar(pacotes::item(b.item), aoBaixar, &b)) {
             instalados++;
         } else {
@@ -1498,6 +1504,7 @@ void marcarPasso(Passo p) {
 }  // namespace
 
 int executar() {
+    const ponteiro::Esconder semMouse;  // a instalação é só pelo teclado
     Serial.println("[setup] primeira inicializacao");
     g = Dados();
     idioma::definir(g.lingua);  // a tela 1 abre com o foco em English
@@ -1600,6 +1607,7 @@ int numeroDaPrevia(const char* nome) {
 }
 
 void previa(int qual) {
+    const ponteiro::Esconder semMouse;
     const idioma::Lingua antes = idioma::atual();
     g = Dados();
     g.lingua = antes;

@@ -91,6 +91,7 @@ bool restaurarSistema(Passo p) {
         p(0.7f, L("Baixando os pacotes", "Downloading packages", "Descargando los paquetes"));
         const int n = pacotes::quantidade();
         for (int i = 0; i < n; i++) {
+            if (!pacotes::cabe(pacotes::item(i))) continue;  // sem o cartão, só o que vem no firmware
             Baixa b{p, 0.7f + 0.3f * i / n, 0.7f + 0.3f * (i + 1) / n};
             if (!pacotes::instalar(pacotes::item(i), aoBaixar, &b))  // o que já estava instalado continua
                 Serial.printf("[recuperacao] %s nao baixou\n", pacotes::item(i).nome);

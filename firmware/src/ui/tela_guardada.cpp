@@ -4,6 +4,7 @@
 #include <SD.h>
 #include "../core/drives.h"
 #include "../hal/hal.h"
+#include "ponteiro.h"
 
 namespace tela_guardada {
 
@@ -13,6 +14,7 @@ constexpr int FAIXA = 8;
 // Um app em Lua limita o desenho à área dele: o aviso precisa da tela toda.
 int32_t g_corte[3][4];
 int g_nivel = 0;
+alvo::Guardados* g_alvos[3];
 
 fs::FS* disco(const char* nome, char* caminho, size_t tam) {
     const bool sd = hal::sdMontado();
@@ -41,7 +43,7 @@ bool guardar(const char* nome) {
     if (f) f.close();
     free(buf);
     if (!ok) { fs->remove(p); return false; }
-    if (g_nivel < 3) { int32_t* c = g_corte[g_nivel]; t.getClipRect(&c[0], &c[1], &c[2], &c[3]); }
+    if (g_nivel < 3) { g_alvos[g_nivel] = alvo::guardar(); int32_t* c = g_corte[g_nivel]; t.getClipRect(&c[0], &c[1], &c[2], &c[3]); }
     g_nivel++;
     t.clearClipRect();
     return true;
@@ -66,7 +68,7 @@ void restaurar(const char* nome) {
     if (f) f.close();
     free(buf);
     fs->remove(p);
-    if (g_nivel > 0 && --g_nivel < 3) { const int32_t* c = g_corte[g_nivel]; t.setClipRect(c[0], c[1], c[2], c[3]); }
+    if (g_nivel > 0 && --g_nivel < 3) { alvo::devolver(g_alvos[g_nivel]); const int32_t* c = g_corte[g_nivel]; t.setClipRect(c[0], c[1], c[2], c[3]); }
 }
 
 }  // namespace tela_guardada

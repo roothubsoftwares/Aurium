@@ -3,7 +3,13 @@
 #include <Arduino.h>
 #include <M5GFX.h>
 #include <memory>
+#include "../core/m5remote.h"
 #include "../core/apps.h"
+#include "../core/arquivos.h"
+#include "../core/drives.h"
+#include "../core/config.h"
+#include "../core/pacotes.h"
+#include "../core/wifi.h"
 #include "../core/aup.h"
 #include "../core/idioma.h"
 #include "../core/loja.h"
@@ -12,9 +18,12 @@
 #include "../hal/hal.h"
 #include "app_instalador.h"
 #include "barra.h"
+#include "cores.h"
+#include "fundo.h"
 #include "icone_alfa.h"
 #include "janela.h"
 #include "popup.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "texto.h"
 
@@ -31,10 +40,22 @@ const char* titulo() { return L("Loja", "Store", "Tienda"); }
 
 std::unique_ptr<loja::App[]> g_apps;
 int g_n = 0;
-Fundo g_fundo;  // a grade: liso, na cor do tema, com um degradê atrás do nome do app
+std::unique_ptr<loja::Vitrine> g_vitrine;  // os banners e onde estão os temas
+std::unique_ptr<loja::Tema> g_tema;        // os papéis de parede que estão na tela
+Fundo g_fundo;  // liso, na cor do tema
 char g_abrir[24];  // o app que a pessoa mandou abrir
 
-bool sair() { return sistema::bloqueioPendente() || pedido() != Pedido::Nenhum || g_abrir[0]; }
+// O que baixar. A Loja grava onde estava e sai da memória antes; no fim, abre de novo na página do
+// app (regra do mantenedor, 2026-12-23: a memória é de quem está trabalhando).
+struct Baixa {
+    char id[24], nome[28], versao[16], sha256[65], url[200];
+    uint32_t tamanho;
+    uint8_t permissoes;
+    bool novo, noC;
+};
+std::unique_ptr<Baixa> g_baixa;
+
+bool sair() { return sistema::bloqueioPendente() || pedido() != Pedido::Nenhum || g_abrir[0] || g_baixa; }
 
 void avisarErro(const char* tit, loja::Erro e) {
     const char* m;
@@ -233,6 +254,8 @@ private:
         const bool f = i == m_foco;
         t.drawRect(x - 1, PRINT_Y - 1, PRINT_L + 2, PRINT_A + 2, f ? seletor::cor() : corLinha());
         t.drawRect(x - 2, PRINT_Y - 2, PRINT_L + 4, PRINT_A + 4, f ? seletor::cor() : corFundo());
+        alvo::item(x, PRINT_Y, PRINT_L, PRINT_A);
+        if (f) alvo::foco(x + PRINT_L / 2, PRINT_Y + PRINT_A / 2);
     }
 
     void desenharPrint(int i) {
@@ -476,7 +499,7 @@ private:
                            L("Este app não foi feito para este aparelho.", "This app was not made for this device.",
                              "Esta app no se hizo para este equipo."));
         } else if (app_instalador::permitido(m_a.nome)) {
-            baixarEInstalar();
+            prepararBaixa();
         }
         voltarDaAcao();
     }
@@ -494,157 +517,487 @@ private:
         desenhar();
     }
 
-    void baixarEInstalar() {
+    void prepararBaixa() {
         m_baixador.parar();
         // Primeira vez: pergunta o disco antes de baixar. Uma atualização fica onde o app está.
-        app_instalador::Combinado c{m_a.id, m_a.versao, m_f.permissoes, false};
-        const bool novo = !instalado();
-        if (novo && !app_instalador::escolherDisco(m_a.nome, m_f.permissoes, c.noC)) return;
-        telaProgresso(m_a.nome, L("Baixando… Esc cancela", "Downloading… Esc cancels", "Descargando… Esc cancela"));
-        volatile loja::Erro erro = loja::Erro::Ok;
-        loja::rodar([this, &erro] { erro = loja::baixarPacote(m_f); });
-        const bool ok = aguardar([] { if (loja::total) progresso(loja::feito, loja::total); });
-        loja::soltarConexao();  // o Instalador precisa da memória
-        if (ok && erro == loja::Erro::Ok) app_instalador::abrir(loja::disco(), loja::arquivoPacote(), novo ? &c : nullptr);
-        else if (ok) avisarErro(m_a.nome, erro);
-        loja::apagarPacote();
+        bool noC = false;
+        if (!instalado() && !app_instalador::escolherDisco(m_a.nome, m_f.permissoes, noC)) return;
+        g_baixa.reset(new (std::nothrow) Baixa);
+        if (!g_baixa) { avisarErro(m_a.nome, loja::Erro::SemMemoria); return; }
+        Baixa& b = *g_baixa;
+        strlcpy(b.id, m_a.id, sizeof(b.id));
+        strlcpy(b.nome, m_a.nome, sizeof(b.nome));
+        strlcpy(b.versao, m_a.versao, sizeof(b.versao));
+        strlcpy(b.sha256, m_f.sha256, sizeof(b.sha256));
+        strlcpy(b.url, m_f.url, sizeof(b.url));
+        b.tamanho = m_f.tamanho;
+        b.permissoes = m_f.permissoes;
+        b.novo = !instalado();
+        b.noC = noC;
     }
 };
 
 // ==========================================================================================
-// A grade: 5 colunas x 2 linhas, sobre um fundo liso do tema (protótipo de 2026-12-21).
+// A tela principal (2026-12-23): três abas, um banner que troca sozinho e uma linha de 5 apps
+// por vez, do mais baixado para o menos. A aba Papéis de parede tem um tema de 6 por tela.
+// Os banners e as miniaturas vêm do catálogo, da internet, e ficam no cache com os ícones.
 // ==========================================================================================
-constexpr int COLS = 5, LINS = 2, POR_TELA = COLS * LINS, LADO = 36;
-constexpr int CX[COLS] = {32, 78, 124, 170, 216}, CY[LINS] = {42, 84}, NOME_Y = 118;
+constexpr int COLS = 5, LADO = 36, NOME_Y = 117;
+constexpr int CX[COLS] = {32, 78, 124, 170, 216}, ICONE_Y = 78;
+constexpr int ABA_Y = 16, ABA_X = 12, ABA_LARG = 216, ABA_LINHA_Y = 32;
+constexpr int BN_X = 12, BN_Y = 37, BN_L = 216, BN_A = 36;
+constexpr int PP_COLS = 3, PP_X = 10, PP_Y = 37, PP_L = 68, PP_A = 38, PP_PASSO_X = 76, PP_PASSO_Y = 42;
+constexpr uint32_t TROCA_MS = 5000;
 
-uint16_t corNome() { return escuro() ? 0xFFFF : 0x3186; }
-
-class Grade {
+class Principal {
 public:
-    explicit Grade(int foco) : m_foco(foco) {}
+    // 'app': o app em que a pessoa estava, com a página dele aberta (-1 = começar do início).
+    explicit Principal(int app) : m_abrir(app), m_aba(app >= 0 && !g_apps[app].jogo ? APPS : JOGOS) {
+        montarLista();
+        for (int i = 0; i < m_n; i++)
+            if (m_lista[i] == app) m_foco = i;
+    }
 
     void executar(bool abrirPagina) {
-        if (abrirPagina) entrar();
+        if (abrirPagina && m_abrir >= 0) entrar(m_abrir);
         if (sair()) return;
         desenhar();
         Tecla k;
         while (esperar(k, [this] { return ocioso(); })) {
             if (k == Tecla::Esc || k == Tecla::Del) return;
-            if (k == Tecla::Enter) {
-                entrar();
-                if (sair()) return;
-                desenhar();
-                continue;
-            }
-            const int col = m_foco % COLS, lin = m_foco % POR_TELA / COLS;
-            if (k == Tecla::Tab || (k == Tecla::Cima && lin == 0)) {
-                seletorFoco(false);
+            if (k == Tecla::Tab || (k == Tecla::Cima && m_zona == ABAS)) {
+                if (k == Tecla::Tab && m_zona != ITENS) { mudarZona(abaixo(m_zona)); continue; }
+                const Zona antes = m_zona;
+                mudarZona(NENHUMA);
                 if (!naBarra([this] { return ocioso(); })) return;
-                seletorFoco(true);
+                mudarZona(antes == ITENS ? ABAS : antes);
                 continue;
             }
-            int novo = m_foco;
-            if (k == Tecla::Cima) novo -= COLS;
-            else if (k == Tecla::Baixo && lin == 0 && m_foco - col + COLS < g_n) novo = min(m_foco + COLS, g_n - 1);
-            else if (k == Tecla::Esquerda) novo = col ? m_foco - 1 : m_foco - POR_TELA + COLS - 1;
-            else if (k == Tecla::Direita) novo = col < COLS - 1 ? m_foco + 1 : min(m_foco + POR_TELA - COLS + 1, ultimaPagina());
-            if (novo < 0 || novo >= g_n || novo == m_foco) continue;
-            const bool outraTela = novo / POR_TELA != m_foco / POR_TELA;
-            if (!outraTela) seletorFoco(false);
-            m_foco = novo;
-            if (outraTela) desenhar();
-            else { seletorFoco(true); desenharNome(); }
+            if (m_zona == ABAS) teclaAbas(k);
+            else if (m_zona == BANNER) teclaBanner(k);
+            else teclaItens(k);
+            if (sair()) return;
         }
     }
 
-    // Em que app a pessoa estava, e se na página dele.
-    int foco() const { return m_foco; }
-    bool naPagina() const { return m_naPagina; }
+    int naPagina() const { return m_naPagina; }  // o app da página aberta ao sair, ou -1
 
 private:
-    int m_foco;
-    bool m_naPagina = false;
+    enum Aba { APPS, JOGOS, PAPEIS, N_ABAS };
+    enum Zona { NENHUMA, ABAS, BANNER, ITENS };
+
+    int m_abrir;
+    Aba m_aba;
+    Zona m_zona = ITENS;
+    uint8_t m_lista[loja::MAX_APPS];  // os apps da aba, na ordem do catálogo
+    int m_n = 0;
+    int m_foco = 0;    // na lista de apps ou nos papéis de parede
+    int m_banner = 0;
+    uint32_t m_trocou = 0;
+    int m_naPagina = -1;
+    int m_tema = 0;
+    char m_emUso[65] = "";  // SHA-256 da imagem própria da conta, se for ela o fundo
     texto::Caixa m_nome;
     Baixador m_baixador;
 
-    int primeiro() const { return m_foco / POR_TELA * POR_TELA; }
-    // Na borda direita, → vai para a mesma linha da tela seguinte (ou o último app dela).
-    int ultimaPagina() const { return primeiro() + POR_TELA < g_n ? g_n - 1 : m_foco; }
-    static int x(int i) { return CX[i % COLS] - LADO / 2; }
-    static int y(int i) { return CY[i % POR_TELA / COLS]; }
+    bool temBanner() const { return m_aba != PAPEIS && g_vitrine->nBanners > 0; }
+    Zona abaixo(Zona z) const { return z == ABAS && temBanner() ? BANNER : ITENS; }
+    int nomeY() const { return m_aba == PAPEIS ? NOME_Y + 3 : NOME_Y; }  // livre do contorno das miniaturas
+    int linha() const { return m_foco / COLS; }
 
-    void entrar() {
+    void montarLista() {
+        m_n = 0;
+        if (m_aba == PAPEIS) {
+            verEmUso();
+            abrirTema(m_tema);
+        } else
+            for (int i = 0; i < g_n; i++)
+                if (g_apps[i].jogo == (m_aba == JOGOS)) m_lista[m_n++] = i;
+        m_foco = 0;
+    }
+
+    void abrirTema(int i) {
+        m_tema = i;
+        m_n = loja::lerTema(*g_vitrine, i, *g_tema) ? g_tema->n : 0;
+    }
+
+    void entrar(int app) {
         m_baixador.parar();
-        m_naPagina = true;
-        std::unique_ptr<Pagina> p(new (std::nothrow) Pagina(g_apps[m_foco]));
-        if (p) p->executar();
-        else avisarErro(g_apps[m_foco].nome, loja::Erro::SemMemoria);
-        if (!sair()) m_naPagina = false;
+        m_naPagina = app;
+        {
+            std::unique_ptr<Pagina> p(new (std::nothrow) Pagina(g_apps[app]));
+            if (p) p->executar();
+            else avisarErro(g_apps[app].nome, loja::Erro::SemMemoria);
+        }
+        if (!sair()) m_naPagina = -1;
+    }
+
+    // --- Teclas ---
+    void teclaAbas(Tecla k) {
+        if (k == Tecla::Baixo || k == Tecla::Enter) { mudarZona(abaixo(ABAS)); return; }
+        const int nova = m_aba + (k == Tecla::Direita ? 1 : k == Tecla::Esquerda ? -1 : 0);
+        if (nova == m_aba || nova < 0 || nova >= N_ABAS) return;
+        m_aba = (Aba)nova;
+        montarLista();
+        desenhar();
+    }
+
+    void teclaBanner(Tecla k) {
+        const int n = g_vitrine->nBanners;
+        if (k == Tecla::Cima) mudarZona(ABAS);
+        else if (k == Tecla::Baixo) mudarZona(ITENS);
+        else if (k == Tecla::Esquerda || k == Tecla::Direita) trocarBanner((m_banner + (k == Tecla::Direita ? 1 : n - 1)) % n);
+        else if (k == Tecla::Enter) {
+            for (int i = 0; i < g_n; i++)
+                if (!strcmp(g_apps[i].id, g_vitrine->banners[m_banner].app)) {
+                    entrar(i);
+                    if (!sair()) desenhar();
+                    return;
+                }
+        }
+    }
+
+    void teclaItens(Tecla k) {
+        const int cols = m_aba == PAPEIS ? PP_COLS : COLS;
+        if (m_aba == PAPEIS && outroTema(k)) return;
+        if (k == Tecla::Cima && m_foco < cols) { mudarZona(temBanner() ? BANNER : ABAS); return; }
+        if (!m_n) return;
+        if (k == Tecla::Enter) {
+            if (m_aba == PAPEIS) { usarPapel(); return; }
+            entrar(m_lista[m_foco]);
+            if (!sair()) desenhar();
+            return;
+        }
+        int novo = m_foco;
+        if (k == Tecla::Cima) novo -= cols;
+        else if (k == Tecla::Baixo && m_foco / cols < (m_n - 1) / cols) novo = min(m_foco + cols, m_n - 1);
+        else if (k == Tecla::Esquerda) novo--;
+        else if (k == Tecla::Direita) novo++;
+        if (novo < 0 || novo >= m_n || novo == m_foco) return;
+        const bool outraLinha = m_aba != PAPEIS && novo / COLS != linha();
+        if (!outraLinha) marcarItem(false);
+        m_foco = novo;
+        if (outraLinha) desenharItens();
+        else marcarItem(true);
+        desenharNome();
+    }
+
+    // Passar da beirada da tela abre o tema seguinte ou o anterior.
+    bool outroTema(Tecla k) {
+        const int col = m_foco % PP_COLS;
+        const bool desce = k == Tecla::Baixo && m_foco / PP_COLS == (m_n - 1) / PP_COLS, vai = k == Tecla::Direita && m_foco == m_n - 1;
+        const bool sobe = k == Tecla::Cima && m_foco < PP_COLS, volta = k == Tecla::Esquerda && m_foco == 0;
+        const int novo = m_tema + (desce || vai) - (sobe || volta);
+        if (!m_n || novo == m_tema || novo < 0 || novo >= g_vitrine->nTemas) return false;
+        m_baixador.parar();
+        abrirTema(novo);
+        const int fim = max(0, m_n - 1);
+        m_foco = vai ? 0 : volta ? fim : min(desce ? col : fim / PP_COLS * PP_COLS + col, fim);
+        desenhar();
+        return true;
+    }
+
+    void mudarZona(Zona z) {
+        const Zona antes = m_zona;
+        m_zona = z;
+        m_trocou = millis();
+        for (const Zona x : {antes, z}) {
+            if (x == ABAS) desenharAbas();
+            else if (x == BANNER) {
+                contorno(BN_X, BN_Y, BN_L, BN_A, z == BANNER);
+                if (z == BANNER) alvo::foco(BN_X + BN_L / 2, BN_Y + BN_A / 2);
+            }
+            else if (x == ITENS && m_n) marcarItem(z == ITENS);
+        }
+        desenharNome();
+    }
+
+    // --- Imagens da internet ---
+    const loja::Imagem* falta() const {
+        const auto quer = [](const loja::Imagem& im) { return im.nome[0] && !loja::temImagem(im); };
+        if (m_aba == PAPEIS) {
+            for (int i = 0; i < m_n; i++)
+                if (quer(g_tema->papeis[i].imagem)) return &g_tema->papeis[i].imagem;
+            return nullptr;
+        }
+        const int nb = g_vitrine->nBanners;
+        if (nb && quer(g_vitrine->banners[m_banner].imagem)) return &g_vitrine->banners[m_banner].imagem;
+        for (int i = linha() * COLS; i < m_n && i < (linha() + 1) * COLS; i++)
+            if (quer(g_apps[m_lista[i]].icone)) return &g_apps[m_lista[i]].icone;
+        for (int i = 0; i < nb; i++)
+            if (quer(g_vitrine->banners[i].imagem)) return &g_vitrine->banners[i].imagem;
+        return nullptr;
+    }
+
+    void chegou(const loja::Imagem& im) {
+        if (m_aba == PAPEIS) {
+            for (int i = 0; i < m_n; i++)
+                if (!strcmp(im.nome, g_tema->papeis[i].imagem.nome)) desenharPapel(i);
+            return;
+        }
+        if (temBanner() && !strcmp(im.nome, g_vitrine->banners[m_banner].imagem.nome)) desenharBanner();
+        for (int i = linha() * COLS; i < m_n && i < (linha() + 1) * COLS; i++)
+            if (!strcmp(im.nome, g_apps[m_lista[i]].icone.nome)) desenharApp(i);
     }
 
     bool ocioso() {
-        m_baixador.passo(
-            [this]() -> const loja::Imagem* {
-                for (int i = primeiro(); i < g_n && i < primeiro() + POR_TELA; i++)
-                    if (g_apps[i].icone.nome[0] && !loja::temImagem(g_apps[i].icone)) return &g_apps[i].icone;
-                return nullptr;
-            },
-            [this](const loja::Imagem& im) {
-                for (int i = primeiro(); i < g_n && i < primeiro() + POR_TELA; i++) {
-                    if (strcmp(im.nome, g_apps[i].icone.nome)) continue;
-                    fundo::restaurar(g_fundo, x(i), y(i) - LADO / 2, LADO, LADO);
-                    desenharIcone(g_apps[i], x(i), y(i) - LADO / 2, g_fundo);
-                }
-            });
+        // Com o foco no banner ele para: o Enter abre o que a pessoa está vendo.
+        if (temBanner() && m_zona != BANNER && millis() - m_trocou > TROCA_MS) {
+            const int prox = (m_banner + 1) % g_vitrine->nBanners;
+            if (prox != m_banner && loja::temImagem(g_vitrine->banners[prox].imagem)) trocarBanner(prox);
+            m_trocou = millis();
+        }
+        m_baixador.passo([this] { return falta(); }, [this](const loja::Imagem& im) { chegou(im); });
         return false;
     }
 
-    void seletorFoco(bool ligado) {
-        const int xi = x(m_foco), cy = y(m_foco);
-        if (ligado) seletor::triangulo(xi, cy, corTexto());
-        else fundo::restaurar(g_fundo, xi - seletor::RECUO, cy - seletor::ALTURA / 2 - 1, seletor::LARGURA + 1, seletor::ALTURA + 2);
+    // --- Desenho ---
+    static void contorno(int x, int y, int w, int h, bool ligado) {
+        auto& t = hal::tela();
+        const uint16_t c = ligado ? seletor::cor() : corFundo();
+        t.drawRect(x - 2, y - 2, w + 4, h + 4, c);
+        t.drawRect(x - 3, y - 3, w + 6, h + 6, c);
     }
 
-    void desenharNome() {
-        const loja::App& a = g_apps[m_foco];
-        const Estado e = estadoDe(a);
-        char b[80];
-        snprintf(b, sizeof(b), "%s%s", a.nome,
-                 e == Estado::Antigo  ? L(" · tem atualização", " · update available", " · hay actualización")
-                 : e == Estado::EmDia ? L(" · instalado", " · installed", " · instalada")
-                                      : "");
-        m_nome = texto::trocar(g_fundo, m_nome, Fonte::M12, b, 120, NOME_Y, corNome(), Alinha::Centro);
+    // Imagem crua do catálogo; até ela chegar, um retângulo liso.
+    static void desenharCrua(const loja::Imagem& im, int x, int y, int w, int h) {
+        size_t n;
+        const Bytes d(loja::lerImagem(im, n));
+        if (d && n == 4 + (size_t)w * h * 2 && d.get()[0] == w && d.get()[1] == h)
+            hal::tela().pushImage(x, y, w, h, (const lgfx::swap565_t*)(d.get() + 4));
+        else
+            hal::tela().fillRect(x, y, w, h, cor::tema(escuro()).faixa);
+    }
+
+    void desenharAbas() {
+        auto& t = hal::tela();
+        const char* const nomes[N_ABAS] = {L("Aplicativos", "Apps", "Aplicaciones"), L("Jogos", "Games", "Juegos"),
+                                           L("Papéis de parede", "Wallpapers", "Fondos")};
+        int w[N_ABAS], soma = 0;
+        for (int i = 0; i < N_ABAS; i++) soma += w[i] = texto::largura(Fonte::M12, nomes[i]);
+        const int vao = min(28, (ABA_LARG - soma) / 2);
+        t.fillRect(0, 15, 240, ABA_LINHA_Y - 14, corFundo());
+        t.drawFastHLine(0, ABA_LINHA_Y, 240, corLinha());
+        for (int i = 0, x = ABA_X; i < N_ABAS; x += w[i++] + vao) {
+            const bool vale = i == m_aba;
+            texto::desenhar(g_fundo, vale ? Fonte::M12 : Fonte::R12, nomes[i], x, ABA_Y, vale ? corTexto() : corValor());
+            alvo::aba(x - 6, 15, w[i] + 12, ABA_LINHA_Y - 15);
+            if (!vale) continue;
+            t.fillRect(x - 2, ABA_LINHA_Y - 1, w[i] + 4, 2, seletor::cor());
+            if (m_zona == ABAS) seletor::desenhar(x, ABA_Y, Fonte::M12, true, corFundo());
+        }
+    }
+
+    void desenharBanner() {
+        auto& t = hal::tela();
+        const int n = g_vitrine->nBanners;
+        desenharCrua(g_vitrine->banners[m_banner].imagem, BN_X, BN_Y, BN_L, BN_A);
+        for (int i = 0; n > 1 && i < n; i++)  // um ponto para cada banner
+            t.fillRect(BN_X + BN_L - 7 - (n - 1 - i) * 7, BN_Y + BN_A - 7, 4, 4, i == m_banner ? cor::BRANCO : cor::rgb(0x1E5A22));
+        alvo::item(BN_X, BN_Y, BN_L, BN_A);
+        if (m_zona == BANNER) alvo::foco(BN_X + BN_L / 2, BN_Y + BN_A / 2);
+    }
+
+    void trocarBanner(int i) {
+        m_banner = i;
+        m_trocou = millis();
+        desenharBanner();
+        if (m_zona == BANNER) desenharNome();
+    }
+
+    void desenharApp(int i) {
+        const int cx = CX[i % COLS];
+        desenharIcone(g_apps[m_lista[i]], cx - LADO / 2, ICONE_Y, g_fundo);
+        alvo::item(cx - 23, ICONE_Y - 1, 46, LADO + 4, cx, ICONE_Y + LADO / 2);
+    }
+
+    static int xPapel(int i) { return PP_X + i % PP_COLS * PP_PASSO_X; }
+    static int yPapel(int i) { return PP_Y + i / PP_COLS * PP_PASSO_Y; }
+    void desenharPapel(int i) {
+        desenharCrua(g_tema->papeis[i].imagem, xPapel(i), yPapel(i), PP_L, PP_A);
+        alvo::item(xPapel(i), yPapel(i), PP_L, PP_A);
+        if (m_zona == ITENS && i == m_foco) alvo::foco(xPapel(i) + PP_L / 2, yPapel(i) + PP_A / 2);
+    }
+
+    void marcarItem(bool ligado) {
+        if (m_aba == PAPEIS) {
+            contorno(xPapel(m_foco), yPapel(m_foco), PP_L, PP_A, ligado);
+            if (ligado) alvo::foco(xPapel(m_foco) + PP_L / 2, yPapel(m_foco) + PP_A / 2);
+        }
+        else seletor::desenharEm(CX[m_foco % COLS] - LADO / 2, ICONE_Y + LADO / 2, ligado, corFundo());
+    }
+
+    void desenharItens() {
+        auto& t = hal::tela();
+        if (m_aba == PAPEIS) {
+            for (int i = 0; i < m_n; i++) desenharPapel(i);
+            char p[8];  // em que tema está
+            snprintf(p, sizeof(p), "%d/%d", m_tema + 1, g_vitrine->nTemas);
+            if (m_n) texto::desenhar(g_fundo, Fonte::R12, p, 234, nomeY(), corValor(), Alinha::Direita);
+        } else {
+            t.fillRect(0, ICONE_Y - 1, 240, 135 - ICONE_Y + 1, corFundo());
+            m_nome = {};
+            for (int i = linha() * COLS; i < m_n && i < (linha() + 1) * COLS; i++) desenharApp(i);
+            // Há mais apps embaixo ou em cima?
+            if (linha() < (m_n - 1) / COLS) t.fillTriangle(228, NOME_Y + 5, 233, NOME_Y + 5, 230, NOME_Y + 9, corTexto());
+            if (linha() > 0) t.fillTriangle(217, NOME_Y + 9, 222, NOME_Y + 9, 219, NOME_Y + 5, corTexto());
+        }
+        if (m_zona == ITENS && m_n) marcarItem(true);
+    }
+
+    void desenharNome(const char* aviso = nullptr) {
+        char b[80] = "";
+        if (aviso) strlcpy(b, aviso, sizeof(b));
+        else if (!m_n && m_zona != BANNER) strlcpy(b, L("Nada aqui ainda", "Nothing here yet", "Aún no hay nada"), sizeof(b));
+        else if (m_zona == BANNER) {
+            for (int i = 0; i < g_n; i++)
+                if (!strcmp(g_apps[i].id, g_vitrine->banners[m_banner].app)) strlcpy(b, g_apps[i].nome, sizeof(b));
+        } else if (m_zona == ITENS && m_aba == PAPEIS) {
+            const loja::Papel& p = g_tema->papeis[m_foco];
+            snprintf(b, sizeof(b), "%s · %s%s", g_tema->nome, p.nome, emUso(p) ? L(" · em uso", " · in use", " · en uso")
+                                                                        : noAparelho(p) ? L(" · no aparelho", " · on device", " · en el aparato") : "");
+        } else if (m_zona == ITENS) {
+            const loja::App& a = g_apps[m_lista[m_foco]];
+            const Estado e = estadoDe(a);
+            snprintf(b, sizeof(b), "%s%s", a.nome,
+                     e == Estado::Antigo  ? L(" · tem atualização", " · update available", " · hay actualización")
+                     : e == Estado::EmDia ? L(" · instalado", " · installed", " · instalada")
+                                          : "");
+        }
+        m_nome = texto::trocar(g_fundo, m_nome, Fonte::M12, b, 120, nomeY(), corTexto(), Alinha::Centro);
     }
 
     void desenhar() {
-        fundo::restaurar(g_fundo, 0, 15, 240, 120);
-        barra::desenhar();
+        limpar();
         m_nome = {};
-        for (int i = primeiro(); i < g_n && i < primeiro() + POR_TELA; i++) desenharIcone(g_apps[i], x(i), y(i) - LADO / 2, g_fundo);
-        seletorFoco(true);
-        desenharNome();
-        if (g_n > POR_TELA) {
-            char b[12];
-            snprintf(b, sizeof(b), "%d/%d", m_foco / POR_TELA + 1, (g_n - 1) / POR_TELA + 1);
-            texto::desenhar(g_fundo, Fonte::R12, b, 235, NOME_Y, corNome(), Alinha::Direita);
+        desenharAbas();
+        if (temBanner()) {
+            desenharBanner();
+            contorno(BN_X, BN_Y, BN_L, BN_A, m_zona == BANNER);
         }
+        m_trocou = millis();
+        desenharItens();
+        desenharNome();
+    }
+
+    // --- Papéis de parede ---
+    // Os papéis ficam no cartão, em /system/wallpapers, e aparecem em Personalizar, onde dá para
+    // apagar (ui/fundo.h). Sem o cartão, o escolhido vira a imagem própria da conta, no C:.
+    static bool noAparelho(const loja::Papel& p) {
+        char c[56];
+        fundo::caminhoPapel(p.id, c, sizeof(c));
+        return fundo::numero(p.id) == 0 || drives::existe(c);
+    }
+    void verEmUso() {
+        m_emUso[0] = 0;
+        if (config::conta().fundoArea != fundo::PREF_PROPRIA) return;
+        char c[64];
+        fundo::caminhoProprio(config::idConta(), false, c, sizeof(c));
+        if (!loja::hashDoC(c, m_emUso)) m_emUso[0] = 0;
+    }
+    bool emUso(const loja::Papel& p) const {
+        const int32_t pref = config::conta().fundoArea;
+        if (pref == fundo::PREF_PROPRIA) return m_emUso[0] && !strncmp(m_emUso, p.arquivo.nome, 64);
+        const int w = fundo::numero(p.id);
+        return w >= 0 && w == (pref == config::COR_PADRAO ? 0 : fundo::imagemDaPref(pref));
+    }
+
+    // Enter: baixa se faltar e já põe na área de trabalho.
+    void usarPapel() {
+        const loja::Papel& p = g_tema->papeis[m_foco];
+        if (emUso(p)) return;
+        loja::Erro e = loja::Erro::Ok;
+        const bool cartao = hal::sdMontado();
+        if (!noAparelho(p)) {
+            if (!loja::temImagem(p.arquivo)) e = baixarPapel(p);
+            if (sair()) return;
+            char c[64];
+            if (cartao) {
+                fundo::caminhoPapel(p.id, c, sizeof(c));
+                arquivos::criarPastas("/system/wallpapers");
+            } else {
+                fundo::caminhoProprio(config::idConta(), false, c, sizeof(c));
+            }
+            if (e == loja::Erro::Ok && !loja::copiarPapel(p, c)) e = loja::Erro::Disco;
+            if (e == loja::Erro::Ok && cartao) pacotes::marcarApagado(c, false);
+        }
+        if (e == loja::Erro::Ok) {
+            if (noAparelho(p)) {
+                if (!fundo::usarPapel(p.id, false)) e = loja::Erro::Disco;
+            } else {
+                config::conta().fundoArea = fundo::PREF_PROPRIA;
+                config::conta().papelArea[0] = 0;
+                config::salvarConta();
+            }
+        }
+        if (e != loja::Erro::Ok) {
+            if (e != loja::Erro::Cancelado) {
+                avisarErro(p.nome, e);
+                if (!sair()) desenhar();
+            } else desenharNome();
+            return;
+        }
+        verEmUso();
+        desenharNome();
+    }
+
+    loja::Erro baixarPapel(const loja::Papel& p) {
+        m_baixador.parar();
+        static volatile loja::Erro erro;
+        static loja::Papel qual;
+        qual = p;
+        int mostrado = -1;
+        loja::rodar([] { erro = loja::baixarPapel(qual); });
+        Tecla k;
+        while (loja::ocupada()) {
+            const bool segue = esperar(k, [&] {
+                const int pct = loja::total ? (int)(loja::feito * 10 / loja::total) * 10 : 0;
+                if (pct != mostrado) {
+                    char b[40];
+                    snprintf(b, sizeof(b), L("Baixando… %d%%", "Downloading… %d%%", "Descargando… %d%%"), mostrado = pct);
+                    desenharNome(b);
+                }
+                return !loja::ocupada();
+            });
+            if (!segue || k == Tecla::Esc || k == Tecla::Del) loja::parar();
+        }
+        return erro;
     }
 };
 
-// Traz o catálogo e lê a lista. Falso se não há o que mostrar (já avisou).
-bool carregar() {
+// Com a Loja já fora da memória: só o download e, depois dele, só o Instalador.
+void baixar(const Baixa& b) {
+    m5remote::Segurar semRemote;  // num pacote grande, a ligação dele voltava no meio
+    memoria::imprimir("antes de baixar");
+    telaProgresso(b.nome, L("Baixando… Esc cancela", "Downloading… Esc cancels", "Descargando… Esc cancela"));
+    if (!loja::abrir()) { avisarErro(b.nome, loja::Erro::SemMemoria); return; }
+    volatile loja::Erro erro = loja::Erro::Ok;
+    loja::rodar([&] { erro = loja::baixarPacote(b.url, b.tamanho, b.sha256); });
+    const bool ok = aguardar([] { if (loja::total) progresso(loja::feito, loja::total); });
+    loja::fechar();
+    memoria::imprimir("baixou");
+    const app_instalador::Combinado c{b.id, b.versao, b.permissoes, b.noC};
+    if (ok && erro == loja::Erro::Ok) app_instalador::abrir(loja::disco(), loja::arquivoPacote(), b.novo ? &c : nullptr);
+    else if (ok) avisarErro(b.nome, erro);
+    loja::apagarPacote();
+    memoria::imprimir("instalou");
+}
+
+// Traz o catálogo e lê a lista. Falso se não há o que mostrar (já avisou). Voltando de um download,
+// vale o que está guardado: não liga de novo.
+bool carregar(bool daRede) {
     fundo::restaurar(g_fundo, 0, 15, 240, 120);
     barra::desenhar();
-    texto::desenhar(g_fundo, Fonte::M12, L("Abrindo a Loja…", "Opening the Store…", "Abriendo la Tienda…"), 120, 66, corNome(), Alinha::Centro);
+    texto::desenhar(g_fundo, Fonte::M12, L("Abrindo a Loja…", "Opening the Store…", "Abriendo la Tienda…"), 120, 66, corTexto(), Alinha::Centro);
     volatile loja::Erro erro = loja::Erro::Ok;
     volatile bool valido = false;
     loja::rodar([&] {
-        erro = loja::sincronizar();
+        if (daRede) erro = loja::sincronizar();
         if (erro != loja::Erro::Cancelado) valido = loja::catalogoValido();
     });
     if (!aguardar()) return false;
     // Sem internet, o catálogo guardado ainda serve para ver os apps.
-    g_n = valido ? loja::listar(g_apps.get(), loja::MAX_APPS) : -1;
+    g_n = valido ? loja::listar(g_apps.get(), loja::MAX_APPS, *g_vitrine) : -1;
     Serial.printf("[loja] %d app(s)\n", g_n);
     if (g_n > 0) return true;
     avisarErro(titulo(), erro == loja::Erro::Ok ? loja::Erro::Resposta : (loja::Erro)erro);
@@ -653,30 +1006,29 @@ bool carregar() {
 
 }  // namespace
 
-Saida executar(char* app, size_t tam) {
+Saida passada(char* app, size_t tam, bool daRede) {
     limparPedido();
     g_fundo = Fundo::cor(corFundo());
-    g_fundo.gradiente = true;
-    g_fundo.gradAltura = 23;
-    g_fundo.gradMax = 95;  // 37% na última linha
     g_abrir[0] = 0;
     g_n = 0;
     const String voltar = retomar("loja");
     barra::definirJanela(true);
     g_apps.reset(new (std::nothrow) loja::App[loja::MAX_APPS]);
+    g_vitrine.reset(new (std::nothrow) loja::Vitrine);
+    g_tema.reset(new (std::nothrow) loja::Tema);
     String guardarFoco;
-    if (!g_apps || !loja::abrir()) {
+    if (!g_apps || !g_vitrine || !g_tema || !loja::abrir()) {
         avisarErro(titulo(), loja::Erro::SemMemoria);
     } else {
-        if (carregar()) {
+        if (carregar(daRede)) {
             memoria::imprimir("loja");
-            int foco = 0;
+            int foco = -1;
             bool pagina = false;
             for (int i = 0; i < g_n; i++)
                 if (voltar == g_apps[i].id) { foco = i; pagina = true; }
-            Grade g(foco);
+            Principal g(foco);
             g.executar(pagina);
-            if (g.naPagina()) guardarFoco = g_apps[g.foco()].id;
+            if (g.naPagina() >= 0) guardarFoco = g_apps[g.naPagina()].id;
         } else if (sistema::bloqueioPendente() || pedido() == Pedido::Minimizar) {
             guardarFoco = voltar;
         }
@@ -685,7 +1037,7 @@ Saida executar(char* app, size_t tam) {
     barra::definirFoco({});
     barra::definirJanela(false);
     const bool bloquear = sistema::bloqueioPendente(), minimizar = pedido() == Pedido::Minimizar;
-    if (bloquear || minimizar) {
+    if (bloquear || minimizar || g_baixa || g_abrir[0]) {
         char resumo[64];
         strlcpy(resumo, L("Vendo os apps", "Browsing apps", "Viendo las apps"), sizeof(resumo));
         for (int i = 0; i < g_n; i++)
@@ -693,6 +1045,8 @@ Saida executar(char* app, size_t tam) {
         guardar("loja", guardarFoco.c_str(), resumo);
     }
     g_apps.reset();
+    g_vitrine.reset();
+    g_tema.reset();
     if (bloquear) return Saida::Bloquear;
     if (minimizar) return Saida::Minimizar;
     if (g_abrir[0]) {
@@ -700,6 +1054,16 @@ Saida executar(char* app, size_t tam) {
         return Saida::AbrirApp;
     }
     return Saida::Fechar;
+}
+
+Saida executar(char* app, size_t tam) {
+    g_baixa.reset();
+    for (bool daRede = true;; daRede = false) {
+        const Saida s = passada(app, tam, daRede);
+        const std::unique_ptr<Baixa> b = std::move(g_baixa);
+        if (!b || s != Saida::Fechar) return s;
+        baixar(*b);
+    }
 }
 
 }  // namespace app_loja

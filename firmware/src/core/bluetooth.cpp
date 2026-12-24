@@ -11,6 +11,7 @@
 #include "gadgetbridge.h"
 #include "m5remote.h"
 #include "memoria.h"
+#include "mensagens.h"
 #include "notificacoes.h"
 #include "registro.h"
 #include "relogio.h"
@@ -153,12 +154,22 @@ void zerarConexao() {
     memset(&g_atual, 0, sizeof(g_atual));
 }
 
-void enviar(const char* s) {
-    if (!g_aceito || !g_inscrito) return;
+// Falso se a linha não foi inteira. No modo econômico o celular só busca a cada 0,5 s: com a fila
+// da pilha cheia, "insistir" espera (até 3 s no total) e tenta de novo.
+bool enviar(const char* s, bool insistir = false) {
+    if (!g_aceito || !g_inscrito) return false;
     const size_t mtu = NimBLEDevice::getServer()->getPeerMTU(g_con);
     const size_t parte = mtu > 23 ? mtu - 3 : 20;
+    const uint32_t t0 = millis();
+    static bool cortou = false;  // a linha anterior ficou pela metade: fecha antes da nova
+    if (cortou && !g_tx->notify((const uint8_t*)"\n", 1, g_con)) return false;
+    cortou = false;
     for (size_t i = 0, n = strlen(s); i < n; i += parte)
-        g_tx->notify((const uint8_t*)s + i, min(parte, n - i), g_con);
+        while (!g_tx->notify((const uint8_t*)s + i, min(parte, n - i), g_con)) {
+            if (!insistir || g_con == BLE_HS_CONN_HANDLE_NONE || millis() - t0 > 3000) { cortou = i > 0; return false; }
+            delay(20);
+        }
+    return true;
 }
 
 // Uma linha do celular. O conteúdo das mensagens nunca vai para a serial nem para o registro.
@@ -201,7 +212,10 @@ void tratar(const char* l) {
         if (!gadgetbridge::texto(o, "body", n->texto, sizeof(n->texto)) || !n->texto[0])
             gadgetbridge::texto(o, "subject", n->texto, sizeof(n->texto));
         if (!n->titulo[0]) strlcpy(n->titulo, n->app, sizeof(n->titulo));
-        if (n->titulo[0] || n->texto[0]) {
+        // Uma conversa que dá para responder fica também no app Mensagens. O WhatsApp repete a
+        // notificação ao mudar algo nela: a repetida não entra de novo.
+        const bool repetida = gadgetbridge::verdadeiro(o, "reply") && !mensagens::chegou(id, n->app, n->titulo, n->texto);
+        if (!repetida && (n->titulo[0] || n->texto[0])) {
             notificacoes::adicionar(id, n->app, n->titulo, n->texto);
             Serial.printf("[bt] notificacao de \"%s\"\n", n->app);
         }
@@ -380,9 +394,39 @@ bool receber(bool sim) {
 }
 
 void entrouConta(const char* id) {
-    if (!id) { parar("saiu da conta"); notificacoes::limpar(); return; }
+    if (!id) { parar("saiu da conta"); notificacoes::limpar(); mensagens::limpar(); return; }
     // Sem "Receber mensagens", o Bluetooth é pontual: não volta sozinho.
-    if (config::aparelho().bluetoothLigado && config::conta().mensagens) iniciar();
+    // No "Ao ligar" (core/inicio.h) a pessoa pode pedir que ele suba mesmo assim.
+    const config::Aparelho& a = config::aparelho();
+    if (a.bluetoothLigado && (config::conta().mensagens || (a.modoDesenvolvedor && a.inicioBluetooth == 1))) iniciar();
+}
+
+bool responderMensagem(uint32_t id, const char* texto) {
+    if (!g_ligado || !g_aceito) return false;
+    // Tudo em ASCII, com os acentos em \uXXXX: o Gadgetbridge lê a linha em Latin-1.
+    String s;
+    s.reserve(64 + strlen(texto) * 2);
+    char b[16];
+    s = "{\"t\":\"notify\",\"id\":";
+    snprintf(b, sizeof(b), "%ld", (long)(int32_t)id);  // no celular é um int de Java
+    s += b;
+    s += ",\"n\":\"REPLY\",\"msg\":\"";
+    for (const uint8_t* p = (const uint8_t*)texto; *p;) {
+        uint32_t u = *p++;
+        if (u >= 0xC0) {
+            const int k = u >= 0xF0 ? 3 : u >= 0xE0 ? 2 : 1;
+            u &= 0x3F >> k;
+            for (int i = 0; i < k && (*p & 0xC0) == 0x80; i++) u = (u << 6) | (*p++ & 0x3F);
+        }
+        if (u == '"' || u == '\\') { s += '\\'; s += (char)u; }
+        else if (u >= 0x20 && u < 0x7F) s += (char)u;
+        else if (u <= 0xFFFF) { snprintf(b, sizeof(b), "\\u%04x", (unsigned)u); s += b; }
+    }
+    s += "\"}\n";
+    const bool foi = enviar(s.c_str(), true);
+    if (foi) g_trafego = millis();
+    Serial.printf("[bt] resposta %s\n", foi ? "entregue ao celular" : "nao saiu");
+    return foi;
 }
 
 void pausar(bool sim) {

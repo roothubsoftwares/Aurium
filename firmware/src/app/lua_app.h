@@ -34,6 +34,8 @@ const char* aberto();
 // O app tem estado salvo (está suspenso) para esta conta?
 bool suspenso(const char* id, int conta);
 
+int memoriaDoApp(const char* id);  // o memoria_kb do manifesto, em KB
+
 // Fecha um app suspenso sem abri-lo (Opt + Q na Visão de tarefas): apaga o estado.
 // PROVISÓRIO: o on_close() dele não roda e ainda não há a pergunta "Deseja salvar?".
 void fecharSuspenso(const char* id, int conta);

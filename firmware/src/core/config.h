@@ -26,6 +26,10 @@ struct Aparelho {
     bool procurarAtualizacoes = true;          // 9.11
     bool saudeBateria = false;                 // 9.12: avisos em 20% e 80% (só administrador)
     bool modoDesenvolvedor = false;            // 12.3
+    bool receptorUsb = true;                   // teclado e mouse na porta USB (core/receptor.h)
+    uint8_t mouseVel = 3;                      // velocidade do ponteiro, 1 a 5
+    // Sobe ao ligar (core/inicio.h)? -1 = como estava, 0 = não, 1 = sim. Só com o modo desenvolvedor.
+    int8_t inicioWifi = -1, inicioBluetooth = -1, inicioRemote = -1;
 };
 
 // Preferências de uma conta. COR_PADRAO = usar o wallpaper padrão.
@@ -36,16 +40,20 @@ struct Conta {
     bool porcentagem = true;                   // 9.3: porcentagem + desenho da bateria
     int32_t fundoArea = COR_PADRAO;            // ou uma cor sólida RGB565
     int32_t fundoBloqueio = COR_PADRAO;
+    // De que papel de parede do aparelho veio a imagem própria (ui/fundo.h); "" = de um arquivo.
+    char papelArea[24] = "", papelBloqueio[24] = "";
     uint16_t corBarra = cor::DESTAQUE;         // a cor padrão (ui/cores.h)
     bool bordaGrossa = false;                  // 9.7
     uint8_t tamanhoTexto = 0;                  // 0 pequeno, 1 médio, 2 grande (ui/estilo.h)
     bool mensagens = false;                    // 9.1: receber as mensagens do celular
+    uint8_t tecladoUsb = 0;                    // idioma do teclado na porta USB, com os mesmos números
+    uint8_t tecladoPc = 0;                     // teclado pelo cabo USB: 0 = o do idioma, 1 pt, 2 en, 3 es
     bool pastasEmLista = false;                // a janela de pastas: blocos ou lista
     // Apps escolhidos do dock (2026-12-22), na ordem. O Meu M5, a Lixeira e o Editar são fixos
     // e não entram aqui.
     static constexpr int MAX_AREA = 8;
-    char area[MAX_AREA][24] = {"configuracoes", "remote", "loja", "terminal", "editor", "arquivos"};
-    int nArea = 6;
+    char area[MAX_AREA][24] = {"configuracoes", "remote", "loja", "terminal", "arquivos"};
+    int nArea = 5;
 };
 
 // --- Aparelho ----------------------------------------------------------------------------

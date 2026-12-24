@@ -10,6 +10,7 @@ void iniciar();
 
 bool procurando();  // a procura do boot ainda não acabou (outra conexão TLS espera por ela)
 bool disponivel();
+bool conferida();          // a procura deu certo desde que o aparelho ligou
 const char* versaoNova();  // "" se não houver
 
 }  // namespace atualizacao

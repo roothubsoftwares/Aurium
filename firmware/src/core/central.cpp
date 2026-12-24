@@ -20,6 +20,7 @@
 #include "drives.h"
 #include "idioma.h"
 #include "m5remote.h"
+#include "usb_modo.h"
 #include "ota.h"
 #include "registro.h"
 #include "sistema.h"
@@ -182,6 +183,10 @@ void pedirSistema(JsonDocument& d) {
     if (const char* m = impedimento()) { negar(m); return; }
     const char* sig = d["sig"] | "";
     if (!*sig || strlen(sig) > MAX_SIG) { negar("assinatura"); return; }
+    // A versão nova passa pelo cartão, e quem grava é a recuperação (core/ota.h).
+    if (usb_modo::modo() == usb_modo::Modo::Pendrive) { negar("pendrive"); return; }
+    if (!hal::sdMontado()) { negar("semcartao"); return; }
+    if (SD.totalBytes() - SD.usedBytes() < 5u * 1024 * 1024) { negar("sem_espaco"); return; }
     g_sig = strdup(sig);
     if (!g_sig) { negar("sem_memoria"); return; }
     g_passo = Passo::PedirSistema;
@@ -276,15 +281,16 @@ void instalarApp() {
 void instalarSistema() {
     assinatura::Manifesto m;
     const assinatura::Resultado ra = conferirSig(g_sig, &m);
+    const String sig = g_sig;
     free(g_sig);
     g_sig = nullptr;
     if (ra != assinatura::Resultado::Ok || strcmp(m.tipo, "sistema")) { g_passo = Passo::Nada; negar("assinatura"); return; }
     char msg[360];
     snprintf(msg, sizeof(msg),
-             L("O PC \"%s\" quer instalar o Aurium OS %s%s. O aparelho vai reiniciar, e o que não foi salvo será perdido. A versão atual (%s) fica guardada, e ele volta para ela se a nova não ligar.",
-               "The PC \"%s\" wants to install Aurium OS %s%s. The device will restart and anything unsaved will be lost. The current version (%s) is kept, and it goes back to it if the new one doesn't start.",
-               "El PC \"%s\" quiere instalar Aurium OS %s%s. El equipo se reiniciará y lo no guardado se perderá. La versión actual (%s) se guarda, y vuelve a ella si la nueva no arranca."),
-             g_pc, m.versao, m.chaveTeste ? L(" (chave de TESTE)", " (TEST key)", " (clave de PRUEBA)") : "", AURIUM_VERSAO);
+             L("O PC \"%s\" quer instalar o Aurium OS %s%s. O aparelho vai reiniciar, e o que não foi salvo será perdido. Não desligue até terminar.",
+               "The PC \"%s\" wants to install Aurium OS %s%s. The device will restart and anything unsaved will be lost. Don't turn it off until it is done.",
+               "El PC \"%s\" quiere instalar Aurium OS %s%s. El equipo se reiniciará y lo no guardado se perderá. No lo apagues hasta que termine."),
+             g_pc, m.versao, m.chaveTeste ? L(" (chave de TESTE)", " (TEST key)", " (clave de PRUEBA)") : "");
     dizer("confirme");
     const bool sim = popup::mostrar(popup::Categoria::Decisao, L("Atualizar o sistema", "System update", "Actualizar el sistema"), msg) ==
                      popup::Escolha::Sim;
@@ -293,7 +299,7 @@ void instalarSistema() {
     const char* tit = "Aurium OS";
     janela::telaProgresso(tit, L("Atualizando… não desligue o aparelho.", "Updating… don't turn off the device.",
                                  "Actualizando… no apagues el equipo."));
-    if (ota::fluxoComecar(m) != ota::Resultado::Ok) { g_passo = Passo::Nada; negar("gravacao"); return; }
+    if (ota::fluxoComecar(m, sig.c_str()) != ota::Resultado::Ok) { g_passo = Passo::Nada; negar("gravacao"); return; }
     g_total = m.tamanho;
     g_feito = 0;
     g_ultimo = millis();

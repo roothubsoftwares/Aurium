@@ -10,6 +10,15 @@
 #include "../hal/hal.h"
 #include "memoria.h"
 #include "raiz_isrg.h"
+#include "esp_task_wdt.h"
+#include "../app/lua_app.h"
+#include "../hal/teclado.h"
+#include "atualizacao.h"
+#include "config.h"
+#include "idioma.h"
+#include "m5remote.h"
+#include "ota.h"
+#include "wifi.h"
 
 namespace pacotes {
 
@@ -18,15 +27,58 @@ namespace {
 const Item ITENS[] = {
     {"Français", "raw.githubusercontent.com", "/roothubsoftwares/Aurium/main/pacotes/lang/fr.json",
      "955b8635b4ea91a57fc744736501a487c6a47d51387f7fd6a8db7f98ead16fdc", "/system/lang/fr.json", 64 * 1024},
+    // Os papéis de parede que não ficam no firmware (CLAUDE.md 13.1), no cartão.
+    {"Aurium Mountain 1", "raw.githubusercontent.com", "/roothubsoftwares/Aurium/main/pacotes/wallpapers/noite.raw",
+     "78bbc475c40507272a0a02c261002ecb00cd3cabf386b9b893fc3c4423ee3ae0", "/system/wallpapers/noite.raw", 64800},
+    {"Aurium Mountain 2", "raw.githubusercontent.com", "/roothubsoftwares/Aurium/main/pacotes/wallpapers/dia.raw",
+     "c59130bd5bb3072f3a8548e8f8f159eb3d49c3b40749db44a9daa7ef0fe02c18", "/system/wallpapers/dia.raw", 64800},
+    {"Aurium Mountain 3", "raw.githubusercontent.com", "/roothubsoftwares/Aurium/main/pacotes/wallpapers/dourado.raw",
+     "686f173d5bf698a5ddafb36febd208e29b03a7a5df101a3bd21cbddef878ed48", "/system/wallpapers/dourado.raw", 64800},
+    {"Aurium Mountain 4", "raw.githubusercontent.com", "/roothubsoftwares/Aurium/main/pacotes/wallpapers/nevoa.raw",
+     "1275cc76186f90d0e01c53f51b1eb3072c6a3d91aeb3ed8d16a0c4ab444b36f5", "/system/wallpapers/nevoa.raw", 64800},
+    {"Aurium Mountain 5", "raw.githubusercontent.com", "/roothubsoftwares/Aurium/main/pacotes/wallpapers/aurora.raw",
+     "d7c9c27c810ba747a21c7ac10dc49f3d6a20b9e253d6096e9cb0b71f44eb44d0", "/system/wallpapers/aurora.raw", 64800},
 };
 constexpr int N = sizeof(ITENS) / sizeof(ITENS[0]);
+
+// Em segundo plano (tick): uma tarefa por vez, que para se a pessoa apertar uma tecla.
+constexpr uint32_t CALMA_MS = 20000;   // sem teclas antes de começar
+constexpr uint32_t DE_NOVO_MS = 60000; // depois de uma falha
+constexpr int MAX_FALHAS = 2;          // de cada item, por boot: um com problema não segura os outros
+volatile bool g_baixando = false, g_parar = false, g_idiomaNovo = false;
+volatile uint8_t g_falhas[N] = {};
+int g_semRam = 0;                      // vezes sem RAM para o TLS
+volatile uint32_t g_ultimaFalha = 0;   // millis(); 0 = nenhuma
+uint32_t g_teclaNoInicio = 0;
+bool g_completo = false;
+
+bool interrompido() { return g_parar || teclado::ultimaAtividade() != g_teclaNoInicio; }
 
 }  // namespace
 
 int quantidade() { return N; }
 const Item& item(int i) { return ITENS[i]; }
+// Tudo o que é baixado pede o cartão, também os idiomas (que ficam no C:): sem ele, só o básico.
+bool cabe(const Item& it) { return hal::sdMontado() && drives::montado(it.destino); }
 
-bool instalar(const Item& it, void (*aviso)(void*, Etapa, size_t, size_t), void* ctx) {
+// Um arquivo vazio ao lado do lugar dele, no próprio cartão: noite.raw.apagado.
+bool apagado(const Item& it) {
+    char m[64];
+    snprintf(m, sizeof(m), "%s.apagado", it.destino);
+    return drives::existe(m);
+}
+
+void marcarApagado(const char* destino, bool sim) {
+    bool nosso = false;
+    for (const Item& it : ITENS) nosso |= !strcmp(it.destino, destino);
+    if (!nosso || !drives::montado(destino)) return;
+    char m[64];
+    snprintf(m, sizeof(m), "%s.apagado", destino);
+    if (sim) { File f = drives::de(m).open(m, FILE_WRITE); if (f) f.close(); }
+    else if (drives::existe(m)) drives::de(m).remove(m);
+}
+
+bool instalar(const Item& it, void (*aviso)(void*, Etapa, size_t, size_t), void* ctx, bool (*parar)()) {
     // O destino decide o drive (core/drives.h): os idiomas ficam no C:. O arquivo baixa ao lado
     // dele, como .part, e só troca de nome depois de conferido.
     if (!drives::montado(it.destino)) return false;
@@ -73,7 +125,7 @@ bool instalar(const Item& it, void (*aviso)(void*, Etapa, size_t, size_t), void*
     mbedtls_sha256_starts(&sha, 0);
     uint8_t buf[512];
     size_t lido = 0;
-    bool estourou = false;
+    bool estourou = false, gravou = true;
     uint32_t ultimo = millis();
     aviso(ctx, Etapa::Baixando, 0, total);
     while (cli.connected() || cli.available()) {
@@ -87,7 +139,8 @@ bool instalar(const Item& it, void (*aviso)(void*, Etapa, size_t, size_t), void*
         lido += n;
         if (lido > it.maximo) { estourou = true; break; }
         mbedtls_sha256_update(&sha, buf, n);
-        f.write(buf, n);
+        if (f.write(buf, n) != (size_t)n) { gravou = false; break; }  // o disco encheu
+        if (parar && parar()) break;
         aviso(ctx, Etapa::Baixando, lido, total);
     }
     cli.stop();
@@ -98,7 +151,7 @@ bool instalar(const Item& it, void (*aviso)(void*, Etapa, size_t, size_t), void*
     aviso(ctx, Etapa::Conferindo, lido, total);
     char hex[65];
     for (int i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", dig[i]);
-    const bool completo = !estourou && lido > 0 && (total == 0 || lido == total);
+    const bool completo = gravou && !estourou && lido > 0 && (total == 0 || lido == total);
     if (!completo || strcmp(hex, it.sha256)) {
         Serial.printf("[pacotes] %s: %s (%u bytes)\n", it.nome, completo ? "hash diferente, recusado" : "incompleto",
                       (unsigned)lido);
@@ -111,6 +164,45 @@ bool instalar(const Item& it, void (*aviso)(void*, Etapa, size_t, size_t), void*
     Serial.printf("[pacotes] %s: %s (%u bytes, sha256 ok)\n", it.nome, ok ? "instalado" : "ERRO ao gravar",
                   (unsigned)lido);
     return ok;
+}
+
+void tick() {
+    if (g_idiomaNovo) {  // na tarefa principal, que é quem usa os textos
+        g_idiomaNovo = false;
+        idioma::carregarInstalados();
+    }
+    if (g_completo || g_baixando || g_semRam >= 3 || !config::idConta()[0]) return;
+    const uint32_t agora = millis();
+    if (agora - teclado::ultimaAtividade() < CALMA_MS || (g_ultimaFalha && agora - g_ultimaFalha < DE_NOVO_MS)) return;
+    if (!hal::sdMontado() || wifi::estado() != wifi::Estado::Conectado || atualizacao::procurando() ||
+        ota::copiando() || lua_app::aberto()[0]) return;
+    static int k;
+    k = -1;
+    for (int i = 0; i < N; i++)  // o que falhou menos vai primeiro
+        if (g_falhas[i] < MAX_FALHAS && !drives::existe(ITENS[i].destino) && !apagado(ITENS[i]) && (k < 0 || g_falhas[i] < g_falhas[k])) k = i;
+    if (k < 0) { g_completo = true; return; }
+    if (!m5remote::liberarMemoria()) { g_semRam++; g_ultimaFalha = agora; return; }
+    g_teclaNoInicio = teclado::ultimaAtividade();
+    g_parar = false;
+    g_baixando = true;
+    const auto corpo = [](void*) {
+        const bool ok = instalar(ITENS[k], [](void*, Etapa, size_t, size_t) {}, nullptr, interrompido);
+        if (!ok && !interrompido()) { g_falhas[k] = g_falhas[k] + 1; g_ultimaFalha = millis(); }
+        if (ok && !strncmp(ITENS[k].destino, "/system/lang/", 13)) g_idiomaNovo = true;
+        g_baixando = false;
+        vTaskDelete(nullptr);
+    };
+    // Pilha de 12 KB: o handshake do mbedTLS usa ~7 KB dela.
+    if (xTaskCreatePinnedToCore(corpo, "pacotes", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+        g_semRam++;
+        g_ultimaFalha = agora;
+        g_baixando = false;
+    }
+}
+
+void pararDownload() {
+    g_parar = true;
+    for (int i = 0; g_baixando && i < 1200; i++) { esp_task_wdt_reset(); delay(10); }
 }
 
 }  // namespace pacotes

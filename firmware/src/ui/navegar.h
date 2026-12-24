@@ -18,6 +18,7 @@ struct Pedido {
     Destino destino = Destino::Nenhum;
     int item = -1;         // Configurações: o item aberto direto (-1 = o menu)
     char app[24] = "";     // App: qual
+    bool fechar = false;   // Area: o app da tela fecha em vez de minimizar
     char origem[24] = "";  // o app que estava na tela
 };
 
@@ -29,7 +30,11 @@ bool pendente();
 Destino destino();
 Pedido tomar();            // tira o pedido: quem chama vai cumprir
 
+void irParaApp(const char* id);  // a tela em uso guarda o estado e o app abre por cima
 void irParaArea();         // a tela em uso guarda o estado e sai, como no Minimizar
+
+void cliqueNaBarra(int x);  // o mouse, em qualquer janela ou na área de trabalho
+bool fechando();           // a saída pedida é o Fechar: a tela não guarda o estado
 
 void naVisaoDeTarefas(bool sim);  // lá, Opt + Tab fecha e Alt + Tab anda pelos cartões
 

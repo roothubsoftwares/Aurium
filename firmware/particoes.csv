@@ -1,0 +1,9 @@
+# 2026-12-23: uma cópia só do sistema. A reserva fica no cartão SD (core/ota.h) e quem a instala é
+# o programa de recuperação (recuperacao/), que fica na parte "factory".
+# Name,   Type, SubType,  Offset,   Size, Flags
+nvs,      data, nvs,      0x9000,   0x5000,
+otadata,  data, ota,      0xe000,   0x2000,
+app0,     app,  ota_0,    0x10000,  0x480000,
+recupera, app,  factory,  0x490000, 0xC0000,
+spiffs,   data, spiffs,   0x550000, 0x2A0000,
+coredump, data, coredump, 0x7F0000, 0x10000,

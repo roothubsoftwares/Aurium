@@ -11,6 +11,7 @@
 #include "../core/relogio.h"
 #include "../core/sistema.h"
 #include "../hal/hal.h"
+#include "ponteiro.h"
 #include "../hal/teclado.h"
 #include "cores.h"
 #include "fundo.h"
@@ -117,6 +118,7 @@ void desenharTudo(Estado& e, int conta) {
     desenharClima(e, true);
     desenharSeta();
     atualizarRelogio(e, true);
+    alvo::tecla(0, 0, 240, 135, teclado::Tecla::Cima, 2, 2);
 }
 
 // Qualquer tecla abre (2026-12-21; antes só o ▲, que continua como a dica na tela).
@@ -245,6 +247,7 @@ bool noLugar() {
     aviso_bateria::pausar(true);  // nenhum aviso por cima do bloqueio e da senha
     navegar::pausar(true);        // nem atalhos do sistema
     struct Retomar { ~Retomar() { aviso_bateria::pausar(false); navegar::pausar(false); } } retomar;
+    struct Alvos { alvo::Guardados* g = alvo::guardar(); ~Alvos() { alvo::devolver(g); } } alvos;
     const uint32_t t0 = millis();
     const bool guardou = guardarTela();
     const bool naRam = !guardou && guardarTelaRam();

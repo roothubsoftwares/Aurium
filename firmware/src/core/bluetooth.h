@@ -26,6 +26,11 @@ bool ligar(bool sim);
 // "Receber mensagens do celular", da conta. Ligar também liga o Bluetooth.
 bool receber(bool sim);
 
+// Responde a uma notificação do celular (ui/app_mensagens): o Gadgetbridge usa o "Responder" dela,
+// então sai pelo próprio WhatsApp, Instagram... Falso se não foi para o celular; que ele recebeu
+// não quer dizer que o aplicativo enviou.
+bool responderMensagem(uint32_t id, const char* texto);
+
 // A conta entrou (liga se estava ligado) ou saiu (nullptr: desliga, sem mudar a escolha).
 void entrouConta(const char* id);
 void atualizar();  // a cada volta

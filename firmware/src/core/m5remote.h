@@ -53,6 +53,9 @@ enum class Estado : uint8_t {
 // que haja uma sessão (aí desliga quando a sessão acabar).
 void ligar(bool sim);
 bool ligado();
+// Desligado no Gerenciador de tarefas: encerra a sessão e não volta nem para os computadores
+// seguros, até ligar(true) (o app aberto) ou o aparelho reiniciar.
+void pararAteAbrir();
 
 // Computadores seguros (2026-12-23): o PC que a pessoa aceitou e marcou como seguro tem uma chave
 // e entra sem o pop-up, pela rede local, pelo cabo ou pela internet, mesmo com o app fechado. Para
@@ -68,6 +71,15 @@ bool liberarMemoria(uint32_t ms = 60000);
 // Solta a ligação parada (nunca uma sessão nem com o app aberto), por pelo menos 'ms'. Quem abre
 // um app usa quando a RAM está apertada; ela só volta quando couber de novo.
 void soltarParada(uint32_t ms = 60000);
+// Solta a ligação parada e não deixa ela voltar enquanto isto existir: um app grande aberto, ou
+// um pacote sendo baixado e instalado. Só na tarefa principal.
+struct Segurar {
+    explicit Segurar(bool sim = true);
+    ~Segurar();
+    void ligar();
+private:
+    bool m_sim = false;
+};
 
 Estado estado();
 const char* id();          // "482913057"

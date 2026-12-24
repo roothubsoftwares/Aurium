@@ -9,6 +9,9 @@
 #include "esp_task_wdt.h"
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
+#include "../ui/ponteiro.h"
+#include "hid_mouse.h"
+#include "receptor.h"
 #include <Preferences.h>
 #include "arquivos.h"
 #include "config.h"
@@ -196,7 +199,7 @@ void executar(char* linha) {
         return;
     }
     const bool soSerial = !strcmp(cmd, "arq-abrir") || !strcmp(cmd, "arq-b64") || !strcmp(cmd, "arq-fechar") ||
-                          !strcmp(cmd, "arq-bin") || !strcmp(cmd, "rm") || !strcmp(cmd, "remote") || !strcmp(cmd, "tecla") || !strcmp(cmd, "arq-ler") ||
+                          !strcmp(cmd, "arq-bin") || !strcmp(cmd, "rm") || !strcmp(cmd, "remote") || !strcmp(cmd, "tecla") || !strcmp(cmd, "mouse") || !strcmp(cmd, "hid") || !strcmp(cmd, "arq-ler") ||
                           !strcmp(cmd, "tela-ler");
     if (soSerial && !shell::liberado()) {
         Serial.printf("%s: so com o modo desenvolvedor ligado (Configuracoes > Sistema)\n", cmd);
@@ -225,6 +228,61 @@ void executar(char* linha) {
         Serial.println(arg && teclado::simular(arg) ? "ok" : "uso: tecla <opt+v|fn+;|enter|...>");
         return;
     }
+    if (!strcmp(cmd, "mouse")) {  // teste, sem o receptor: mouse em X Y | clique [d] | aperta | solta | roda N | onde
+        int a = 0, b = 0;
+        if (arg && sscanf(arg, "em %d %d", &a, &b) == 2) { ponteiro::irPara(a, b); ponteiro::mover(0, 0, 0, ponteiro::estado().botoes); }
+        else if (arg && !strncmp(arg, "clique", 6)) {
+            ponteiro::mover(0, 0, 0, strchr(arg + 6, 'd') ? ponteiro::DIREITO : ponteiro::ESQUERDO);
+            ponteiro::mover(0, 0, 0, 0);
+        } else if (arg && !strcmp(arg, "some")) ponteiro::sumir();
+        else if (arg && !strcmp(arg, "aperta")) ponteiro::mover(0, 0, 0, ponteiro::ESQUERDO);
+        else if (arg && !strcmp(arg, "solta")) ponteiro::mover(0, 0, 0, 0);
+        else if (arg && sscanf(arg, "roda %d", &a) == 1) ponteiro::mover(0, 0, a, 0);
+        const auto e = ponteiro::estado();
+        Serial.printf("mouse em %d,%d %s; receptor %d (teclado %d, mouse %d)\n", e.x, e.y, e.visivel ? "na tela" : "escondido",
+                      (int)receptor::estado(), receptor::temTeclado(), receptor::temMouse());
+        if (arg && !strcmp(arg, "onde")) alvo::listar([](const char* s) { Serial.println(s); });
+        return;
+    }
+    if (!strcmp(cmd, "hid")) {  // teste: o que o receptor mandaria, "hid 1 02 00 04" (1 teclado, 2 mouse)
+        uint8_t d[8] = {};
+        int n = 0;
+#ifdef AURIUM_TESTE_SERIAL
+        if (arg && !strcmp(arg, "testar")) {  // descritores de mouses de verdade e um relatório de cada
+            struct T { const char* nome; std::initializer_list<uint8_t> desc, rel; int8_t quer[4]; };
+            static const T TESTES[] = {
+                {"comum", {5, 1, 9, 2, 0xA1, 1, 9, 1, 0xA1, 0, 5, 9, 0x19, 1, 0x29, 3, 0x15, 0, 0x25, 1, 0x95, 3, 0x75, 1, 0x81, 2,
+                           0x95, 1, 0x75, 5, 0x81, 3, 5, 1, 9, 0x30, 9, 0x31, 9, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 8, 0x95, 3,
+                           0x81, 6, 0xC0, 0xC0}, {1, 5, 0xFB, 0xFF}, {1, 5, -5, -1}},
+                {"12 bits", {5, 1, 9, 2, 0xA1, 1, 0x85, 2, 9, 1, 0xA1, 0, 5, 9, 0x19, 1, 0x29, 0x10, 0x15, 0, 0x25, 1, 0x95, 0x10,
+                             0x75, 1, 0x81, 2, 5, 1, 0x16, 1, 0xF8, 0x26, 0xFF, 7, 0x75, 0x0C, 0x95, 2, 9, 0x30, 9, 0x31, 0x81, 6,
+                             0x15, 0x81, 0x25, 0x7F, 0x75, 8, 0x95, 1, 9, 0x38, 0x81, 6, 5, 0x0C, 0x0A, 0x38, 2, 0x95, 1, 0x81, 6,
+                             0xC0, 0xC0}, {2, 1, 0, 0xFD, 0x2F, 0, 1, 0}, {1, -3, 2, 1}},
+                {"16 bits", {5, 0x0C, 9, 1, 0xA1, 1, 0x85, 3, 0x19, 1, 0x2A, 0x3C, 2, 0x75, 0x10, 0x95, 1, 0x81, 0, 0xC0,
+                             5, 1, 9, 2, 0xA1, 1, 0x85, 1, 9, 1, 0xA1, 0, 5, 9, 0x19, 1, 0x29, 5, 0x15, 0, 0x25, 1, 0x95, 5, 0x75, 1,
+                             0x81, 2, 0x95, 1, 0x75, 3, 0x81, 1, 5, 1, 9, 0x30, 9, 0x31, 0x16, 1, 0x80, 0x26, 0xFF, 0x7F, 0x75, 0x10,
+                             0x95, 2, 0x81, 6, 0xA4, 9, 0x48, 0x75, 2, 0x95, 1, 0xB1, 2, 0xB4, 9, 0x38, 0x15, 0x81, 0x25, 0x7F,
+                             0x75, 8, 0x95, 1, 0x81, 6, 0xC0, 0xC0}, {1, 2, 0x2C, 1, 0xD4, 0xFE, 0xFF}, {2, 127, -127, -1}},
+            };
+            for (const T& t : TESTES) {
+                const auto m = hid_mouse::ler(t.desc.begin(), t.desc.size());
+                int8_t s[4] = {};
+                const bool ok = m.vale() && hid_mouse::simples(m, t.rel.begin(), t.rel.size(), (uint8_t*)s) && !memcmp(s, t.quer, 4);
+                Serial.printf("mouse %s: %s (%d %d %d %d)\n", t.nome, ok ? "ok" : "FALHOU", s[0], s[1], s[2], s[3]);
+            }
+            const uint8_t outro[] = {3, 1, 2};
+            const auto m = hid_mouse::ler(TESTES[2].desc.begin(), TESTES[2].desc.size());
+            uint8_t s[4];
+            Serial.printf("relatorio de outro: %s; descritor cortado: %s\n", hid_mouse::simples(m, outro, 3, s) ? "FALHOU" : "ok",
+                          hid_mouse::ler(TESTES[0].desc.begin(), 9).vale() ? "FALHOU" : "ok");
+            return;
+        }
+#endif
+        const int qual = arg ? atoi(arg) : 0;
+        for (char* p = arg ? strchr(arg, ' ') : nullptr; p && n < 8; p = strchr(p + 1, ' ')) d[n++] = strtoul(p + 1, nullptr, 16);
+        if (qual == 1 || qual == 2) receptor::simular(qual, d, qual == 1 ? 8 : max(n, 3));
+        return;
+    }
 #ifdef AURIUM_TESTE_SERIAL
     if (!strcmp(cmd, "bt-dados")) {  // teste: base64 do que o celular mandaria
         uint8_t b[96];
@@ -235,12 +293,14 @@ void executar(char* linha) {
     }
 #endif
     if (!strcmp(cmd, "tela-ler")) {  // teste: a tela de agora em base64 (RGB565), mesmo sem conta
-        uint16_t px[120];
+        static uint16_t px[120];
+        static int linha;
         uint8_t t[324];
         size_t k;
         Serial.println("tela 240 135");
         for (int i = 0; i < 270; i++) {
-            hal::tela().readRect(i % 2 * 120, i / 2, 120, 1, px);
+            linha = i;
+            hal::entre([] { hal::lerCru(linha % 2 * 120, linha / 2, 120, 1, px); });  // com a seta do mouse
             mbedtls_base64_encode(t, sizeof(t), &k, (uint8_t*)px, sizeof(px));
             Serial.printf(":%s\n", (char*)t);
             esp_task_wdt_reset();

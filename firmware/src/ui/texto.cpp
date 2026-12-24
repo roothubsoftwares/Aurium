@@ -18,13 +18,19 @@ struct FonteCarregada {
 };
 
 // As tabelas de cada fonte (~1,7 KB de RAM cada) são carregadas no primeiro uso.
+// O programa de recuperação (recuperacao/) só leva três: ele tem 768 KB ao todo.
+#ifdef AURIUM_RECUPERACAO
+#define EXTRA(f) fonte_roboto_12
+#else
+#define EXTRA(f) f
+#endif
 FonteCarregada g_fontes[] = {
-    FonteCarregada(fonte_roboto_12), FonteCarregada(fonte_roboto_14),
-    FonteCarregada(fonte_roboto_18), FonteCarregada(fonte_roboto_40), FonteCarregada(fonte_roboto_22),
-    FonteCarregada(fonte_poppins_12), FonteCarregada(fonte_roboto_m12), FonteCarregada(fonte_roboto_m8),
-    FonteCarregada(fonte_roboto_34), FonteCarregada(fonte_ubuntu_12), FonteCarregada(fonte_ubuntu_b12),
-    FonteCarregada(fonte_roboto_m14), FonteCarregada(fonte_roboto_16), FonteCarregada(fonte_roboto_m16),
-    FonteCarregada(fonte_roboto_26),
+    FonteCarregada(fonte_roboto_12), FonteCarregada(EXTRA(fonte_roboto_14)),
+    FonteCarregada(EXTRA(fonte_roboto_18)), FonteCarregada(EXTRA(fonte_roboto_40)), FonteCarregada(EXTRA(fonte_roboto_22)),
+    FonteCarregada(EXTRA(fonte_poppins_12)), FonteCarregada(fonte_roboto_m12), FonteCarregada(EXTRA(fonte_roboto_m8)),
+    FonteCarregada(EXTRA(fonte_roboto_34)), FonteCarregada(EXTRA(fonte_ubuntu_12)), FonteCarregada(EXTRA(fonte_ubuntu_b12)),
+    FonteCarregada(fonte_roboto_m14), FonteCarregada(EXTRA(fonte_roboto_16)), FonteCarregada(EXTRA(fonte_roboto_m16)),
+    FonteCarregada(EXTRA(fonte_roboto_26)),
 };
 
 const lgfx::IFont* obter(Fonte f) {

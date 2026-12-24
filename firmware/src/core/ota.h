@@ -1,19 +1,22 @@
 #pragma once
 
-// Atualização do sistema pelas duas partes da flash (A = app0, B = app1), 2026-12-21.
-// Ver docs/PLANO_ARMAZENAMENTO.md, etapa 4.
+// Atualização e reserva do sistema (2026-12-23, no lugar das partes A e B de 2026-12-21).
 //
-// - O sistema roda de uma parte e a nova versão é gravada na outra. A que está rodando
-//   nunca é apagada: se a nova não subir, o aparelho volta para ela.
-// - A imagem só é gravada depois de conferida a assinatura Ed25519 (core/assinatura.h),
-//   com o tipo "sistema", e o SHA-256 do arquivo inteiro.
-// - Volta automática: depois de instalar, a versão nova fica "em teste". Cada boot dela
-//   conta uma tentativa; ao entrar numa conta, ela é confirmada. Se três boots seguidos
-//   não chegarem lá (travou, reiniciou sozinha), o aparelho volta para a parte anterior.
-//   [Limite: um defeito que trave antes do setup() rodar não é pego; o bootloader da
-//   Arduino não traz a volta automática do ESP-IDF.]
-// - "Voltar para a versão anterior": troca a parte de boot para a outra, se ela tiver uma
-//   imagem válida.
+// A flash tem uma cópia só do sistema (app0) e um programa pequeno de recuperação (recuperacao/,
+// na parte "factory"), porque o sistema não consegue se regravar enquanto roda:
+//
+// - Instalar: o arquivo assinado fica no cartão, o sistema confere e pede a recuperação, que
+//   confere de novo, grava na app0 e reinicia. Sem o cartão, só pelo cabo.
+// - A reserva: depois que uma versão chega a uma conta, uma cópia dela vai para o cartão, em
+//   segundo plano (/sistema/reserva.bin), e a reserva de antes vira /sistema/anterior.bin. Ao lado
+//   fica um .mac: versão, tamanho e SHA-256, com um HMAC feito com um segredo do aparelho (NVS).
+//   Um cartão mexido em outro computador não passa por ali.
+// - A versão nova fica "em teste" até entrar numa conta. Três boots sem chegar lá, ou três
+//   travamentos seguidos de uma versão qualquer, abrem a recuperação.
+// - Se a imagem da app0 estiver estragada, ou travar antes do setup(), quem abre a recuperação é
+//   o próprio bootloader.
+//
+// O que os dois lados combinam está em ota_comum.h.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -21,41 +24,47 @@
 
 namespace ota {
 
-// No começo do boot: conta a tentativa da versão em teste e volta para a anterior depois
-// de três boots sem confirmação.
+// No começo do boot, antes de quase tudo: conta as tentativas e, se for o caso, reinicia na recuperação.
 void aoIniciar();
 
-// Ao entrar numa conta: a versão em teste deu certo.
+// Ao entrar numa conta: a versão deu certo. A reserva é feita um pouco depois.
 void confirmar();
+void tick();  // a cada volta: começa a reserva quando o aparelho está calmo
 
 bool emTeste();
 
-enum class Resultado { Ok, SemArquivo, AssinaturaInvalida, TipoErrado, Grande, ErroGravacao, ErroLeitura };
+enum class Resultado { Ok, SemArquivo, AssinaturaInvalida, TipoErrado, Grande, ErroGravacao, ErroLeitura, SemCartao };
 const char* texto(Resultado r);
 
-// progresso(feito, total) durante a conferência (fase 0) e a gravação (fase 1).
 typedef void (*Progresso)(int fase, uint32_t feito, uint32_t total);
 
-// Confere 'arquivo' (no cartão) com 'arquivo.sig' e grava na outra parte. Não reinicia:
-// quem chama mostra o fim e chama reiniciar().
+// Confere 'arquivo' (no cartão) com 'arquivo.sig' e deixa o pedido para a recuperação. Não
+// reinicia: quem chama mostra o fim e chama reiniciar().
 Resultado instalar(const char* arquivo, Progresso p = nullptr);
 
-// O mesmo, com a imagem chegando aos pedaços (do PC, core/central.h), sem passar pelo cartão.
-// O manifesto já foi conferido. A parte nova só vira a de boot se o SHA-256 bater no fim.
-Resultado fluxoComecar(const assinatura::Manifesto& m);
+// O mesmo, com a imagem chegando aos pedaços (do PC, core/central.h): ela vai para o cartão.
+// O manifesto 'm' já foi conferido; 'sig' é o texto de onde ele saiu.
+Resultado fluxoComecar(const assinatura::Manifesto& m, const char* sig);
 bool fluxoEscrever(const uint8_t* p, size_t n);
 Resultado fluxoTerminar();
 void fluxoCancelar();
 
-// A versão que está na outra parte (vazio se não há uma imagem válida lá).
+// A versão anterior guardada no cartão (vazio se não há uma feita por este aparelho).
 bool versaoAnterior(char* out, size_t tam);
 bool voltarAnterior();
 
-// Nome da parte que está rodando ("app0" / "app1").
+// Há uma cópia da versão que está rodando no cartão?
+bool temReserva();
+// Interrompe a cópia em andamento (o cartão vai sair, ou o aparelho vai desligar).
+void pararCopia();
+bool copiando();
+
 const char* parteAtual();
 // Confere o SHA-256 da imagem que está rodando (~1 s).
 bool imagemIntegra();
 
 void reiniciar();
+// O motivo está em ota_comum.h. Só volta se a flash não tiver o programa de recuperação.
+void abrirRecuperacao(uint8_t motivo);
 
 }  // namespace ota

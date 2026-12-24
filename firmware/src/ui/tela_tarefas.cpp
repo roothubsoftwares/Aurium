@@ -16,6 +16,7 @@
 #include "fundo.h"
 #include "icone.h"
 #include "navegar.h"
+#include "ponteiro.h"
 #include "../core/registro.h"
 #include "texto.h"
 
@@ -129,7 +130,11 @@ void desenharCartao(const Estado& e, int slot) {
     if (*l2)
         texto::desenhar(e.fundo, Fonte::R12, l2, x + CARTAO_W / 2, CARTAO_Y + RESUMO_DY + LINHA, COR_RESUMO,
                         Alinha::Centro);
-    if (i == e.foco) borda(e, x, CARTAO_Y, CARTAO_W, CARTAO_H, true);
+    alvo::item(x, CARTAO_Y, CARTAO_W, CARTAO_H, x + CARTAO_W / 2, CARTAO_Y + 26);
+    if (i == e.foco) {
+        borda(e, x, CARTAO_Y, CARTAO_W, CARTAO_H, true);
+        alvo::foco(x + CARTAO_W / 2, CARTAO_Y + 26);
+    }
 }
 
 void desenharRodape(const Estado& e) {
@@ -155,6 +160,8 @@ void desenharTudo(Estado& e) {
     barra::desenhar();
     desenharCartoes(e);
     desenharRodape(e);
+    alvo::rodaDeLado(2, 60);
+    alvo::tecla(0, 15, 240, 120, Tecla::Esc, 3, 60);  // clicar fora dos cartões volta
 }
 
 void recarregar(Estado& e) {
@@ -179,6 +186,7 @@ void moverFoco(Estado& e, int novo) {
     if (antigo >= e.primeiro && antigo < e.primeiro + VISIVEIS)
         borda(e, xCartao(antigo - e.primeiro), CARTAO_Y, CARTAO_W, CARTAO_H, false);
     borda(e, xCartao(novo - e.primeiro), CARTAO_Y, CARTAO_W, CARTAO_H, true);
+    alvo::foco(xCartao(novo - e.primeiro) + CARTAO_W / 2, CARTAO_Y + 26);
 }
 
 // Sem caixa de texto: as setas valem com ou sem o Fn.

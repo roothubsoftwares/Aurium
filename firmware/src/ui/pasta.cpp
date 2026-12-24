@@ -8,6 +8,7 @@
 #include "estilo.h"
 #include "icone_alfa.h"
 #include "janela.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "texto.h"
 
@@ -75,13 +76,19 @@ void desenharBotoes(const Janela& j) {
     if (b.modo >= 0) icone_alfa::mascara(j.lista ? pt_blocos : pt_lista, 15, 15, b.modo, meio - 7, corTexto(), corFundo());
     if (b.buscar >= 0) icone_alfa::mascara(pt_buscar, 13, 13, b.buscar, meio - 6, corTexto(), corFundo());
     if (b.mais >= 0) icone_alfa::mascara(pt_mais, 13, 13, b.mais, meio - 6, corTexto(), corFundo());
+    for (const int x : {b.modo, b.buscar, b.mais}) if (x >= 0) alvo::porTab(x - 1, g.A, x == b.modo ? 17 : 15, g.B);
 }
 
 void rodape(const Janela& j) {
     if (j.lista) return;
     const Geo g = geo(j);
     char s[80] = "";
-    if (j.n && j.nome) janela::cortar(estilo::info(), j.nome(j.foco), s, sizeof(s), 232);
+    if (j.n && j.nome) {
+        const char* nota = j.nota ? j.nota(j.foco) : nullptr;
+        char t[128];
+        snprintf(t, sizeof(t), nota ? "%s · %s" : "%s", j.nome(j.foco), nota);
+        janela::cortar(estilo::info(), t, s, sizeof(s), 232);
+    }
     texto::faixa(Fundo::cor(corFundo()), estilo::info(), s, 0, g.F + 2, 240, g.B, corTexto(), Alinha::Centro);
 }
 
@@ -156,6 +163,7 @@ void titulo(const Janela& j, const char* s) {
     janela::cortar(estilo::info(), s, b, sizeof(b), w);
     texto::faixa(Fundo::cor(corFundo()), estilo::info(), b, 4, g.A, w, g.B, corTexto());
     hal::tela().drawFastHLine(0, g.H, 240, corLinha());
+    if (s[0] == '/') alvo::tecla(0, g.A, w, g.B, Tecla::Esc);  // clicar no caminho volta uma pasta
 }
 
 void item(const Janela& j, int i) {
@@ -174,9 +182,14 @@ void item(const Janela& j, int i) {
     else if (j.desenharIcone) j.desenharIcone(i, cx - lado / 2, cy - lado / 2, lado);
     if (j.lista) {
         char s[80];
-        janela::cortar(estilo::leitura(), j.nome ? j.nome(i) : "", s, sizeof(s), (j.marcando ? CAIXA_X : 230) - 4 - LISTA_TEXTO);
+        int fim = (j.marcando ? CAIXA_X : 230) - 4;
+        if (const char* nota = j.nota ? j.nota(i) : nullptr)
+            fim = texto::desenhar(f, estilo::leitura(), nota, fim, cy - g.B / 2, janela::corValor(), Alinha::Direita).x - 6;
+        janela::cortar(estilo::leitura(), j.nome ? j.nome(i) : "", s, sizeof(s), fim - LISTA_TEXTO);
         texto::desenhar(f, estilo::leitura(), s, LISTA_TEXTO, cy - g.B / 2, corTexto());
     }
+    if (j.lista) alvo::item(0, cy - g.passo / 2 + 1, 232, g.passo - 2, cx, cy);
+    else alvo::item(cx - 17, cy - 13, 31, 27, cx, cy);
     if (!j.marcando) return;
     // A caixinha: à direita na lista, no canto do ícone nos blocos.
     const int x = j.lista ? CAIXA_X : cx + 3, y = j.lista ? cy - 5 : cy + 1;
@@ -209,6 +222,8 @@ void itens(Janela& j) {
     for (int i = j.topo; i < fim; i++) item(j, i);
     rolagem(j);
     rodape(j);
+    // Com uma fileira só de blocos, ↑ e ↓ não teriam para onde ir: a rodinha anda para os lados.
+    if (!j.lista && j.n <= colunas(j)) alvo::rodaDeLado(238, g.H + 4);
 }
 
 void marcar(const Janela& j, bool ativo) {
@@ -216,6 +231,7 @@ void marcar(const Janela& j, bool ativo) {
     const Botoes b = botoes(j);
     auto contorno = [&](int x, int w) {
         hal::tela().drawRoundRect(x - 1, g.A, w + 2, g.B, 2, ativo ? estilo::destaque() : corFundo());
+        if (ativo) alvo::foco(x + w / 2, g.A + g.B / 2, true);
     };
     switch (j.zona) {
         case Zona::Itens: {

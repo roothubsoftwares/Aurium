@@ -90,7 +90,7 @@ int migrarPasta(const String& pasta) {
 }  // namespace
 
 bool iniciar() {
-    // Rótulo "spiffs" da tabela padrão (default_8MB.csv): 1,5 MB em 0x670000.
+    // Rótulo "spiffs" de particoes.csv: 2,6 MB em 0x550000.
     g_c = LittleFS.begin(false, "/littlefs", 10, "spiffs");
     if (!g_c) {
         Serial.println("[drives] C: sem formato: formatando (primeira vez)");
@@ -101,6 +101,16 @@ bool iniciar() {
                       (unsigned)(LittleFS.totalBytes() / 1024));
     } else {
         Serial.println("[drives] ERRO: C: nao montou");
+    }
+    return g_c;
+}
+
+bool remontarC() {
+    LittleFS.end();
+    g_c = false;
+    for (int i = 0; i < 3 && !g_c; i++) {
+        if (i) delay(100);
+        g_c = LittleFS.begin(false, "/littlefs", 10, "spiffs");
     }
     return g_c;
 }

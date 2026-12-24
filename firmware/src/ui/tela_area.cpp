@@ -7,6 +7,7 @@
 #include "../core/config.h"
 #include "../core/contas.h"
 #include "../core/idioma.h"
+#include "../core/inicio.h"
 #include "../core/sistema.h"
 #include "../recursos/gerado/recursos.h"
 #include "../hal/hal.h"
@@ -16,8 +17,10 @@
 #include "app_pastas.h"
 #include "app_instalador.h"
 #include "app_loja.h"
+#include "app_mensagens.h"
 #include "app_terminal.h"
 #include "app_remote.h"
+#include "app_tarefas.h"
 #include "barra.h"
 #include "campo.h"
 #include "estilo.h"
@@ -32,6 +35,7 @@
 #include "icone.h"
 #include "icone_alfa.h"
 #include "icones_apps.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "popup.h"
 #include "tela_energia.h"
@@ -83,6 +87,15 @@ void desenharItem(const Estado& e, int i) {
     const bool foco = !e.naBarra && i == e.foco;
     const int x = itemX(e, i), cx = x + CAIXA / 2, cy = foco ? FOCO_CY : ITEM_CY, lado = foco ? 20 : 16;
     fundo::restaurar(e.fundo, x, ITEM_Y, CAIXA, fundo::DOCK_Y + fundo::DOCK_ALTURA - ITEM_Y);
+    // Ao sair, com o ícone já desenhado: o que se pinta por cima do ponto tira o alvo.
+    struct Mouse {
+        int x, cx;
+        bool foco;
+        ~Mouse() {
+            alvo::item(x, ITEM_Y, CAIXA, fundo::DOCK_Y + fundo::DOCK_ALTURA - ITEM_Y, cx, ITEM_CY);
+            if (foco) alvo::foco(cx, ITEM_CY);
+        }
+    } mouse{x, cx, foco};
     const char* id = e.itens[i];
     if (!id[0]) {  // o Editar: uma máscara na cor do texto do dock
         const int m = foco ? 23 : 18;
@@ -171,6 +184,7 @@ void desenharTudo(Estado& e) {
     hal::tela().drawFastVLine(e.fundo.dockX + 47, fundo::DOCK_Y + 2, 20, SEPARADOR);
     for (int i = 0; i < e.n; i++) desenharItem(e, i);
     desenharNome(e);
+    alvo::rodaDeLado(e.fundo.dockX + 1, fundo::DOCK_Y + 12);
 }
 
 void moverDock(Estado& e, int novo) {
@@ -226,7 +240,7 @@ void abrir(Estado& e, const char* app, int direto = -1) {
     const int i = apps::procurar(id);
     const bool lua = i >= 0 && apps::app(i).lua;
     static const char* const NATIVOS[] = {"meu_m5", "arquivos", "lixeira", "configuracoes", "terminal",
-                                          "instalador", "remote", "loja"};
+                                          "instalador", "remote", "loja", "tarefas", "mensagens"};
     bool nativo = false;
     for (const char* x : NATIVOS) nativo |= !strcmp(x, id);
     barra::definirFoco({});
@@ -248,6 +262,10 @@ void abrir(Estado& e, const char* app, int direto = -1) {
         bloqueou = app_terminal::executar() == app_terminal::Saida::Bloquear;
     } else if (!strcmp(id, "instalador")) {
         bloqueou = app_instalador::executar() == app_instalador::Saida::Bloquear;
+    } else if (!strcmp(id, "tarefas")) {
+        bloqueou = app_tarefas::executar(e.conta) == app_tarefas::Saida::Bloquear;
+    } else if (!strcmp(id, "mensagens")) {
+        bloqueou = app_mensagens::executar() == app_mensagens::Saida::Bloquear;
     } else if (!strcmp(id, "remote")) {
         // O Aurium Remote encerra a sessão antes de bloquear: o bloqueio dele é o de antes.
         sistema::pausarBloqueioNoLugar(true);
@@ -257,6 +275,7 @@ void abrir(Estado& e, const char* app, int direto = -1) {
         const app_loja::Saida s = app_loja::executar(outro, sizeof(outro));
         bloqueou = s == app_loja::Saida::Bloquear;
         if (s != app_loja::Saida::AbrirApp) outro[0] = 0;
+        else empilhar(id);  // saiu da memória, com o lugar guardado: volta quando o app sair
     } else if (nativo) {
         const auto inicio = !strcmp(id, "meu_m5")    ? app_pastas::Inicio::MeuM5
                             : !strcmp(id, "lixeira") ? app_pastas::Inicio::Lixeira
@@ -266,6 +285,7 @@ void abrir(Estado& e, const char* app, int direto = -1) {
         bloqueou = lua_app::executar(id, e.conta) == lua_app::Saida::Bloquear;
     }
     barra::definirAppNaTela(nullptr);
+    if (navegar::fechando()) lua_app::fecharSuspenso(id, e.conta);  // o Fechar da barra, com o mouse
     if (navegar::pendente()) {
         // Outra tela foi pedida: este app fica embaixo dela, a não ser que tenha sido minimizado.
         if (navegar::destino() != navegar::Destino::Area && lua_app::suspenso(id, e.conta)) empilhar(id);
@@ -396,7 +416,7 @@ void editarDock(Estado& e) {
 
 // ---------------------------------------------------------------------------------------
 // Menu do Lançador (protótipo de 2026-12-20; a gaveta e o Pesquisar são de 2026-12-22): painel
-// à esquerda (x 0 a 119) que desce da barra, o resto escurecido 40%. Em cima, a lupa e a caixa
+// à esquerda (x 0 a 119) que entra pela esquerda, o resto escurecido 40%. Em cima, a lupa e a caixa
 // Pesquisar; embaixo, quatro itens bem espaçados. O brilho e o volume ficam só no Status.
 // ---------------------------------------------------------------------------------------
 
@@ -428,7 +448,10 @@ void letrasLan() {
 
 int buscaY() { return min(barra::altura() + 4, 21); }
 
-void limparLan() { hal::tela().fillRect(0, barra::altura(), LAN_W, 135 - barra::altura(), lanFundo()); }
+void limparLan() {
+    hal::tela().fillRect(0, barra::altura(), LAN_W, 135 - barra::altura(), lanFundo());
+    alvo::painel(0, barra::altura(), LAN_W, 135 - barra::altura(), LAN_W - 1, barra::altura() + 1);
+}
 
 void desenharLupa(bool foco) {
     const int cy = buscaY() + BUSCA_H / 2;
@@ -448,6 +471,7 @@ void desenharItemLan(int i, bool foco) {
         const int ty = y + (BUSCA_H - texto::altura(Fonte::R12)) / 2;
         texto::desenhar(Fundo::cor(cor::BRANCO), Fonte::R12, nomeLan(i), LAN_TEXTO_X + 5, ty, 0x738E);  // #707070
         atalho::sublinhar(Fonte::R12, nomeLan(i), g_marcasLan[i].pos, LAN_TEXTO_X + 5, ty, 0x738E);
+        alvo::item(0, y, LAN_W, BUSCA_H, LAN_W - 8, y + 1);
         return;
     }
     const int y = LAN_Y0 + (i - LanApps) * LAN_PASSO;
@@ -536,6 +560,7 @@ int escolherApp(bool buscando) {
         cortar(f, apps::nome(i), nome, sizeof(nome), (buscando ? 114 : 118) - TEXTO_X);
         texto::desenhar(Fundo::cor(fundo), f, nome, TEXTO_X, y + 5, corTexto);
         atalho::sublinhar(f, apps::nome(i), nome, marcas[i].pos, TEXTO_X, y + 5, corTexto);
+        alvo::item(0, y, LAN_W, PASSO, ICONE_X + 12, y + 12);
         seletor::desenharEm(ICONE_X, y + 12, emFoco, fundo);
     };
     auto lista = [&]() {
@@ -749,6 +774,19 @@ Saida executar(int& conta) {
     e.conta = conta;
     desenharTudo(e);
     sistema::acenderSePendente();
+
+    char app[24];
+    bool pulou;
+    if (inicio::aoEntrar(e.conta, app, sizeof(app), pulou)) {
+        abrir(e, app);
+        inicio::abriu();
+    } else if (pulou) {
+        popup::mostrar(popup::Categoria::Info, L3("Ao ligar", "At startup", "Al encender"),
+                       L3("Da última vez o aparelho desligou logo depois de abrir os apps. Desta vez eles não foram abertos.",
+                          "Last time the device turned off right after opening the apps. This time they were not opened.",
+                          "La última vez el dispositivo se apagó justo después de abrir las apps. Esta vez no se abrieron."));
+        g_voltar = true;
+    }
 
     for (;;) {
         sistema::tick();

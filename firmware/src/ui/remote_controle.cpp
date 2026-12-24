@@ -8,20 +8,25 @@
 #include "../core/idioma.h"
 #include "../core/m5remote.h"
 #include "../core/sistema.h"
+#include "../core/usb_modo.h"
 #include "../hal/hal.h"
 #include "barra.h"
 #include "popup.h"
 #include "navegar.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "texto.h"
 
 namespace remote_controle {
 
+using teclado::Evento;
 using teclado::Tecla;
 using teclado::Tipo;
 using texto::Fonte;
 
 namespace {
+
+bool g_cabo = false;  // pelo cabo USB (core/usb_modo); senão, pelo Aurium Remote do PC
 
 const char* L(const char* pt, const char* en, const char* es) {
     switch (idioma::atual()) {
@@ -95,8 +100,8 @@ Cores cores() {
 // img/keyboard.svg e img/mouse.svg (24x24) a 3,17 px por unidade, com as medidas ajustadas
 // para pixels inteiros. Montados num buffer do tamanho do desenho (~7 KB, só na hora).
 
-constexpr int TEC_X = 85, TEC_Y = 50, TEC_W = 70, TEC_H = 51;
-constexpr int MOU_X = 98, MOU_Y = 44, MOU_W = 44, MOU_H = 63;
+constexpr int TEC_X = 85, TEC_Y = 48, TEC_W = 70, TEC_H = 51;
+constexpr int MOU_X = 98, MOU_Y = 43, MOU_W = 44, MOU_H = 63;
 constexpr int BARRA_ESPACO = 8;  // índice da barra; 0 a 7 = teclinhas
 
 struct Quadro {
@@ -160,34 +165,59 @@ void desenharMouse(const Cores& c, const Quadro& q) {
 void desenharSetas(const Cores& c, const Quadro& q) {
     auto& t = hal::tela();
     t.startWrite();
-    t.fillTriangle(114, 33, 126, 33, 120, 23, q.setaY < 0 ? c.apertado : c.fundo);
-    t.fillTriangle(114, 117, 126, 117, 120, 127, q.setaY > 0 ? c.apertado : c.fundo);
-    t.fillTriangle(84, 67, 84, 79, 74, 73, q.setaX < 0 ? c.apertado : c.fundo);
-    t.fillTriangle(158, 67, 158, 79, 168, 73, q.setaX > 0 ? c.apertado : c.fundo);
-    t.fillRect(148, 53, 13, 11, c.fundo);
-    if (q.rolagem > 0) t.fillTriangle(148, 63, 160, 63, 154, 53, c.apertado);
-    if (q.rolagem < 0) t.fillTriangle(148, 53, 160, 53, 154, 63, c.apertado);
+    t.fillTriangle(115, 41, 125, 41, 120, 35, q.setaY < 0 ? c.apertado : c.fundo);
+    t.fillTriangle(115, 108, 125, 108, 120, 114, q.setaY > 0 ? c.apertado : c.fundo);
+    t.fillTriangle(82, 68, 82, 80, 72, 74, q.setaX < 0 ? c.apertado : c.fundo);
+    t.fillTriangle(158, 68, 158, 80, 168, 74, q.setaX > 0 ? c.apertado : c.fundo);
+    t.fillRect(148, 51, 13, 11, c.fundo);
+    if (q.rolagem > 0) t.fillTriangle(148, 61, 160, 61, 154, 51, c.apertado);
+    if (q.rolagem < 0) t.fillTriangle(148, 51, 160, 51, 154, 61, c.apertado);
     t.endWrite();
 }
 
 // --- Estado da conexão -------------------------------------------------------------------
 
+// As duas abas, Teclado e Mouse, com o traço na que vale (Opt + M troca).
+void desenharAbas(const Cores& c, bool teclado) {
+    hal::tela().fillRect(0, 15, 240, 18, c.fundo);
+    const char* const nomes[2] = {L("Teclado", "Keyboard", "Teclado"), L("Mouse", "Mouse", "Ratón")};
+    for (int i = 0; i < 2; i++) {
+        const bool esta = (i == 0) == teclado;
+        texto::desenhar(Fundo::cor(c.fundo), esta ? Fonte::M12 : Fonte::R12, nomes[i], 60 + 120 * i, 16,
+                        esta ? c.texto : c.apagado, texto::Alinha::Centro);
+    }
+    hal::tela().fillRect(teclado ? 0 : 120, 31, 120, 2, c.normal);
+}
+
+const char* nomeLayout() {  // o idioma do teclado do computador, escrito nele mesmo
+    static const char* const NOMES[] = {"Português", "English", "Español"};
+    return NOMES[(int)usb_modo::layout()];
+}
+
 texto::Caixa g_rotulo;
 
-void desenharConexao(const Cores& c, m5remote::Conexao e) {
+void desenharRodape(const Cores& c, m5remote::Conexao e, bool ligado) {
     using m5remote::Conexao;
     uint16_t cor = c.apagado;
-    const char* s = L("Medindo…", "Checking…", "Midiendo…");
-    switch (e) {
-        case Conexao::Estavel: cor = 0x366C; s = L("Conexão estável", "Stable connection", "Conexión estable"); break;      // #33CC66
-        case Conexao::Instavel: cor = 0xFD40; s = L("Conexão instável", "Unstable", "Conexión inestable"); break;          // #FFAA00
-        case Conexao::Ruim: cor = 0xF9E7; s = L("Conexão ruim", "Poor connection", "Conexión mala"); break;               // #FF3B3B
-        case Conexao::SemResposta: cor = 0xF9E7; s = L("Sem resposta", "No response", "Sin respuesta"); break;
-        default: break;
+    char s[48];
+    if (g_cabo) {
+        cor = ligado ? 0x366C : 0xF9E7;
+        if (ligado) snprintf(s, sizeof(s), "%s · %s", L("Cabo USB", "USB cable", "Cable USB"), nomeLayout());
+        else strlcpy(s, L("Sem computador no cabo", "No computer on the cable", "Sin ordenador en el cable"), sizeof(s));
+    } else {
+        const char* n = L("Medindo…", "Checking…", "Midiendo…");
+        switch (e) {
+            case Conexao::Estavel: cor = 0x366C; n = L("Conexão estável", "Stable connection", "Conexión estable"); break;  // #33CC66
+            case Conexao::Instavel: cor = 0xFD40; n = L("Conexão instável", "Unstable", "Conexión inestable"); break;       // #FFAA00
+            case Conexao::Ruim: cor = 0xF9E7; n = L("Conexão ruim", "Poor connection", "Conexión mala"); break;            // #FF3B3B
+            case Conexao::SemResposta: cor = 0xF9E7; n = L("Sem resposta", "No response", "Sin respuesta"); break;
+            default: break;
+        }
+        strlcpy(s, n, sizeof(s));
     }
-    hal::tela().fillRect(3, 123, 7, 7, c.fundo);
-    hal::tela().fillSmoothCircle(6, 126, 2, cor);
-    g_rotulo = texto::trocar(Fundo::cor(c.fundo), g_rotulo, Fonte::R12, s, 12, 118, c.texto);
+    hal::tela().fillRect(5, 121, 7, 7, c.fundo);
+    hal::tela().fillSmoothCircle(8, 124, 2, cor);
+    g_rotulo = texto::trocar(Fundo::cor(c.fundo), g_rotulo, Fonte::R12, s, 15, 117, c.texto);
 }
 
 void desenharQuadro(const Cores& c, const Quadro& q) {
@@ -199,15 +229,29 @@ const char* textoAjuda() {
     return L("Opt + M: troca entre teclado e mouse.\n"
              "Teclado: as teclas digitam no PC. Trave o Fn (um toque) para usar as setas e o Esc.\n"
              "Mouse: ; . , / movem o ponteiro (duas juntas = diagonal). A ou Enter = botão esquerdo, D = botão direito, E = botão da rodinha; segurar a tecla segura o botão. W e S rolam. Espaço = duplo clique. G prende o botão esquerdo, para arrastar.\n"
-             "Opt + Fn + . minimiza sem desconectar (no mouse, sem o Fn). Opt + X encerra.",
+             "%sOpt + X encerra.",
              "Opt + M: switches between keyboard and mouse.\n"
              "Keyboard: keys type on the PC. Lock Fn (one tap) to use the arrows and Esc.\n"
              "Mouse: ; . , / move the pointer (two together = diagonal). A or Enter = left button, D = right button, E = wheel button; holding the key holds the button. W and S scroll. Space = double click. G locks the left button, for dragging.\n"
-             "Opt + Fn + . minimizes and stays connected (in mouse mode, without Fn). Opt + X ends.",
+             "%sOpt + X ends.",
              "Opt + M: cambia entre teclado y ratón.\n"
              "Teclado: las teclas escriben en el PC. Fija el Fn (un toque) para usar las flechas y Esc.\n"
              "Ratón: ; . , / mueven el puntero (dos juntas = diagonal). A o Enter = botón izquierdo, D = botón derecho, E = botón de la rueda; mantener la tecla mantiene el botón. W y S desplazan. Espacio = doble clic. G fija el botón izquierdo, para arrastrar.\n"
-             "Opt + Fn + . minimiza sin desconectar (en ratón, sin Fn). Opt + X termina.");
+             "%sOpt + X termina.");
+}
+
+void mostrarAjuda() {
+    char* t = (char*)malloc(1100);
+    if (!t) return;
+    snprintf(t, 1100, textoAjuda(),
+             g_cabo ? L("Se os símbolos saírem trocados, Opt + K escolhe o idioma de teclado que está no computador.\n",
+                        "If symbols come out wrong, Opt + K chooses the keyboard language set on the computer.\n",
+                        "Si los símbolos salen cambiados, Opt + K elige el idioma de teclado que tiene el ordenador.\n")
+                    : L("Opt + Fn + . minimiza sem desconectar (no mouse, sem o Fn).\n",
+                        "Opt + Fn + . minimizes and stays connected (in mouse mode, without Fn).\n",
+                        "Opt + Fn + . minimiza sin desconectar (en ratón, sin Fn).\n"));
+    popup::mostrar(popup::Categoria::Info, L("Teclado e mouse", "Keyboard and mouse", "Teclado y ratón"), t);
+    free(t);
 }
 
 // --- Mouse -------------------------------------------------------------------------------
@@ -266,16 +310,19 @@ struct Botao {
 // --- Entradas ----------------------------------------------------------------------------
 
 void mandarTecla(uint8_t vk, bool ctrl, bool alt) {
+    if (g_cabo) { usb_modo::tecla(vk, ctrl, alt); return; }
     const uint8_t m[4] = {'V', vk, (uint8_t)ctrl, (uint8_t)alt};
     m5remote::mandarEntrada(m, 4);
 }
 
-void mandarTexto(char c) {
-    const uint8_t m[2] = {'C', (uint8_t)c};
-    m5remote::mandarEntrada(m, 2);
+void mandarTexto(char c, char c2) {
+    if (g_cabo) { if (!c2) usb_modo::texto(c); return; }
+    const uint8_t m[3] = {'C', (uint8_t)c, (uint8_t)c2};
+    m5remote::mandarEntrada(m, c2 ? 3 : 2);
 }
 
 void mandarMouse(int dx, int dy) {
+    if (g_cabo) { usb_modo::mouse(dx, dy); return; }
     const int16_t x = dx, y = dy;
     uint8_t m[5] = {'M'};
     memcpy(m + 1, &x, 2);
@@ -284,13 +331,51 @@ void mandarMouse(int dx, int dy) {
 }
 
 void mandarBotao(uint8_t botao, uint8_t acao) {
+    if (g_cabo) { usb_modo::botao(botao, acao); return; }
     const uint8_t m[3] = {'B', botao, acao};
     m5remote::mandarEntrada(m, 3);
 }
 
 void mandarRolagem(int8_t n) {
+    if (g_cabo) { usb_modo::rolar(n); return; }
     const uint8_t m[2] = {'W', (uint8_t)n};
     m5remote::mandarEntrada(m, 2);
+}
+
+// --- O mouse USB (core/receptor) move o ponteiro do PC ----------------------------------------
+namespace {
+struct { int dx, dy, roda; uint8_t botoes; bool usou; uint32_t mandou; } g_rato;
+
+void aoRato(int dx, int dy, int roda, uint8_t botoes) {
+    g_rato.dx += dx;
+    g_rato.dy += dy;
+    g_rato.roda += roda;
+    if (dx || dy || roda || botoes) g_rato.usou = true;
+    if (botoes == g_rato.botoes) return;
+    RatoUsb::mandar(true);  // o ponteiro chega antes do clique
+    static const uint8_t BIT[3] = {ponteiro::ESQUERDO, ponteiro::DIREITO, ponteiro::MEIO};
+    for (int i = 0; i < 3; i++)
+        if ((botoes ^ g_rato.botoes) & BIT[i]) mandarBotao(i + 1, botoes & BIT[i] ? 1 : 0);
+    g_rato.botoes = botoes;
+}
+}  // namespace
+
+RatoUsb::RatoUsb() : captura(aoRato) { g_rato = {}; }
+RatoUsb::~RatoUsb() {
+    for (int i = 0; i < 3; i++) if (g_rato.botoes & (1 << i)) mandarBotao(i + 1, 0);
+    g_rato = {};
+}
+void RatoUsb::mandar(bool ja) {
+    if (!ja && millis() - g_rato.mandou < 25) return;  // até 40 mensagens por segundo
+    if (g_rato.dx || g_rato.dy) mandarMouse(g_rato.dx, g_rato.dy);
+    if (g_rato.roda) mandarRolagem((int8_t)constrain(g_rato.roda, -20, 20));
+    if (g_rato.dx || g_rato.dy || g_rato.roda) g_rato.mandou = millis();
+    g_rato.dx = g_rato.dy = g_rato.roda = 0;
+}
+bool RatoUsb::usou() {
+    const bool u = g_rato.usou;
+    g_rato.usou = false;
+    return u;
 }
 
 void digitar(const teclado::Evento& ev) {
@@ -314,30 +399,31 @@ void digitar(const teclado::Evento& ev) {
         if (c >= 'a' && c <= 'z') c -= 32;
         mandarTecla((uint8_t)c, ev.ctrl, ev.alt);
     } else {
-        mandarTexto(ev.c);
+        mandarTexto(ev.c, ev.c2);
     }
 }
 
 // --- Tela --------------------------------------------------------------------------------
 
-Fim executar() {
+namespace {
+
+Fim rodar() {
     const Cores c = cores();
     Quadro q, antes;
     m5remote::Conexao con = m5remote::conexao();
-    texto::Caixa dica;
-    uint32_t dicaAte = millis() + 5000;
+    bool ligado = usb_modo::cabo();
+    bool acabou = false;
 
     auto desenharTudo = [&]() {
         hal::tela().fillRect(0, 15, 240, 120, c.fundo);
         barra::desenhar();
         g_rotulo = {};
-        desenharConexao(c, con);
+        desenharAbas(c, q.teclado);
+        desenharRodape(c, con, ligado);
         desenharQuadro(c, q);
         antes = q;
-        dica = {};
-        if ((int32_t)(dicaAte - millis()) > 0)
-            dica = texto::desenhar(Fundo::cor(c.fundo), Fonte::R12, L("Opt + I: ajuda", "Opt + I: help", "Opt + I: ayuda"),
-                                   236, 118, c.apagado, texto::Alinha::Direita);
+        texto::desenhar(Fundo::cor(c.fundo), Fonte::R12, L("Opt + I: ajuda", "Opt + I: help", "Opt + I: ayuda"), 230, 117,
+                        c.apagado, texto::Alinha::Direita);
     };
     desenharTudo();
 
@@ -351,6 +437,7 @@ Fim executar() {
     int ultimaAcesa = 0;
     uint32_t teclaAte = 0, ultima = micros();
     Fim fim = Fim::Acabou;
+    RatoUsb rato;
 
     auto soltarTudo = [&]() {
         const uint32_t agora = millis();
@@ -363,11 +450,29 @@ Fim executar() {
         rolando = 0;
     };
 
-    while (m5remote::estado() == m5remote::Estado::Vendo) {
+    while (!acabou && (g_cabo || m5remote::estado() == m5remote::Estado::Vendo)) {
         sistema::tick();
         barra::atualizar();
-        if (navegar::pendente()) { soltarTudo(); return Fim::Minimizar; }  // a sessão continua
-        if (sistema::bloqueioPendente()) { fim = Fim::Bloquear; m5remote::encerrarSessao(); break; }
+        if (navegar::pendente()) {  // minimizado, a sessão continua; fechado, acaba
+            soltarTudo();
+            if (navegar::fechando() && !g_cabo) m5remote::encerrarSessao();
+            return Fim::Minimizar;
+        }
+        rato.mandar();
+        // Com um mouse de verdade, as teclas ficam para escrever.
+        if (rato.usou() && !q.teclado) {
+            Evento m;
+            m.tipo = Tipo::Atalho;
+            m.tecla = Tecla::Caractere;
+            m.c = 'm';
+            teclado::injetar(m);
+        }
+        if (sistema::bloqueioPendente()) {
+            fim = Fim::Bloquear;
+            soltarTudo();
+            if (!g_cabo) m5remote::encerrarSessao();
+            break;
+        }
         if (q.teclado) teclado::marcarDigitacao();  // as letras vão para o PC
         const uint32_t agora = millis(), us = micros();
         const float dt = fminf((us - ultima) / 1e6f, 0.1f);
@@ -396,20 +501,27 @@ Fim executar() {
         teclado::Evento ev;
         while (teclado::proximo(ev)) {
             if (ev.tipo == Tipo::Atalho) {
-                if (ev.c == 'x') m5remote::encerrarSessao();
-                else if (ev.c == 'i') {
+                if (ev.c == 'x') {
                     soltarTudo();
-                    popup::mostrar(popup::Categoria::Info, L("Teclado e mouse", "Keyboard and mouse", "Teclado y ratón"), textoAjuda());
-                    dicaAte = millis();
+                    if (g_cabo) acabou = true;
+                    else m5remote::encerrarSessao();
+                } else if (ev.c == 'i') {
+                    soltarTudo();
+                    mostrarAjuda();
                     desenharTudo();
+                } else if (ev.c == 'k' && g_cabo) {
+                    usb_modo::definirLayout((usb_modo::Layout)(((int)usb_modo::layout() + 1) % 3));
+                    config::conta().tecladoPc = 1 + (int)usb_modo::layout();
+                    config::salvarConta();
+                    desenharRodape(c, con, ligado);
                 }
                 if (ev.c != 'm') continue;
                 soltarTudo();
                 const bool tec = !q.teclado;
                 q = Quadro{};
                 q.teclado = tec;
-                hal::tela().fillRect(70, 20, 100, 98, c.fundo);
-                hal::tela().fillRect(112, 117, 16, 11, c.fundo);
+                hal::tela().fillRect(70, 34, 100, 82, c.fundo);
+                desenharAbas(c, q.teclado);
                 desenharQuadro(c, q);
                 antes = q;
                 continue;
@@ -463,12 +575,28 @@ Fim executar() {
             antes = q;
         }
         const m5remote::Conexao nova = m5remote::conexao();
-        if (nova != con) { con = nova; desenharConexao(c, con); }
-        if (dica.w && (int32_t)(agora - dicaAte) >= 0) {
-            hal::tela().fillRect(dica.x, dica.y, dica.w, dica.h, c.fundo);
-            dica = {};
-        }
+        const bool cabo = !g_cabo || usb_modo::cabo();
+        if (nova != con || cabo != ligado) { con = nova; ligado = cabo; desenharRodape(c, con, ligado); }
     }
+    return fim;
+}
+
+}  // namespace
+
+Fim executar() {
+    g_cabo = false;
+    return rodar();
+}
+
+Fim executarPeloCabo() {
+    const int escolhido = config::conta().tecladoPc;  // sem escolha, o do idioma do sistema
+    const int doIdioma = idioma::atual() == idioma::Lingua::Pt ? 0 : idioma::atual() == idioma::Lingua::Es ? 2 : 1;
+    usb_modo::definirLayout((usb_modo::Layout)(escolhido >= 1 && escolhido <= 3 ? escolhido - 1 : doIdioma));
+    if (!usb_modo::ligar(usb_modo::Modo::Entradas)) return Fim::Falhou;
+    g_cabo = true;
+    const Fim fim = rodar();
+    g_cabo = false;
+    usb_modo::desligar();
     return fim;
 }
 

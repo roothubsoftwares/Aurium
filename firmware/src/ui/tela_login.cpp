@@ -16,6 +16,7 @@
 #include "fundo.h"
 #include "icone_alfa.h"
 #include "popup.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "tela_energia.h"
 #include "texto.h"
@@ -114,6 +115,7 @@ void desenharFoto(Estado& e, int cy) {
 
 void desenharEnergia(const Estado& e) {
     icone_alfa::mascara(ic_energia, ENERGIA_TAM, ENERGIA_TAM, ENERGIA_X, ENERGIA_Y, cor::BRANCO, e.fundo);
+    alvo::porTab(ENERGIA_X - 8, ENERGIA_Y - 8, 240 - ENERGIA_X + 8, 135 - ENERGIA_Y + 8);
 }
 
 // O seletor (▶) do item em foco, sobre o wallpaper (o campo não tem: tem o cursor).
@@ -123,6 +125,9 @@ void seletorFoco(Estado& e, bool ligado) {
         case Foco::Ok: x = OK_X; cy = OK_Y + 7; break;
         case Foco::Sair: x = SAIR_X + 3; cy = SAIR_Y + 7; break;  // colado na borda: 1 px do texto
         case Foco::Energia: x = ENERGIA_X; cy = ENERGIA_Y + ENERGIA_TAM / 2; break;
+        // Sem o seletor: a foto e o campo.
+        case Foco::Conta: if (ligado) alvo::foco(FOTO_X, FOTO_Y_ESCOLHA); return;
+        case Foco::Campo: if (ligado) alvo::foco(CAMPO_X + 2, CAMPO_Y + CAMPO_H / 2); return;
         default: return;
     }
     if (ligado) seletor::triangulo(x, cy);
@@ -145,10 +150,14 @@ void desenharEscolha(Estado& e) {
         auto& t = hal::tela();
         t.fillTriangle(11, SETA_Y, 14, SETA_Y - 3, 14, SETA_Y + 3, cor::BRANCO);
         t.fillTriangle(225, SETA_Y, 222, SETA_Y - 3, 222, SETA_Y + 3, cor::BRANCO);
+        alvo::tecla(0, SETA_Y - 25, 40, 50, Tecla::Esquerda, 13, SETA_Y);
+        alvo::tecla(200, SETA_Y - 25, 40, 50, Tecla::Direita, 223, SETA_Y);
+        alvo::rodaDeLado(13, SETA_Y);
     }
     texto::desenhar(e.fundo, Fonte::M12, contas::conta(e.conta).nome, 120, NOME_Y_ESCOLHA, cor::BRANCO,
                     Alinha::Centro);
     desenharEnergia(e);
+    alvo::item(FOTO_X - 40, FOTO_Y_ESCOLHA - 25, 80, 60, FOTO_X, FOTO_Y_ESCOLHA);
     e.modo = Modo::Escolha;
     if (e.foco != Foco::Energia) e.foco = Foco::Conta;
     seletorFoco(e, true);
@@ -182,6 +191,7 @@ void desenharCampo(Estado& e) {
     c.x = CAMPO_X + 4;
     if (n > 0) c = texto::desenhar(branco, Fonte::R12, pontos, CAMPO_X + 4, y, COR_PONTOS);
     int xc = n > 0 ? c.x + c.w + 1 : CAMPO_X + 4;
+    alvo::caixa(CAMPO_X, CAMPO_Y, CAMPO_W, CAMPO_H, e.foco == Foco::Campo);
     if (e.cursorVisivel && e.foco == Foco::Campo) t.drawFastVLine(xc, CAMPO_Y + 4, CAMPO_H - 8, COR_PONTOS);
 }
 
@@ -198,7 +208,9 @@ void desenharSenha(Estado& e) {
     e.foco = Foco::Campo;
     desenharCampo(e);
     texto::desenhar(e.fundo, Fonte::M12, idioma::tr(idioma::T::Ok), OK_X, OK_Y, cor::BRANCO);
-    texto::desenhar(e.fundo, Fonte::M12, idioma::tr(idioma::T::Sair), SAIR_X, SAIR_Y, cor::BRANCO);
+    const texto::Caixa sair = texto::desenhar(e.fundo, Fonte::M12, idioma::tr(idioma::T::Sair), SAIR_X, SAIR_Y, cor::BRANCO);
+    alvo::porTab(OK_X - 6, OK_Y - 6, 30, 26);
+    alvo::porTab(0, SAIR_Y - 6, sair.x + sair.w + 10, 135 - SAIR_Y + 6);
     desenharEnergia(e);
     e.modo = Modo::Senha;
 }
@@ -284,7 +296,7 @@ Acao tratarSenha(Estado& e, const teclado::Evento& ev) {
             default: return tentarEntrar(e) ? Acao::Entrou : Acao::Nada;
         }
     }
-    const bool digita = (ev.tecla == Tecla::Caractere && !ev.ctrl) || ev.tecla == Tecla::Espaco;
+    const bool digita = (ev.tecla == Tecla::Caractere && !ev.ctrl && !ev.c2) || ev.tecla == Tecla::Espaco;
     if (e.foco != Foco::Campo && (digita || ev.tecla == Tecla::Del)) mudarFoco(e, Foco::Campo);
     if (ev.tecla == Tecla::Del) {
         if (e.tam > 0) e.senha[--e.tam] = 0;

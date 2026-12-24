@@ -155,10 +155,12 @@ void desligar() {
     g_nRedes = 0;
     g_ntpPedido = false;
     if (WiFi.getMode() != WIFI_OFF) {
+        const size_t antes = memoria::ler().livre;
         WiFi.scanDelete();
         WiFi.setAutoReconnect(false);
         WiFi.disconnect(true);
         WiFi.mode(WIFI_OFF);
+        Serial.printf("[wifi] devolveu %d KB\n", ((int)memoria::ler().livre - (int)antes) / 1024);
     }
     Serial.println("[wifi] desligado");
 }

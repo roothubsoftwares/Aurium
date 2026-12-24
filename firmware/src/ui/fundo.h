@@ -44,12 +44,26 @@ constexpr int GRADIENTE_ALTURA = 25, GRADIENTE_Y = ALTURA - GRADIENTE_ALTURA;
 Fundo bloqueioPadrao();
 Fundo areaDeTrabalhoPadrao();
 
-// Wallpapers do sistema (2026-12-20), na ordem da tela de fundo: 0 = o padrão da área de
-// trabalho, 1 = o padrão do bloqueio. Cada um tem uma miniatura de 44x25 na flash.
+// Wallpapers do sistema (2026-12-20): 0 = o padrão da área de trabalho, 1 = o do bloqueio (sem
+// ele no cartão, vale o 0). Só o 0 está na flash e não pode ser apagado.
 constexpr int N_WALLPAPERS = 6;
 constexpr int MINI_L = 44, MINI_A = 25;
 Fundo wallpaper(int i);
-const uint8_t* miniatura(int i);  // RGB565 big-endian
+bool falta(int i);            // não está no firmware nem no cartão: precisa baixar
+const char* caminho(int i);   // o arquivo dele
+int numero(const char* id);   // "noite" -> 1; -1 se não for um dos do sistema
+
+// Os papéis de parede do cartão (2026-12-23), os do sistema e os que vieram da Loja:
+// /system/wallpapers/<id>.raw. Todos aparecem em Personalizar, e a pessoa apaga os que quiser.
+constexpr int MAX_PAPEIS = 60, TAM_ID = 24;
+void caminhoPapel(const char* id, char* buf, int tam);
+int listarPapeis(char (*ids)[TAM_ID], int max);  // em ordem alfabética, sem o padrão
+bool apagarPapel(const char* id);
+// Põe um papel na conta aberta e grava. Os que não são do sistema são copiados para o C: dela,
+// para continuarem lá sem o cartão. Falso se não deu para copiar.
+bool usarPapel(const char* id, bool bloqueio);
+// A miniatura (MINI_L x MINI_A) de um fundo, em RGB565 big-endian.
+void miniatura(const Fundo& f, uint16_t* destino);
 
 // Preferência de fundo da conta (fundo_area / fundo_bloqueio):
 //   -1 = o padrão; 0..0xFFFF = cor sólida RGB565; PREF_IMAGEM - i = o wallpaper i do sistema;

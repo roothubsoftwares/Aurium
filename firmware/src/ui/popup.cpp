@@ -9,6 +9,7 @@
 #include "../hal/teclado.h"
 #include "../recursos/gerado/recursos.h"
 #include "cores.h"
+#include "ponteiro.h"
 #include "texto.h"
 #include "seletor.h"
 #include "../core/registro.h"
@@ -190,6 +191,7 @@ void desenharSeta(const Estado& e) {
     auto& t = hal::tela();
     t.fillRect(SETA_X, SETA_Y, SETA_W, SETA_H, corCaixa());
     if (!e.temSeta()) return;
+    alvo::item(SETA_X - 6, SETA_Y - 6, SETA_W + 14, SETA_H + 12);
     const int x0 = SETA_X, x1 = SETA_X + SETA_W - 1, xm = SETA_X + SETA_W / 2;
     if (e.paraBaixo()) t.fillTriangle(x0, SETA_Y, x1, SETA_Y, xm, SETA_Y + SETA_H - 1, seletor::cor());
     else t.fillTriangle(x0, SETA_Y + SETA_H - 1, x1, SETA_Y + SETA_H - 1, xm, SETA_Y, seletor::cor());
@@ -262,6 +264,9 @@ namespace {
 Escolha mostrarInterno(Categoria cat, const char* titulo, const char* mensagem, bool naoVermelho, int espera);
 }
 
+int g_barra = -1;
+void comBarra(int p) { g_barra = constrain(p, 0, 100); }
+
 int g_abertos = 0;  // pop-ups na tela agora (um aviso do sistema não abre por cima)
 
 bool aberto() { return g_abertos > 0; }
@@ -312,11 +317,17 @@ Escolha mostrarInterno(Categoria cat, const char* titulo, const char* mensagem, 
     if (e.temX) desenharMascara(FECHAR_X, FECHAR_Y, FECHAR_TAM, FECHAR_TAM, pop_fechar, corX(), corCaixa());
     t.drawFastHLine(LINHA_X0, LINHA_Y, LINHA_X1 - LINHA_X0 + 1, seletor::cor());
     t.endWrite();
+    if (e.temX) alvo::tecla(FECHAR_X - 2, CY + 1, 19, 20, Tecla::Esc);
 
     char tituloCortado[64];
     cortar(Fonte::M12, titulo ? titulo : "", tituloCortado, sizeof(tituloCortado), TIT_FIM - TIT_X);
     texto::desenhar(caixa, Fonte::M12, tituloCortado, TIT_X, TIT_Y, corTexto());
     desenharTexto(e);
+    if (g_barra >= 0) {
+        t.fillRoundRect(TXT_X, 83, TXT_LARG, 6, 3, cor::tema(g_escuro).trilho);
+        if (g_barra) t.fillRoundRect(TXT_X, 83, max(6, TXT_LARG * g_barra / 100), 6, 3, seletor::cor());
+        g_barra = -1;
+    }
 
     // Botões da esquerda para a direita. Cancelar e Não em #333 (o Não em vermelho quando
     // é o indicado); Sim e Ok na cor padrão.
@@ -356,6 +367,7 @@ Escolha mostrarInterno(Categoria cat, const char* titulo, const char* mensagem, 
         char letra[5] = {b.rotulo[0], 0};
         if (((uint8_t)letra[0] & 0xE0) == 0xC0) { letra[1] = b.rotulo[1]; letra[2] = 0; }  // letra acentuada
         t.drawFastHLine(x, BOT_Y + 13, texto::largura(Fonte::M12, letra), b.cor);
+        alvo::item(x - 5, BOT_Y - 5, texto::largura(Fonte::M12, b.rotulo) + 10, 22);
         x -= BOT_ESPACO;
     }
 
@@ -388,6 +400,7 @@ Escolha mostrarInterno(Categoria cat, const char* titulo, const char* mensagem, 
             ok.cor = seletor::cor();
             texto::desenhar(caixa, Fonte::M12, ok.rotulo, ok.x, BOT_Y, ok.cor);
             t.drawFastHLine(ok.x, BOT_Y + 13, texto::largura(Fonte::M12, "O"), ok.cor);
+            alvo::item(ok.x - 5, BOT_Y - 5, texto::largura(Fonte::M12, ok.rotulo) + 10, 22);  // o desenho tirou o alvo
         }
     };
     atualizarContador();

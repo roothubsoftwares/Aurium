@@ -11,6 +11,7 @@
 #include "relogio.h"
 #include "sistema.h"
 #include "wifi.h"
+#include "usb_modo.h"
 #include "../hal/hal.h"
 
 namespace bateria {
@@ -193,7 +194,7 @@ void decidirCarregando(int mv) {
     faixaTensao(vmin, vmax);
     if (!g_porTensao && g_nTensao >= 3 && mv - vmin >= LIMIAR_MV) g_porTensao = true;
     else if (g_porTensao && vmax - mv >= LIMIAR_MV) g_porTensao = false;
-    const bool usb = HWCDC::isPlugged();  // o cabo num computador: está carregando
+    const bool usb = usb_modo::cabo();  // o cabo num computador: está carregando
     mudarCarregando(usb || g_porTensao || hal::carregando());
 }
 
@@ -207,7 +208,7 @@ void iniciar() {
     guardarTensao(mv);
     g_porTensao = false;
     const bool antes = g_carregando;
-    g_carregando = HWCDC::isPlugged() || hal::carregando();
+    g_carregando = usb_modo::cabo() || hal::carregando();
     if (antes && !g_carregando && g_pct > 90) g_naBateria = 0;
     g_ultimoMs = g_ultimaTensaoMs = millis();
     g_iniciado = true;

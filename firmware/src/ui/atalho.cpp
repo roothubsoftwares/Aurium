@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include "../hal/hal.h"
+#include "ponteiro.h"
 
 namespace atalho {
 
@@ -69,6 +70,8 @@ void sublinhar(texto::Fonte f, const char* nome, const char* escrito, int pos, i
     memcpy(letra, nome + pos, ate - pos);
     letra[ate - pos] = 0;
     const int dx = pos ? texto::largura(f, antes) : 0;
+    const char* p = letra;
+    alvo::letra(x, yTopo, texto::largura(f, escrito), texto::altura(f), dobrar(p));
     hal::tela().drawFastHLine(x + dx, yTopo + texto::altura(f) - 1, texto::largura(f, letra), cor);
 }
 

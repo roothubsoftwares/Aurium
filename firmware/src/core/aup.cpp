@@ -688,6 +688,35 @@ static bool conteudoConfereNaTarefa(fs::FS& fs, const char* id, const char* rel,
     return !memcmp(h, l.sha, 32);
 }
 
+static int codigosNaTarefa(fs::FS& fs, const char* id, Codigo* out, int max) {
+    char c[64];
+    size_t nSig, nLista;
+    snprintf(c, sizeof(c), "/apps/%s/SIGNATURE", id);
+    Mem sig = lerPequeno(fs, c, MAX_SIG, nSig);
+    snprintf(c, sizeof(c), "/apps/%s/ARQUIVOS", id);
+    Mem lista = lerPequeno(fs, c, MAX_LISTA, nLista);
+    assinatura::Manifesto m;
+    if (!sig || !lista || !assinaturaConfere(sig.get(), lista.get(), nLista, m) || strcmp(m.nome, id)) return -1;
+    const char *p = lista.get(), *fim = p + nLista;
+    Linha l;
+    int n = 0;
+    while (n < max && proximaLinha(p, fim, l)) {
+        if (l.nCaminho < 5 || l.nCaminho >= sizeof(out->nome) || memcmp(l.caminho + l.nCaminho - 4, ".lua", 4)) continue;
+        memcpy(out[n].nome, l.caminho, l.nCaminho);
+        out[n].nome[l.nCaminho] = 0;
+        out[n].tam = l.tam;
+        memcpy(out[n].sha, l.sha, 32);
+        n++;
+    }
+    return n;
+}
+
+int codigosAssinados(fs::FS& fs, const char* id, Codigo* out, int max) {
+    int n = -1;
+    emTarefa([&] { n = codigosNaTarefa(fs, id, out, max); });
+    return n;
+}
+
 bool conteudoConfere(fs::FS& fs, const char* id, const char* rel, const uint8_t* dados, size_t n) {
     bool ok = false;
     emTarefa([&] { ok = conteudoConfereNaTarefa(fs, id, rel, dados, n); });

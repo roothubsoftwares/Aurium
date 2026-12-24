@@ -16,6 +16,7 @@
 #include "app_pastas.h"
 #include "app_instalador.h"
 #include "barra.h"
+#include "ponteiro.h"
 #include "campo.h"
 #include "texto.h"
 
@@ -358,8 +359,21 @@ int utf8De(uint8_t c, char* o) {
     return 2;
 }
 
-void desenharCelulas(int y, const char* c, const uint8_t* a, int n, int cursor) {
+// O que o mouse selecionou: do primeiro ao último caractere, contados desde a primeira linha.
+int g_selDe = -1, g_selAte = -1;
+bool selecionou() { return g_selDe >= 0; }
+
+// 'quem': a linha, contada desde a primeira (-1: nenhuma).
+void desenharCelulas(int y, const char* c, const uint8_t* a, int n, int cursor, int quem = -1) {
     if (!g_spr) return;
+    uint8_t marcado[COLS];
+    if (selecionou() && quem >= 0 && n > 0 && g_selDe < quem * COLS + n && g_selAte >= quem * COLS) {
+        for (int i = 0; i < n; i++) {
+            const int k = quem * COLS + i;
+            marcado[i] = k >= g_selDe && k <= g_selAte ? a[i] | SELECAO : a[i];
+        }
+        a = marcado;
+    }
     g_spr->fillScreen(COR_FUNDO);
     g_spr->setTextDatum(top_left);
     for (int i = 0; i < n;) {
@@ -401,7 +415,7 @@ void desenharEntrada(int y, int r) {
     }
     const int pc = g_pn + g_cur;
     const int cursor = g_rolagem == 0 && g_zona == Zona::Linha && pc / COLS == r ? pc % COLS : -1;
-    desenharCelulas(y, c, a, n, cursor);
+    desenharCelulas(y, c, a, n, cursor, g_qtd + r);
 }
 
 int totalLinhas() { return g_qtd + linhasEntrada(); }
@@ -415,13 +429,14 @@ void desenhar() {
     const int topo = primeiraLinha(), total = totalLinhas();
     for (int r = 0; r < ROWS; r++) {
         const int i = topo + r, y = Y0 + r * LH;
-        if (i < g_qtd) desenharCelulas(y, linha(i).c, linha(i).a, linha(i).n, -1);
+        if (i < g_qtd) desenharCelulas(y, linha(i).c, linha(i).a, linha(i).n, -1, i);
         else if (i < total) desenharEntrada(y, i - g_qtd);
         else desenharCelulas(y, nullptr, nullptr, 0, -1);
     }
     // O que sobra embaixo da última linha.
     const int fim = Y0 + ROWS * LH;
     if (fim < 135) hal::tela().fillRect(0, fim, 240, 135 - fim, COR_FUNDO);
+    alvo::rodaComShift(2, Y0 + 2);
 }
 
 // Só a linha do cursor (o pisca-pisca).
@@ -429,6 +444,7 @@ void desenharCursor() {
     if (g_rolagem) return;
     const int r = g_qtd + (g_pn + g_cur) / COLS - primeiraLinha();
     if (r >= 0 && r < ROWS) desenharEntrada(Y0 + r * LH, (g_pn + g_cur) / COLS);
+    alvo::rodaComShift(2, Y0 + 2);
 }
 
 // --- Comandos -----------------------------------------------------------------------------
@@ -1075,6 +1091,60 @@ void completar() {
     free(it);
 }
 
+// --- O mouse: arrastar seleciona; o botão direito copia o que está selecionado ou cola ------
+void copiarSelecao() {
+    char t[128];
+    int k = 0;
+    const int total = totalLinhas();
+    for (int i = g_selDe / COLS; i <= g_selAte / COLS && i < total; i++) {
+        const bool saida = i < g_qtd;
+        const int n = saida ? linha(i).n : min(COLS, g_pn + g_inN - (i - g_qtd) * COLS);
+        for (int c = 0; c < n; c++) {
+            const int p = i * COLS + c, e = (i - g_qtd) * COLS + c;
+            if (p < g_selDe || p > g_selAte) continue;
+            char u[4];
+            const int b = utf8De((uint8_t)(saida ? linha(i).c[c] : e < g_pn ? g_pc[e] : g_in[e - g_pn]), u);
+            if (k + b >= (int)sizeof(t)) break;
+            memcpy(t + k, u, b);
+            k += b;
+        }
+        // Uma linha cheia continua na seguinte; as outras acabam ali.
+        if (n < COLS && i < g_selAte / COLS && k + 1 < (int)sizeof(t)) t[k++] = ' ';
+    }
+    while (k && t[k - 1] == ' ') k--;
+    t[k] = 0;
+    if (k) campo::copiar(t);
+}
+
+// true: a tela mudou.
+bool usarMouse() {
+    static int ancora = -1;
+    const uint8_t novos = ponteiro::apertados();
+    const auto m = ponteiro::estado();
+    if (!m.visivel) { ancora = -1; return false; }
+    const bool dentro = m.y >= Y0;
+    const int r = constrain((m.y - Y0) / LH, 0, ROWS - 1), c = constrain((m.x - X0) / CW, 0, COLS - 1);
+    const int aqui = (primeiraLinha() + r) * COLS + c;
+    bool mudou = false;
+    if ((novos & ponteiro::DIREITO) && dentro) {
+        if (selecionou()) { copiarSelecao(); g_selDe = g_selAte = -1; }
+        else { editarComCtrl('v'); g_rolagem = 0; }
+        return true;
+    }
+    if ((novos & ponteiro::ESQUERDO) && dentro) {
+        ancora = aqui;
+        mudou = selecionou();
+        g_selDe = g_selAte = -1;
+    }
+    if (!(m.botoes & ponteiro::ESQUERDO)) { ancora = -1; return mudou; }
+    if (ancora < 0 || (aqui == ancora && !selecionou())) return mudou;
+    const int de = min(ancora, aqui), ate = max(ancora, aqui);
+    mudou |= de != g_selDe || ate != g_selAte;
+    g_selDe = de;
+    g_selAte = ate;
+    return mudou;
+}
+
 // --- Estado (minimizar) -------------------------------------------------------------------
 void pastaEstado(char* out, size_t tam) { snprintf(out, tam, "/usuarios/%s/tmp/terminal", config::idConta()); }
 
@@ -1146,6 +1216,8 @@ Saida executar() {
     g_nHist = 0;
     g_sair = g_minimizar = false;
     g_tudo = false;
+    g_selDe = g_selAte = -1;
+    ponteiro::apertados();
     campo::historico::reiniciar(g_in);
     g_zona = Zona::Linha;
     char j[TAM_CAM];
@@ -1174,7 +1246,7 @@ Saida executar() {
         }
         if (g_zona == Zona::Linha) teclado::marcarDigitacao();
         teclado::Evento ev;
-        bool mudou = false;
+        bool mudou = usarMouse();
         while (!sair && teclado::proximo(ev)) {
             if (ev.tipo == Tipo::Atalho) {
                 if (ev.c == 'i') {  // a ajuda do Terminal, na própria tela
@@ -1190,6 +1262,14 @@ Saida executar() {
             }
             if (ev.tipo == Tipo::MenuOpcoes) { executarLinha(); mudou = true; continue; }  // Enter segurado
             if (ev.tipo != Tipo::Tecla) continue;
+            // Escrever desfaz a seleção do mouse; o Ctrl + C a copia e as setas de rolar a mantêm.
+            if (selecionou() && !((ev.tecla == Tecla::Cima || ev.tecla == Tecla::Baixo) && (ev.shift || ev.ctrl))) {
+                const bool copia = ev.ctrl && tolower(ev.c) == 'c';
+                if (copia) copiarSelecao();
+                g_selDe = g_selAte = -1;
+                mudou = true;
+                if (copia) continue;
+            }
             g_cursorAceso = true;
             g_piscou = millis();
             const Tecla t = seta(ev);

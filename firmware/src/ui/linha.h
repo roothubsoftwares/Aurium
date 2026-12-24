@@ -7,6 +7,7 @@
 #include "atalho.h"
 #include "fundo.h"
 #include "icone_alfa.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "texto.h"
 
@@ -27,6 +28,8 @@ inline texto::Caixa desenhar(const uint8_t* icone, const char* rotulo, int x0, i
     if (icone) icone_alfa::mascara(icone, ICONE, ICONE, x0 + ICONE_X, y + 1, cor, fundo);
     const auto c = texto::desenhar(Fundo::cor(fundo), fonte(foco), rotulo, x0 + (icone ? TEXTO_X : ICONE_X), y, cor);
     atalho::sublinhar(fonte(foco), nome ? nome : rotulo, rotulo, letra, c.x, y, cor);
+    // Clicável de ponta a ponta. O clique segue a seta: num título, que não a recebe, não faz nada.
+    alvo::item(x0, y - 1, 240 - x0, PASSO, c.x + 2, y + CENTRO);
     if (foco) seletor::desenhar(x0 + ICONE_X, y, texto::Fonte::R12, true, fundo);
     return c;
 }

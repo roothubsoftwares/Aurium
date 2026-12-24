@@ -23,6 +23,8 @@ struct Tema {
 };
 constexpr Tema CLARO  = {rgb(0xF7F7F7), rgb(0x333333), rgb(0x827E7E), rgb(0x999999), rgb(0xC0C0C0), rgb(0xE6E6E6)};
 constexpr Tema ESCURO = {rgb(0x292D32), rgb(0xE6E6E6), rgb(0xA1A1A1), rgb(0x7B7D7B), rgb(0x525252), rgb(0x1A1A1A)};
+// A tela de quando o aparelho trava (ui/tela_azul) e a manutenção (recuperacao/).
+constexpr Tema AZUL   = {rgb(0x1C5FA8), rgb(0xFFFFFF), rgb(0xC6D7E9), rgb(0x7EA3CD), rgb(0x174D88), rgb(0x174D88)};
 // A cor padrão: barra, chaves, caixas, botões e a logo (que é só a forma, pintada nesta cor na
 // hora). Trocar aqui e compilar muda tudo, menos nas contas que escolheram outra cor. As telas usam seletor::cor(), que dá a cor da conta já legível no modo claro e no escuro.
 constexpr uint16_t DESTAQUE = rgb(0x379DF1);

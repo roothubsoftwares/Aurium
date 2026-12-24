@@ -22,7 +22,7 @@ constexpr const char* CAMINHO = "/roothubsoftwares/Aurium/main/pacotes/versao.js
 constexpr uint32_t ESPERA_WIFI_MS = 120000;
 constexpr size_t MAX_CORPO = 1024;
 
-volatile bool g_disponivel = false;
+volatile bool g_disponivel = false, g_conferida = false;
 char g_versao[16] = "";
 
 // "1.2.3" > "1.2.0"? Partes que faltam valem 0.
@@ -74,6 +74,7 @@ bool procurar() {
     if (!*v || strlen(v) >= sizeof(g_versao)) return false;
     for (const char* p = v; *p; p++)
         if (!isdigit((unsigned char)*p) && *p != '.') return false;
+    g_conferida = true;
     if (comparar(v, AURIUM_VERSAO) > 0) {
         strlcpy(g_versao, v, sizeof(g_versao));
         g_disponivel = true;
@@ -111,6 +112,7 @@ void iniciar() {
 
 bool procurando() { return g_procurando; }
 bool disponivel() { return g_disponivel; }
+bool conferida() { return g_conferida; }
 const char* versaoNova() { return g_versao; }
 
 }  // namespace atualizacao

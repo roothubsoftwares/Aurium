@@ -478,6 +478,12 @@ static void *resizebox (lua_State *L, int idx, size_t newsize) {
   lua_Alloc allocf = lua_getallocf(L, &ud);
   UBox *box = (UBox *)lua_touserdata(L, idx);
   void *temp = allocf(ud, box->box, box->bsize, newsize);
+  /* Aurium (2026-12-23): o alocador do sistema recusa uma vez para o lixo ser limpo (alocar, em
+  ** src/app/lua_app.cpp). O resto do Lua limpa e pede de novo; aqui ele desistia na hora. */
+  if (temp == NULL && newsize > 0) {
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    temp = allocf(ud, box->box, box->bsize, newsize);
+  }
   if (l_unlikely(temp == NULL && newsize > 0)) {  /* allocation error? */
     lua_pushliteral(L, "not enough memory");
     lua_error(L);  /* raise a memory error */

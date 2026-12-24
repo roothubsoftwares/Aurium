@@ -89,7 +89,12 @@ void carregar() {
         a.bluetoothLigado = doc["bluetooth"] | a.bluetoothLigado;
         a.procurarAtualizacoes = doc["procurar_atualizacoes"] | a.procurarAtualizacoes;
     a.saudeBateria = doc["saude_bateria"] | a.saudeBateria;
+    a.receptorUsb = doc["teclado_mouse_usb"] | a.receptorUsb;
+    a.mouseVel = constrain((int)(doc["mouse_velocidade"] | 3), 1, 5);
         a.modoDesenvolvedor = doc["modo_desenvolvedor"] | a.modoDesenvolvedor;
+        a.inicioWifi = constrain((int)(doc["inicio_wifi"] | -1), -1, 1);
+        a.inicioBluetooth = constrain((int)(doc["inicio_bluetooth"] | -1), -1, 1);
+        a.inicioRemote = constrain((int)(doc["inicio_remote"] | -1), -1, 1);
     }
     fusos::aplicar(fusos::procurar(a.fuso));
     aplicarIdioma(a.idioma);
@@ -114,7 +119,12 @@ void salvar() {
     doc["bluetooth"] = a.bluetoothLigado;
     doc["procurar_atualizacoes"] = a.procurarAtualizacoes;
     doc["saude_bateria"] = a.saudeBateria;
+    doc["teclado_mouse_usb"] = a.receptorUsb;
+    doc["mouse_velocidade"] = a.mouseVel;
     doc["modo_desenvolvedor"] = a.modoDesenvolvedor;
+    if (a.inicioWifi >= 0) doc["inicio_wifi"] = a.inicioWifi;
+    if (a.inicioBluetooth >= 0) doc["inicio_bluetooth"] = a.inicioBluetooth;
+    if (a.inicioRemote >= 0) doc["inicio_remote"] = a.inicioRemote;
     if (!gravarJson(ARQ_APARELHO, doc)) Serial.println("[config] falha ao gravar settings.json");
 }
 
@@ -136,6 +146,8 @@ Conta lerConta(const char* id) {
     c.porcentagem = doc["porcentagem_bateria"] | c.porcentagem;
     c.fundoArea = doc["fundo_area"] | c.fundoArea;
     c.fundoBloqueio = doc["fundo_bloqueio"] | c.fundoBloqueio;
+    strlcpy(c.papelArea, doc["papel_area"] | "", sizeof(c.papelArea));
+    strlcpy(c.papelBloqueio, doc["papel_bloqueio"] | "", sizeof(c.papelBloqueio));
     // "barra_cor" (2026-12-19): a chave antiga "cor_barra" guardava o branco de antes como
     // padrão; ela é ignorada para todas as contas começarem na cor padrão nova.
     c.corBarra = doc["barra_cor"] | c.corBarra;
@@ -157,6 +169,8 @@ Conta lerConta(const char* id) {
     if (c.tamanhoTexto > 2) c.tamanhoTexto = 0;
     c.mensagens = doc["mensagens_celular"] | c.mensagens;
     c.pastasEmLista = doc["pastas_em_lista"] | c.pastasEmLista;
+    c.tecladoPc = doc["teclado_pc"] | c.tecladoPc;
+    c.tecladoUsb = doc["teclado_usb"] | c.tecladoUsb;
     return c;
 }
 
@@ -169,6 +183,8 @@ void gravarConta(const char* id, const Conta& c) {
     doc["porcentagem_bateria"] = c.porcentagem;
     doc["fundo_area"] = c.fundoArea;
     doc["fundo_bloqueio"] = c.fundoBloqueio;
+    if (c.papelArea[0]) doc["papel_area"] = (const char*)c.papelArea;
+    if (c.papelBloqueio[0]) doc["papel_bloqueio"] = (const char*)c.papelBloqueio;
     // A cor padrão não é gravada: quem não escolheu uma acompanha cor::DESTAQUE se ela mudar.
     if (c.corBarra != cor::DESTAQUE) { doc["barra_cor"] = c.corBarra; doc["cor_escolhida"] = true; }
     JsonArray area = doc["dock"].to<JsonArray>();
@@ -177,6 +193,8 @@ void gravarConta(const char* id, const Conta& c) {
     doc["texto"] = c.tamanhoTexto;
     doc["mensagens_celular"] = c.mensagens;
     doc["pastas_em_lista"] = c.pastasEmLista;
+    if (c.tecladoPc) doc["teclado_pc"] = c.tecladoPc;
+    if (c.tecladoUsb) doc["teclado_usb"] = c.tecladoUsb;
     if (!gravarJson(caminho, doc)) Serial.printf("[config] falha ao gravar %s\n", caminho);
 }
 

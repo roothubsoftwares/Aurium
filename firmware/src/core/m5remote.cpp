@@ -284,8 +284,10 @@ WiFiClient* g_novo = nullptr;       // da tarefa, até ela acabar
 const char* g_novoErro = "";
 int g_falhas = 0;
 uint32_t g_pausaAte = 0;            // liberarMemoria()
+bool g_parado = false;              // pararAteAbrir()
 volatile uint32_t g_pedidoPausa = 0;
 bool g_pausado = false;
+int g_segurando = 0;                // quantos Segurar existem
 
 // Computador seguro entrando pela internet.
 char g_autoDe[10] = "";             // aceito sem o pop-up: falta provar a chave
@@ -1210,7 +1212,7 @@ bool ocupado() {
 
 void atualizarLocal() {
     const bool wifiOk = wifi::estado() == wifi::Estado::Conectado;
-    const bool ouvir = wifiOk && temChave();
+    const bool ouvir = wifiOk && temChave() && !g_parado;
     if (ouvir && !g_lanOuvindo) {
         g_lanSrv.begin();
         g_lanSrv.setNoDelay(true);
@@ -1259,6 +1261,7 @@ void atualizarLocal() {
 // ==========================================================================================
 
 void ligar(bool sim) {
+    if (sim) g_parado = false;
     if (sim == g_ligado) return;
     g_ligado = sim;
     Serial.printf("[remote] %s\n", sim ? "ligado" : "desligado");
@@ -1266,6 +1269,15 @@ void ligar(bool sim) {
 }
 
 bool ligado() { return g_ligado; }
+
+void pararAteAbrir() {
+    encerrarSessao();
+    if (g_link == Link::Lan) encerrarLocal("desligado no Gerenciador");
+    ligar(false);
+    g_parado = true;
+    if (g_tls) fecharConexao("desligado no Gerenciador");
+    if (g_link == Link::Servidor) g_estado = Estado::Desligado;
+}
 
 bool disponivel() {
     return g_tls && (g_estado == Estado::Pronto || ocupado()) && (g_ligado || temChave());
@@ -1276,13 +1288,23 @@ void soltarParada(uint32_t ms) {
     if (g_ligado || ocupado()) return;
     g_pedidoPausa = ms;
     // Na tarefa principal quem solta é o atualizar(); nas outras, espera ele rodar.
+    // Uma conexão pela metade só pode ser solta quando a tarefa dela acabar: as outras têm tempo.
     const bool principal = !strcmp(pcTaskGetName(nullptr), "loopTask");
-    for (const uint32_t t0 = millis(); millis() - t0 < 4000;) {
+    for (const uint32_t t0 = millis(), max = principal ? 4000 : 15000; millis() - t0 < max;) {
         if (principal) atualizar();
         if (!g_pedidoPausa && !g_tls && g_tarefa == Tarefa::Nenhuma) break;
         delay(10);
     }
 }
+
+Segurar::Segurar(bool sim) { if (sim) ligar(); }
+void Segurar::ligar() {
+    if (m_sim) return;
+    m_sim = true;
+    g_segurando++;
+    soltarParada();
+}
+Segurar::~Segurar() { if (m_sim) g_segurando--; }
 
 bool liberarMemoria(uint32_t ms) {
     if (!memoria::cabeTls()) soltarParada(ms);
@@ -1522,12 +1544,12 @@ void atualizar() {
         g_pedidoPausa = 0;
     }
     if (g_pausado && (int32_t)(millis() - g_pausaAte) > 0) g_pausado = false;
-    const bool fundo = temChave() && !g_pausado;  // no ar pelos computadores seguros
+    const bool fundo = temChave() && !g_pausado && !g_segurando && !g_parado;  // no ar pelos computadores seguros
     const bool querConectado = g_ligado || fundo || (g_tls && ocupado());
     recolherTarefa(g_link == Link::Servidor && querConectado && wifi::estado() == wifi::Estado::Conectado);
     if (g_link != Link::Servidor) return;  // durante a sessão local, o servidor espera
     if (!querConectado) {
-        if (g_tls) fecharConexao(g_pausado ? "memoria para outro" : "ninguem precisa");
+        if (g_tls) fecharConexao(g_pausado || g_segurando ? "memoria para outro" : "ninguem precisa");
         g_estado = Estado::Desligado;
         return;
     }

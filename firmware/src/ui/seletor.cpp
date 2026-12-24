@@ -3,6 +3,7 @@
 #include <math.h>
 #include "../core/config.h"
 #include "../hal/hal.h"
+#include "ponteiro.h"
 #include "cores.h"
 #include "estilo.h"
 
@@ -87,12 +88,15 @@ void desenharEm(int xObjeto, int cy, bool ativo, uint16_t corFundo) {
     t.fillRect(x, y, LARGURA, ALTURA, corFundo);
     if (ativo) pintar(x, y, estilo::corSeta(corFundo));
     t.endWrite();
+    if (ativo) alvo::foco(xObjeto, cy);
+    else alvo::semFoco(xObjeto, cy);
 }
 
 void triangulo(int xObjeto, int cy, uint16_t c) {
     hal::tela().startWrite();
     pintar(xObjeto - RECUO, cy - ALTURA / 2, c);
     hal::tela().endWrite();
+    alvo::foco(xObjeto, cy);
 }
 
 }  // namespace seletor

@@ -40,6 +40,8 @@ struct Janela {
     std::function<const uint8_t*(int i, int lado)> icone;
     std::function<void(int i, int x, int y, int lado)> desenharIcone;
     std::function<bool(int i)> marcado;
+    // Um dado curto do item (nullptr = nenhum): à direita na lista; depois do nome no rodapé dos blocos.
+    std::function<const char*(int i)> nota;
 };
 
 // O que a tecla pediu. Nada: a janela não usou a tecla; Usou: já fez e já redesenhou.

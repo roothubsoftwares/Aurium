@@ -11,6 +11,7 @@ Depois vira parte da CLI `aurium` (seção 12.5).
 """
 from __future__ import annotations
 
+import hashlib
 import struct
 from pathlib import Path
 
@@ -48,10 +49,12 @@ FONTES = [
 
 # Wallpapers do sistema: Aurium Mountain (2026-12-22, tools/gerar_montanhas.py), na ordem da
 # tela Personalizar → Tela de fundo. O primeiro é o padrão da área de trabalho e o segundo, o
-# do bloqueio.
+# do bloqueio (sem ele no cartão, o primeiro serve para os dois).
 WALLPAPERS = [(f"wallpaper_{n}", PROJETO / "img" / "wallpaper" / "mountain" / f"{n}.png")
               for n in ("alvorada", "noite", "dia", "dourado", "nevoa", "aurora")]
-MINIATURA = (44, 25)  # miniaturas da tela de fundo (RGB565 big-endian, sem cabeçalho)
+# Só este fica no firmware (2026-12-23, CLAUDE.md 13.1). Os outros vão para
+# pacotes/wallpapers/*.raw e o aparelho os baixa para o cartão (core/pacotes.cpp).
+NO_FIRMWARE = ("wallpaper_alvorada",)
 
 LARGURA, ALTURA = 240, 135
 
@@ -73,8 +76,9 @@ ICONES_ALFA = [
                             ("dk", "", 16), ("dk", "_f", 20))                                 # dock e em foco
       for n, arq in (("meu_m5", "computador"), ("lixeira", "lixeira_vazia"), ("lixeira_cheia", "lixeira_cheia"),
                      ("arquivos", "pasta_cheia"), ("remote", "Aurium Remote"), ("config", "engrenagem"),
-                     ("loja", "loja"), ("terminal", "terminal"), ("editor", "editor"),
-                     ("instalador", "instalador"), ("tarefas", "tarefas"), ("gravador", "gravador"))],
+                     ("loja", "loja"), ("terminal", "terminal"),
+                     ("instalador", "instalador"), ("tarefas", "tarefas"),
+                     ("mensagens", "mensagens"))],
     # Janela padrão (ui/pasta.h): blocos (20 px) e lista (16 px)
     *[(f"pt_{n}_{lado}", icone_grande(arq), lado) for lado in (20, 16) for n, arq in (
         ("pasta", "pasta_cheia"), ("vazia", "pasta_vazia"), ("arquivo", "arquivo"), ("texto", "texto"), ("disco", "disco"))],
@@ -105,6 +109,23 @@ MASCARAS = [
     ("st_wifi", "launcher/wifi.svg", (12, 12)), ("st_bt", "bluetooth.svg", (12, 12)),
     ("st_bt_off", "bluetooth_disabled.svg", (12, 12)), ("st_msg", "sms.svg", (12, 12)),
     ("st_remote", "hub.svg", (12, 12)),
+    # Gerenciador de tarefas (2026-12-23): os serviços, fora do foco e em foco
+    ("tf_remote", "hub.svg", (14, 14)), ("tf_remote_f", "hub.svg", (18, 18)),
+    ("tf_bt", "bluetooth.svg", (14, 14)), ("tf_bt_f", "bluetooth.svg", (18, 18)),
+    ("tf_wifi", "launcher/wifi.svg", (14, 14)), ("tf_wifi_f", "launcher/wifi.svg", (18, 18)),
+    ("tf_sistema", "deployed_code.svg", (14, 14)), ("tf_sistema_f", "deployed_code.svg", (18, 18)),
+    # as páginas dele, e os Dispositivos (na lista e na ficha)
+    ("tg_tarefas", "apps.svg", (13, 13)), ("tg_ligar", "power.svg", (13, 13)), ("tg_disp", "settings_input.svg", (13, 13)),
+    ("dv_alerta", "warning.svg", (14, 14)), ("dv_teclado", "keyboard.svg", (12, 12)),
+    ("dv_usb", "settings_input.svg", (12, 12)), ("dv_mic", "music_note.svg", (12, 12)),
+    ("dg_disco", "hard_disk.svg", (20, 20)), ("dg_wifi", "launcher/wifi.svg", (20, 20)), ("dg_bt", "bluetooth.svg", (20, 20)),
+    ("dg_tela", "desktop_windows_24dp_333_FILL0_wght400_GRAD0_opsz24.svg", (20, 20)), ("dg_bateria", "battery.svg", (20, 20)), ("dg_som", "launcher/volume_up.svg", (20, 20)),
+    ("dg_mic", "music_note.svg", (20, 20)), ("dg_ir", "launcher/brightness_5.svg", (20, 20)), ("dg_cpu", "deployed_code.svg", (20, 20)),
+    ("dg_teclado", "keyboard.svg", (20, 20)), ("dg_usb", "settings_input.svg", (20, 20)),
+    # Aurium Remote (2026-12-23)
+    ("rm_pc", "desktop_windows_24dp_333_FILL0_wght400_GRAD0_opsz24.svg", (24, 24)),
+    ("rm_teclado", "keyboard.svg", (26, 26)), ("rm_disco", "hard_disk.svg", (24, 24)),
+    ("rm_disco_g", "hard_disk.svg", (40, 40)), ("rm_seguro", "lock.svg", (10, 10)),
     ("st_volume", "launcher/volume_up.svg", (10, 10)), ("st_brilho", "brightness.svg", (10, 10)),
     # janela de pastas (2026-12-19): o desenho fica com ~10 px no quadro
     ("jan_minimizar", "minimize.svg", (20, 20)),
@@ -153,6 +174,7 @@ MASCARAS = [
     ("cf_data", "calendar_clock.svg", (12, 12)), ("cf_idioma", "translate.svg", (12, 12)),
     ("cf_acess", "accessibility_new_24dp_333_FILL0_wght400_GRAD0_opsz24.svg", (12, 12)),
     ("cf_som", "volume.svg", (12, 12)), ("cf_tela", "brightness.svg", (12, 12)),
+    ("cf_entradas", "keyboard.svg", (12, 12)),
     ("cf_armaz", "hard_disk.svg", (12, 12)), ("cf_update", "downloadBar.svg", (12, 12)),
     ("cf_sistema", "settings.svg", (12, 12)), ("cf_usuarios", "account_circle.svg", (12, 12)),
     # força do sinal das redes do Wi-Fi (2026-12-20): 1, 2 e 3 barras
@@ -402,13 +424,16 @@ def main() -> None:
         print(f"fonte_{nome}: {len(codigos)} glifos, {len(dados) / 1024:.1f} KB")
     for nome, caminho in WALLPAPERS:
         dados = gerar_rgb565(caminho)
-        escrever_cpp(nome, dados, f"img/{caminho.name}")
-        nomes.append(nome)
-        print(f"{nome}: {len(dados) / 1024:.1f} KB")
-        mini = para_rgb565(Image.open(caminho).convert("RGB").resize(MINIATURA, Image.LANCZOS))
-        nome_mini = nome.replace("wallpaper_", "mini_")
-        escrever_cpp(nome_mini, mini, f"img/{caminho.name} ({MINIATURA[0]}x{MINIATURA[1]})")
-        nomes.append(nome_mini)
+        if nome in NO_FIRMWARE:
+            escrever_cpp(nome, dados, f"img/{caminho.name}")
+            nomes.append(nome)
+            print(f"{nome}: {len(dados) / 1024:.1f} KB")
+        else:
+            raw = PROJETO / "pacotes" / "wallpapers" / f"{caminho.stem}.raw"
+            raw.parent.mkdir(parents=True, exist_ok=True)
+            raw.write_bytes(dados)
+            (SAIDA / f"{nome}.cpp").unlink(missing_ok=True)
+            print(f"{raw.name}: {hashlib.sha256(dados).hexdigest()} (para core/pacotes.cpp)")
 
     for nome, lado, tam in (("dk_editar", 18, 15), ("dk_editar_f", 23, 19)):  # Editar, no dock
         dados = gerar_mascara_png(PROJETO / "img" / "Icon" / "new Icons" / "more.png", lado, tam)

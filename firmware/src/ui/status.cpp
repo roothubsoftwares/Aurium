@@ -18,6 +18,7 @@
 #include "gaveta.h"
 #include "icone_alfa.h"
 #include "janela.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "tela_energia.h"
 #include "texto.h"
@@ -70,6 +71,7 @@ void desenharAtalho(const Painel& p, int i) {
     const bool on = ligado(i);
     hal::tela().fillRect(cx - 6, cy - 6, 12, 12, p.fundo);
     icone_alfa::mascara(on ? LIGADO[i] : DESLIGADO[i], 12, 12, cx - 6, cy - 6, on ? p.vivo : APAGADO, p.fundo);
+    alvo::item(cx - 11, cy - 11, 22, 22);
 }
 
 void desenharValor(const Painel& p, int l) {
@@ -78,6 +80,7 @@ void desenharValor(const Painel& p, int l) {
     const int bx = p.x + BARRA_X, y = valorY(l) - BARRA_H / 2, cheia = BARRA_L * v / 100;
     t.fillRect(bx, y, cheia, BARRA_H, p.vivo);
     t.fillRect(bx + cheia, y, BARRA_L - cheia, BARRA_H, p.trilho);
+    alvo::valor(bx, y - 7, BARRA_L, BARRA_H + 14, v);
 }
 
 // "Ter, 22 dez", ou um recado por um instante.
@@ -120,6 +123,7 @@ void marcar(const Painel& p, bool ativo) {
 
 void desenhar(Painel& p) {
     hal::tela().fillRect(p.x, 0, PW, 135, p.fundo);
+    alvo::painel(p.x, 0, PW, 135, p.x + 1, 134);
     desenharHora(p);
     desenharData(p);
     for (int i = 0; i < N_ATALHOS; i++) desenharAtalho(p, i);

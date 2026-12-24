@@ -138,6 +138,11 @@ bool numero(const char* obj, const char* chave, uint32_t& out) {
     return true;
 }
 
+bool verdadeiro(const char* obj, const char* chave) {
+    const char* p = achar(obj, chave);
+    return p && !strncmp(p, "true", 4);
+}
+
 bool texto(const char* obj, const char* chave, char* out, size_t tam) {
     out[0] = 0;
     const char* p = achar(obj, chave);

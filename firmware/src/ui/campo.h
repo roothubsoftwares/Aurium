@@ -16,7 +16,7 @@ constexpr int LARGURA = 138, ALTURA = 30;
 
 struct Campo {
     const char* rotulo = "";
-    char buf[66] = "";
+    char buf[164] = "";
     int tam = 0;
     int max = 32;
     bool mascara = false;
@@ -55,7 +55,7 @@ void piscar(Campo& c);             // chamar a cada volta: cursor e o caractere 
 bool editar(Campo& c, const teclado::Evento& ev);
 
 // Texto copiado (Ctrl + C), o mesmo em todo o sistema. Some ao sair da conta.
-constexpr int COPIA_MAX = 128;
+constexpr int COPIA_MAX = 164;
 void copiar(const char* s);
 const char* copiado();
 

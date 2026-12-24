@@ -77,6 +77,14 @@ void recuperar();
 // O app em /apps/<id> tem uma assinatura que vale, e o manifest.json é o assinado?
 bool appAssinado(fs::FS& fs, const char* id);
 // O conteúdo lido de /apps/<id>/<rel> é o que a lista do app diz?
+// Os programas .lua do app, como a assinatura diz que são: quem os carrega confere o SHA-256
+// enquanto lê, sem guardar o arquivo inteiro. Devolve quantos são, ou -1 se a assinatura não vale.
+struct Codigo {
+    char nome[32];
+    uint32_t tam;
+    uint8_t sha[32];
+};
+int codigosAssinados(fs::FS& fs, const char* id, Codigo* out, int max);
 bool conteudoConfere(fs::FS& fs, const char* id, const char* rel, const uint8_t* dados, size_t n);
 
 int compararVersoes(const char* a, const char* b);  // <0, 0 ou >0

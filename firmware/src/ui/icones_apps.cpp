@@ -27,10 +27,9 @@ const Par PARES[] = {
     {"remote", ic_remote, ic_remote_p, ic_remote_20, dk_remote, dk_remote_f},
     {"configuracoes", ic_config, ic_config_p, ic_config_20, dk_config, dk_config_f},
     {"loja", ic_loja, ic_loja_p, ic_loja_20, dk_loja, dk_loja_f},
-    {"editor", ic_editor, ic_editor_p, ic_editor_20, dk_editor, dk_editor_f},
     {"instalador", ic_instalador, ic_instalador_p, ic_instalador_20, dk_instalador, dk_instalador_f},
     {"tarefas", ic_tarefas, ic_tarefas_p, ic_tarefas_20, dk_tarefas, dk_tarefas_f},
-    {"gravador", ic_gravador, ic_gravador_p, ic_gravador_20, dk_gravador, dk_gravador_f},
+    {"mensagens", ic_mensagens, ic_mensagens_p, ic_mensagens_20, dk_mensagens, dk_mensagens_f},
 };
 const Par* achar(const char* id) {
     for (const Par& p : PARES)

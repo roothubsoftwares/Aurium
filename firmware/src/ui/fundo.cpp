@@ -4,7 +4,9 @@
 #include <SD.h>
 #include <math.h>
 #include "../hal/hal.h"
+#include "../core/config.h"
 #include "../core/drives.h"
+#include "../core/pacotes.h"
 #include "../recursos/gerado/recursos.h"
 
 namespace fundo {
@@ -14,15 +16,13 @@ namespace {
 constexpr size_t TAM_RAW = LARGURA * ALTURA * 2;
 constexpr int LINHAS_POR_FAIXA = 10;  // 240 x 10 x 2 = 4,8 KB por faixa
 
-const char* const NOITE_SD = "/system/wallpapers/noite.raw";
 const char* const ALVORADA_SD = "/system/wallpapers/alvorada.raw";
 
 // Abre o .raw do fundo se ele existir e tiver o tamanho certo.
-// Os wallpapers do sistema vêm direto da flash (mais rápido que o cartão e sem depender
-// dele, docs/PLANO_ARMAZENAMENTO.md); só a imagem própria da conta é lida de um drive (C:).
+// O padrão vem direto da flash; os outros do sistema, do cartão, e a imagem própria
+// da conta, do C:.
 File abrirRaw(const Fundo& f) {
-    if (!f.caminhoSD || (f.flash && !strncmp(f.caminhoSD, "/system/wallpapers/", 19))) return File();
-    if (!drives::montado(f.caminhoSD)) return File();
+    if (!f.caminhoSD || !drives::montado(f.caminhoSD)) return File();
     File arq = drives::de(f.caminhoSD).open(f.caminhoSD, FILE_READ);
     if (arq && arq.size() != TAM_RAW) {
         Serial.printf("[fundo] %s com tamanho errado (%u)\n", f.caminhoSD, (unsigned)arq.size());
@@ -47,25 +47,132 @@ bool limitar(int& x, int& y, int& w, int& h) {
 
 }  // namespace
 
-struct Wall { const char* sd; const uint8_t* flash; const uint8_t* mini; size_t tam; };
+struct Wall { const char* sd; const uint8_t* flash; };
 const Wall WALLS[N_WALLPAPERS] = {
-    {ALVORADA_SD, wallpaper_alvorada, mini_alvorada, 0},
-    {NOITE_SD, wallpaper_noite, mini_noite, 0},
-    {"/system/wallpapers/dia.raw", wallpaper_dia, mini_dia, 0},
-    {"/system/wallpapers/dourado.raw", wallpaper_dourado, mini_dourado, 0},
-    {"/system/wallpapers/nevoa.raw", wallpaper_nevoa, mini_nevoa, 0},
-    {"/system/wallpapers/aurora.raw", wallpaper_aurora, mini_aurora, 0},
+    {ALVORADA_SD, wallpaper_alvorada},
+    {"/system/wallpapers/noite.raw", nullptr},
+    {"/system/wallpapers/dia.raw", nullptr},
+    {"/system/wallpapers/dourado.raw", nullptr},
+    {"/system/wallpapers/nevoa.raw", nullptr},
+    {"/system/wallpapers/aurora.raw", nullptr},
 };
 
 Fundo wallpaper(int i) {
     if (i < 0 || i >= N_WALLPAPERS) i = 0;
     Fundo f;
-    f.caminhoSD = WALLS[i].sd;
-    f.flash = WALLS[i].flash;
+    // Os que não ficam no firmware vêm do cartão; sem o arquivo, aparece o padrão.
+    if (!WALLS[i].flash && !falta(i)) f.caminhoSD = WALLS[i].sd;
+    f.flash = WALLS[i].flash ? WALLS[i].flash : WALLS[0].flash;
     return f;
 }
 
-const uint8_t* miniatura(int i) { return WALLS[i < 0 || i >= N_WALLPAPERS ? 0 : i].mini; }
+bool falta(int i) { return i >= 0 && i < N_WALLPAPERS && !WALLS[i].flash && !drives::existe(WALLS[i].sd); }
+const char* caminho(int i) { return i >= 0 && i < N_WALLPAPERS ? WALLS[i].sd : nullptr; }
+
+void caminhoPapel(const char* id, char* buf, int tam) { snprintf(buf, tam, "/system/wallpapers/%s.raw", id); }
+
+int numero(const char* id) {
+    char c[56];
+    caminhoPapel(id, c, sizeof(c));
+    for (int i = 0; i < N_WALLPAPERS; i++)
+        if (!strcmp(WALLS[i].sd, c)) return i;
+    return -1;
+}
+
+int listarPapeis(char (*ids)[TAM_ID], int max) {
+    if (!hal::sdMontado()) return 0;
+    File d = SD.open("/system/wallpapers");
+    int n = 0;
+    if (d && d.isDirectory()) {
+        for (File f = d.openNextFile(); f && n < max; f = d.openNextFile()) {
+            const char* nome = f.name();
+            const int t = (int)strlen(nome) - 4;
+            if (f.isDirectory() || f.size() != TAM_RAW || t < 1 || t >= TAM_ID || strcmp(nome + t, ".raw") || nome[0] == '.') continue;
+            char id[TAM_ID];
+            snprintf(id, sizeof(id), "%.*s", t, nome);
+            if (numero(id) == 0) continue;  // uma cópia antiga do padrão
+            int k = n++;
+            for (; k > 0 && strcmp(ids[k - 1], id) > 0; k--) memcpy(ids[k], ids[k - 1], TAM_ID);
+            memcpy(ids[k], id, TAM_ID);
+        }
+    }
+    if (d) d.close();
+    return n;
+}
+
+namespace {
+// A conta deixa de usar a imagem própria: volta o padrão e o arquivo sai do C:.
+void soltarPropria(bool bloqueio) {
+    config::Conta& c = config::conta();
+    (bloqueio ? c.fundoBloqueio : c.fundoArea) = config::COR_PADRAO;
+    (bloqueio ? c.papelBloqueio : c.papelArea)[0] = 0;
+    char p[64];
+    caminhoProprio(config::idConta(), bloqueio, p, sizeof(p));
+    if (drives::existe(p)) drives::de(p).remove(p);
+}
+}  // namespace
+
+bool apagarPapel(const char* id) {
+    char p[56];
+    caminhoPapel(id, p, sizeof(p));
+    const int s = numero(id);
+    if (s == 0 || !drives::existe(p) || !SD.remove(p)) return false;
+    pacotes::marcarApagado(p, true);
+    config::Conta& c = config::conta();
+    for (const bool b : {false, true}) {
+        int32_t& pref = b ? c.fundoBloqueio : c.fundoArea;
+        if (s > 0 && imagemDaPref(pref) == s) pref = config::COR_PADRAO;
+        else if (pref == PREF_PROPRIA && !strcmp(b ? c.papelBloqueio : c.papelArea, id)) soltarPropria(b);
+    }
+    config::salvarConta();
+    Serial.printf("[fundo] %s apagado\n", id);
+    return true;
+}
+
+bool usarPapel(const char* id, bool bloqueio) {
+    config::Conta& c = config::conta();
+    const int s = numero(id);
+    if (s >= 0) {
+        soltarPropria(bloqueio);
+        (bloqueio ? c.fundoBloqueio : c.fundoArea) = prefImagem(s);
+    } else {
+        char origem[56], destino[64];
+        caminhoPapel(id, origem, sizeof(origem));
+        caminhoProprio(config::idConta(), bloqueio, destino, sizeof(destino));
+        if (drives::existe(destino)) drives::de(destino).remove(destino);
+        if (!drives::copiar(origem, destino)) {
+            soltarPropria(bloqueio);  // uma cópia pela metade não serve de fundo
+            config::salvarConta();
+            return false;
+        }
+        (bloqueio ? c.fundoBloqueio : c.fundoArea) = PREF_PROPRIA;
+        strlcpy(bloqueio ? c.papelBloqueio : c.papelArea, id, TAM_ID);
+    }
+    config::salvarConta();
+    return true;
+}
+
+void miniatura(const Fundo& f, uint16_t* destino) {
+    uint16_t linha[LARGURA];
+    File arq = f.solido ? File() : abrirRaw(f);
+    for (int y = 0; y < MINI_A; y++) {
+        const size_t off = (size_t)((y * 2 + 1) * ALTURA / (MINI_A * 2)) * LARGURA * 2;
+        if (!(arq && arq.seek(off) && arq.read((uint8_t*)linha, sizeof(linha)) == sizeof(linha))) {
+            if (f.flash) memcpy(linha, f.flash + off, sizeof(linha));
+            else preencherCor(linha, LARGURA, f.corSolida);
+        }
+        for (int x = 0; x < MINI_L; x++) {  // a média dos pixels que viram um só
+            const int a = x * LARGURA / MINI_L, b = (x + 1) * LARGURA / MINI_L;
+            int r = 0, g = 0, az = 0;
+            for (int i = a; i < b; i++) {
+                const uint16_t v = __builtin_bswap16(linha[i]);
+                r += v >> 11; g += (v >> 5) & 63; az += v & 31;
+            }
+            *destino++ = __builtin_bswap16((uint16_t)(r / (b - a) << 11 | g / (b - a) << 5 | az / (b - a)));
+        }
+    }
+    if (arq) arq.close();
+}
 
 void caminhoProprio(const char* idConta, bool bloqueio, char* buf, int tam) {
     snprintf(buf, tam, "/usuarios/%s/config/%s.raw", idConta ? idConta : "",
@@ -90,6 +197,7 @@ Fundo daConta(int32_t pref, bool bloqueio, const char* idConta) {
     return padrao;
 }
 
+// Sem o cartão, o mesmo da área de trabalho (wallpaper() já cai para ele).
 Fundo bloqueioPadrao() { return wallpaper(1); }
 Fundo areaDeTrabalhoPadrao() { return wallpaper(0); }
 

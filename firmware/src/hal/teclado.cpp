@@ -44,6 +44,8 @@ bool g_remota[TOTAL];
 bool g_remotaVista[TOTAL];
 bool g_soltarRemota[TOTAL];
 
+bool g_externa[TOTAL];  // apertadas num teclado USB: só para apertada()
+
 int g_repetirTecla = -1;
 uint32_t g_repetirProxima = 0;
 
@@ -238,6 +240,25 @@ bool digitando() {
     return g_digitou;
 }
 
+void injetar(const Evento& ev) {
+    if (g_ignorar) return;
+    if (ev.tipo != Tipo::ToqueOpt) g_optUsado = g_fnUsado = true;
+    enfileirar(ev);
+}
+void externa(int x, int y, bool sim) { if (x >= 0 && x < COLUNAS && y >= 0 && y < LINHAS) g_externa[id(x, y)] = sim; }
+void soltarExternas() { memset(g_externa, 0, sizeof(g_externa)); }
+bool posicaoDe(char c, int& x, int& y) {
+    for (int k = 0; k < TOTAL; k++) {
+        if (ehModificador(k) || (caractereDe(k, false) != c && caractereDe(k, true) != c)) continue;
+        x = k % COLUNAS;
+        y = k / COLUNAS;
+        return true;
+    }
+    return false;
+}
+void alternarCaps() { g_caps = !g_caps; }
+bool pendente() { return g_ini != g_fim; }
+
 bool proximo(Evento& ev) {
     while (g_ini != g_fim) {
         if (g_parado && g_parado()) return false;
@@ -259,6 +280,14 @@ void ignorarAteSoltar() {
     // Fn e Opt seguros agora não devem virar "toque" ao soltar.
     g_fnUsado = true;
     g_optUsado = true;
+}
+
+void religar() {
+    M5Cardputer.Keyboard.begin();
+    for (int k = 0; k < TOTAL; k++) g_remota[k] = g_remotaVista[k] = g_soltarRemota[k] = false;
+    g_fnFixado = g_caps = false;
+    g_repetirTecla = -1;
+    ignorarAteSoltar();
 }
 
 void remota(int x, int y, bool apertada) {
@@ -307,7 +336,7 @@ bool simular(const char* s) {
 
 bool fnFixado() { return g_fnFixado; }
 bool apertada(int x, int y) {
-    return !g_ignorar && x >= 0 && x < COLUNAS && y >= 0 && y < LINHAS && g_agora[id(x, y)];
+    return !g_ignorar && x >= 0 && x < COLUNAS && y >= 0 && y < LINHAS && (g_agora[id(x, y)] || g_externa[id(x, y)]);
 }
 bool altApertado() { return g_agora[K_ALT]; }
 

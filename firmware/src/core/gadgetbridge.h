@@ -18,5 +18,6 @@ uint32_t hora(const char* linha);
 // (os emojis saem). Falso se não existe.
 bool texto(const char* obj, const char* chave, char* out, size_t tam);
 bool numero(const char* obj, const char* chave, uint32_t& out);
+bool verdadeiro(const char* obj, const char* chave);  // o campo existe e é true
 
 }  // namespace gadgetbridge

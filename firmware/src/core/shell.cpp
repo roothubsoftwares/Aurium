@@ -316,15 +316,15 @@ bool executar(char* linha, Print& out, Origem origem) {
         if (!arg || !strcmp(arg, "estado")) {
             char v[16];
             const bool ant = ota::versaoAnterior(v, sizeof(v));
-            out.printf("sistema: %s em %s%s; outra parte: %s\n", AURIUM_VERSAO, ota::parteAtual(),
-                          ota::emTeste() ? " (em teste)" : "", ant ? v : "vazia");
+            out.printf("sistema: %s em %s%s; reserva: %s; anterior: %s\n", AURIUM_VERSAO, ota::parteAtual(),
+                          ota::emTeste() ? " (em teste)" : "", ota::temReserva() ? "no cartao" : "nao", ant ? v : "nao ha");
         } else if (!strncmp(arg, "instalar ", 9)) {
             const ota::Resultado r = ota::instalar(arg + 9);
             out.printf("sistema instalar: %s\n", ota::texto(r));
             if (r == ota::Resultado::Ok) ota::reiniciar();
         } else if (!strcmp(arg, "anterior")) {
             if (ota::voltarAnterior()) ota::reiniciar();
-            else out.println("sistema: a outra parte nao tem uma versao valida");
+            else out.println("sistema: sem versao anterior no cartao");
         } else {
             out.println("uso: sistema [estado|instalar <arquivo>|anterior]");
         }

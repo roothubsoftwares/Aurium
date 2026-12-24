@@ -10,14 +10,18 @@
 #include <SD.h>
 #include "core/drives.h"
 #include "core/ota.h"
+#include "core/ota_comum.h"
 
 #include "core/arquivos.h"
 #include "core/aup.h"
 #include "core/config.h"
 #include "core/contas.h"
+#include "core/desempenho.h"
 #include "core/idioma.h"
+#include "core/inicio.h"
 #include "core/memoria.h"
 #include "core/sistema.h"
+#include "core/usb_modo.h"
 #include "core/wifi.h"
 #include "core/atualizacao.h"
 #include "hal/hal.h"
@@ -25,6 +29,7 @@
 #include "ui/cores.h"
 #include "ui/fundo.h"
 #include "ui/navegar.h"
+#include "ui/ponteiro.h"
 #include "ui/campo.h"
 #include "ui/tela_area.h"
 #include "ui/tela_azul.h"
@@ -51,6 +56,7 @@ void setup() {
     // tentativas parte desse valor e, com 0, dá a volta (0 - 1) e a escrita fica presa para
     // sempre quando o PC não lê a porta; o watchdog do loop então reinicia o aparelho.
     // Com 10 ms, se o PC não ler, a escrita desiste e o resto do log é descartado.
+    usb_modo::aoIniciar();
     Serial.setTxTimeoutMs(10);
     // O padrão (256 bytes) descarta o que chega enquanto o loop desenha: 2 KB cabem os pedaços
     // de um app ou do sistema que o PC manda pelo cabo (core/central.h).
@@ -83,7 +89,10 @@ void setup() {
     tela_boot::animar();
 
     // C: (memória interna) e D: (cartão, opcional): docs/PLANO_ARMAZENAMENTO.md.
-    ota::aoIniciar();  // a versão em teste conta o boot (e volta à anterior depois de 3)
+    // Del segurado na tela de carregamento abre a recuperação; três travamentos seguidos também.
+    for (const uint32_t t = millis(); millis() - t < 60; delay(10)) { hal::atualizar(); teclado::atualizar(); }
+    if (teclado::apertada(13, 0)) ota::abrirRecuperacao(ota_comum::A_PESSOA);
+    ota::aoIniciar();
     drives::iniciar();
     tela_boot::animar();
     const bool sd = hal::montarSD();
@@ -101,10 +110,13 @@ void setup() {
     tela_boot::animar();
     idioma::carregarInstalados();  // idiomas de pacote (/system/lang/), antes do idioma salvo
     config::carregar();  // idioma e fuso do aparelho
+    inicio::noBoot();    // o que a pessoa escolheu para subir ao ligar
+    desempenho::iniciar();
     registro::iniciar(g_motivo);  // o registro de uso e de travamentos (C:), já com o fuso
     if (memoria::defeito()) registro::evento("A RAM falhou no teste do boot");
     // Travou: a pessoa vê o que houve e religa pela chave, para tudo começar do zero.
     if (char d[48]; registro::travamento(d, sizeof(d))) tela_azul::mostrar(nullptr, d);
+    ponteiro::iniciar();          // o mouse
     navegar::iniciar();           // atalhos do sistema
     bateria::iniciar();  // o registro da bateria (C:), antes do primeiro tick
     // Já durante a tela de carregamento (2026-12-19): se o Wi-Fi ficou ligado, começa a

@@ -6,7 +6,9 @@
 #include <ArduinoJson.h>
 #include <M5GFX.h>
 #include <SD.h>
+#include <memory>
 #include <vector>
+#include "mbedtls/sha256.h"
 #include "../core/drives.h"
 #include "esp_task_wdt.h"
 #include "../core/tarefas.h"
@@ -26,6 +28,7 @@ extern "C" {
 #include "../core/config.h"
 #include "../core/contas.h"
 #include "../core/idioma.h"
+#include "../core/ir.h"
 #include "../core/m5remote.h"
 #include "../core/memoria.h"
 #include "../core/relogio.h"
@@ -33,8 +36,11 @@ extern "C" {
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
 #include "../ui/barra.h"
+#include "../ui/icone_alfa.h"
 #include "../ui/janela.h"
 #include "../ui/pasta.h"
+#include "../ui/navegar.h"
+#include "../ui/ponteiro.h"
 #include "../ui/popup.h"
 #include "../core/bluetooth.h"
 #include "../core/shell.h"
@@ -73,6 +79,7 @@ bool g_noQuadro = false;
 bool g_naBarra = false, g_focoFechar = false;  // o foco está no Minimizar ou no Fechar da barra
 int g_faixaY = 0;                        // a primeira linha da faixa, na área do app
 bool g_python = false;      // o app aberto é em Python
+bool g_podeIr = false;      // o manifesto pede a permissão "ir"
 bool g_digitando = false;  // ui.digitar(true): ; . , / escrevem em vez de serem setas
 
 bool escuro() { return config::conta().temaEscuro; }
@@ -102,15 +109,124 @@ uint16_t corSecundaria() { return cor::tema(escuro()).apagado; }
 // Memória: alocador com limite (seção 6). Conta só o que o Lua do app aloca.
 // ==========================================================================================
 
+// O Lua só junta o lixo quando chega perto do limite do app, e antes disso o aparelho ficava sem RAM:
+// o cartão e as telas também precisam dela (2026-12-23). Com menos de RESERVA livre, a alocação é
+// recusada uma vez: o Lua junta o lixo na hora e pede de novo. O PISO nunca é do app: abaixo dele o
+// app fecha com a tela azul, em vez de o sistema inteiro cair.
+// Os objetos do Lua são quase todos pequenos, e cada malloc gasta uns 16 bytes a mais: 109 KB de app
+// ocupavam 148 KB do aparelho (medido em 2026-12-23). Os de até 128 bytes ficam juntos em páginas de
+// 1 KB, uma por tamanho (de 8 em 8). A página vazia volta para o sistema.
+struct Pagina {
+    Pagina *ant, *prox;  // a fila das que têm lugar
+    void* vagos;         // os lugares livres, um apontando para o outro
+    uint16_t usados;
+    uint8_t classe;      // tamanho / 8 - 1
+    uint32_t dados[];
+};
+constexpr size_t PAGINA = 1024 - 16, MAIOR_PEQUENO = 128;
+constexpr int MAX_PAGINAS = 160;
+Pagina* g_paginas[MAX_PAGINAS];  // em ordem de endereço
+Pagina* g_comLugar[MAIOR_PEQUENO / 8];
+int g_nPaginas = 0;
+
+int lugarDaPagina(const void* p) {  // quantas começam antes de p
+    int a = 0, b = g_nPaginas;
+    while (a < b) {
+        const int m = (a + b) / 2;
+        if ((const uint8_t*)g_paginas[m] <= (const uint8_t*)p) a = m + 1;
+        else b = m;
+    }
+    return a;
+}
+
+Pagina* paginaDe(const void* p) {
+    const int i = lugarDaPagina(p) - 1;
+    return i >= 0 && (const uint8_t*)p < (const uint8_t*)g_paginas[i] + PAGINA ? g_paginas[i] : nullptr;
+}
+
+void porNaFila(Pagina* g) {
+    g->ant = nullptr;
+    g->prox = g_comLugar[g->classe];
+    if (g->prox) g->prox->ant = g;
+    g_comLugar[g->classe] = g;
+}
+
+void tirarDaFila(Pagina* g) {
+    if (g->ant) g->ant->prox = g->prox;
+    else g_comLugar[g->classe] = g->prox;
+    if (g->prox) g->prox->ant = g->ant;
+}
+
+void* pegar(size_t n) {
+    if (n > MAIOR_PEQUENO) return malloc(n);
+    const int classe = (n - 1) / 8;
+    Pagina* g = g_comLugar[classe];
+    if (!g) {
+        if (g_nPaginas == MAX_PAGINAS || !(g = (Pagina*)malloc(PAGINA))) return malloc(n);
+        const int i = lugarDaPagina(g);
+        memmove(&g_paginas[i + 1], &g_paginas[i], (g_nPaginas - i) * sizeof(g_paginas[0]));
+        g_paginas[i] = g;
+        g_nPaginas++;
+        g->usados = 0;
+        g->classe = classe;
+        g->vagos = nullptr;
+        const size_t tam = (classe + 1) * 8;
+        uint8_t* ini = (uint8_t*)g->dados + (8 - ((uintptr_t)g->dados & 7)) % 8;
+        for (uint8_t* p = ini; p + tam <= (uint8_t*)g + PAGINA; p += tam) { *(void**)p = g->vagos; g->vagos = p; }
+        porNaFila(g);
+    }
+    void* p = g->vagos;
+    g->vagos = *(void**)p;
+    g->usados++;
+    if (!g->vagos) tirarDaFila(g);
+    return p;
+}
+
+void soltar(void* p) {
+    if (!p) return;
+    Pagina* g = paginaDe(p);
+    if (!g) { free(p); return; }
+    if (!g->vagos) porNaFila(g);
+    *(void**)p = g->vagos;
+    g->vagos = p;
+    if (--g->usados) return;
+    tirarDaFila(g);
+    const int i = lugarDaPagina(g) - 1;
+    memmove(&g_paginas[i], &g_paginas[i + 1], (g_nPaginas - i - 1) * sizeof(g_paginas[0]));
+    g_nPaginas--;
+    free(g);
+}
+
+void* mudar(void* p, size_t antigo, size_t n) {
+    Pagina* g = p ? paginaDe(p) : nullptr;
+    if (g && n <= (size_t)(g->classe + 1) * 8 && n > (size_t)g->classe * 8) return p;
+    if (p && !g && n > MAIOR_PEQUENO) return realloc(p, n);
+    void* q = pegar(n);
+    if (!q) return p && n <= antigo ? p : nullptr;  // encolher nunca falha
+    if (p) { memcpy(q, p, antigo < n ? antigo : n); soltar(p); }
+    return q;
+}
+
+constexpr size_t RESERVA = 36 * 1024, PISO = 14 * 1024, LIXO = 8 * 1024;
+size_t g_vivo = 0;        // o uso logo depois da última limpeza
+bool g_limpando = false;  // recusou: o próximo pedido vem com o lixo já junto
+int g_limpezas = 0;
+
 void* alocar(void*, void* ptr, size_t osize, size_t nsize) {
     const size_t antigo = ptr ? osize : 0;
     if (nsize == 0) {
-        free(ptr);
+        soltar(ptr);
         g_usado -= antigo;
         return nullptr;
     }
     if (g_usado - antigo + nsize > g_limite) return nullptr;  // o Lua tenta um GC e depois dá erro
-    void* p = realloc(ptr, nsize);
+    if (nsize > antigo) {
+        if (g_limpando || g_usado < g_vivo) { g_limpando = false; g_vivo = g_usado; }
+        const size_t livre = ESP.getFreeHeap(), falta = nsize - antigo;
+        if (livre < falta + RESERVA && g_usado > g_vivo + LIXO) { g_limpando = true; g_limpezas++; return nullptr; }
+        if (livre < falta + PISO) return nullptr;
+    }
+    void* p = mudar(ptr, antigo, nsize);
     if (!p) return nullptr;
     g_usado = g_usado - antigo + nsize;
     if (g_usado > g_pico) g_pico = g_usado;
@@ -226,11 +342,13 @@ void deJson(lua_State* l, JsonVariantConst v) {
 // API: ui
 // ==========================================================================================
 
-Fonte fonteDe(int tamanho) {
+Fonte fonteDe(int tamanho, bool negrito = false) {
+    if (negrito && tamanho <= 14) return tamanho <= 12 ? Fonte::M12 : Fonte::M14;
     switch (tamanho) {
         case 10: return Fonte::R12;
         case 12: return Fonte::R12;
         case 18: return Fonte::R18;
+        case 34: return Fonte::M34;  // só algarismos, ":" e "-"
         case 40: return Fonte::R40;  // só algarismos, ":" e "-"
         default: return Fonte::R14;
     }
@@ -252,14 +370,16 @@ int ui_limpar(lua_State* l) {
     return 0;
 }
 
-// ui.texto(x, y, texto, {tamanho=14, cor=, fundo=, alinha="esquerda"|"centro"|"direita"}) -> largura
+// ui.texto(x, y, texto, {tamanho=14, negrito=, cor=, fundo=, alinha="esquerda"|"centro"|"direita"}) -> largura
 int ui_texto(lua_State* l) {
     int x = luaL_checkinteger(l, 1), y = luaL_checkinteger(l, 2);
     const char* s = luaL_checkstring(l, 3);
     int tamanho = 14;
     uint16_t cor = corTexto(), fundoCor = corFundo();
     Alinha a = Alinha::Esquerda;
+    bool negrito = false;
     if (lua_istable(l, 4)) {
+        lua_getfield(l, 4, "negrito"); negrito = lua_toboolean(l, -1); lua_pop(l, 1);
         lua_getfield(l, 4, "tamanho"); if (lua_isinteger(l, -1)) tamanho = lua_tointeger(l, -1); lua_pop(l, 1);
         lua_getfield(l, 4, "cor"); if (lua_isinteger(l, -1)) cor = lua_tointeger(l, -1); lua_pop(l, 1);
         lua_getfield(l, 4, "fundo"); if (lua_isinteger(l, -1)) fundoCor = lua_tointeger(l, -1); lua_pop(l, 1);
@@ -270,21 +390,21 @@ int ui_texto(lua_State* l) {
         lua_pop(l, 1);
     }
     if (g_noQuadro) {  // por cima do que já está no quadro, sem cor de fundo
-        const int w = texto::largura(fonteDe(tamanho), s);
-        g_faixa->setFont(texto::fonte(fonteDe(tamanho)));
+        const int w = texto::largura(fonteDe(tamanho, negrito), s);
+        g_faixa->setFont(texto::fonte(fonteDe(tamanho, negrito)));
         g_faixa->setTextColor(cor);
         g_faixa->setTextDatum(top_left);
         g_faixa->drawString(s, a == Alinha::Centro ? x - w / 2 : a == Alinha::Direita ? x - w : x, y + dy());
         lua_pushinteger(l, w);
         return 1;
     }
-    texto::Caixa c = texto::desenhar(Fundo::cor(fundoCor), fonteDe(tamanho), s, x, y + TOPO, cor, a);
+    texto::Caixa c = texto::desenhar(Fundo::cor(fundoCor), fonteDe(tamanho, negrito), s, x, y + TOPO, cor, a);
     lua_pushinteger(l, c.w);
     return 1;
 }
 
 int ui_largura_texto(lua_State* l) {
-    lua_pushinteger(l, texto::largura(fonteDe(luaL_optinteger(l, 2, 14)), luaL_checkstring(l, 1)));
+    lua_pushinteger(l, texto::largura(fonteDe(luaL_optinteger(l, 2, 14), lua_toboolean(l, 3)), luaL_checkstring(l, 1)));
     return 1;
 }
 
@@ -366,16 +486,59 @@ int ui_pixels(lua_State* l) {
     return 0;
 }
 
+// Um arquivo do pacote do app: "codigos/tv.bin". Nada de ".." nem de "/" no começo.
+File abrirDoPacote(lua_State* l, int idx) {
+    const char* nome = luaL_checkstring(l, idx);
+    const size_t n = strlen(nome);
+    bool ok = n > 0 && n <= 64 && nome[0] != '/' && !strstr(nome, "..");
+    for (const char* p = nome; *p && ok; p++)
+        ok = isalnum((unsigned char)*p) || *p == '_' || *p == '-' || *p == '.' || *p == '/';
+    if (!ok) luaL_error(l, "nome de arquivo invalido: %s", nome);
+    return apps::existe(g_id, nome) ? apps::abrir(g_id, nome) : File();
+}
+
+// ui.imagem(x, y, arquivo) -> true se desenhou. Um desenho com transparência do pacote, de até
+// 64x64, no formato de icones/ (docs/api-apps.md). Fora do ui.quadro, sobre a cor de fundo.
+int ui_imagem(lua_State* l) {
+    const int x = luaL_checkinteger(l, 1), y = luaL_checkinteger(l, 2);
+    uint8_t* d = nullptr;
+    {
+        File f = abrirDoPacote(l, 3);
+        const size_t n = f ? f.size() : 0;
+        if (n > 4 && n <= 4 + 64 * 64 * 3) d = (uint8_t*)malloc(n);
+        if (d && (f.read(d, n) != n || d[0] > 64 || d[1] > 64 || n != 4 + (size_t)d[0] * d[1] * 3)) {
+            free(d);
+            d = nullptr;
+        }
+        if (f) f.close();
+    }
+    if (d) {
+        if (g_noQuadro) icone_alfa::sobre(*g_faixa, d, x, y + dy());
+        else icone_alfa::desenhar(d, x, y + TOPO, Fundo::cor(corFundo()));
+        free(d);
+    }
+    lua_pushboolean(l, d != nullptr);
+    return 1;
+}
+
 // ui.quadro(f): desenha a área toda sem piscar. f(y0, y1) é chamada uma vez por faixa da tela
 // (y0 a y1) e deve desenhar o quadro inteiro; o que cair fora da faixa é ignorado, e pode ser
 // pulado para ganhar tempo.
+// Um lugar inteiro guardado antes de o app carregar: depois dele a RAM fica em pedaços menores.
+bool g_faixaMenor = false;  // memoria_kb de 100 ou mais
+void* g_lugar = nullptr;
+void soltarLugar() { free(g_lugar); g_lugar = nullptr; }
+
 int ui_quadro(lua_State* l) {
     luaL_checktype(l, 1, LUA_TFUNCTION);
     if (g_noQuadro) return luaL_error(l, "ui.quadro dentro de outro ui.quadro");
     if (!g_faixa) {
         LGFX_Sprite* s = new (std::nothrow) LGFX_Sprite(&hal::tela());
         if (s) s->setColorDepth(16);
-        if (!s || (!s->createSprite(LARGURA, FAIXA) && !s->createSprite(LARGURA, FAIXA / 2))) {
+        soltarLugar();
+        // Num app grande, a faixa menor: ela fica na RAM enquanto o app estiver aberto.
+        const bool cheia = !g_faixaMenor;
+        if (!s || (!(cheia && s->createSprite(LARGURA, FAIXA)) && !s->createSprite(LARGURA, FAIXA / 2) && !s->createSprite(LARGURA, FAIXA / 4))) {
             delete s;
             return luaL_error(l, "sem memoria para o ui.quadro");
         }
@@ -470,11 +633,37 @@ bool temFuncao(lua_State* l, const char* campo) {
 //          ao_abrir=f(i, item), ao_voltar=f(), ao_menu=f(i, item), ao_buscar=f()}
 // ui.pasta{titulo=, desenhar=f(x, y, w, h)}: a mesma janela, com o conteúdo desenhado pelo app.
 // ui.pasta(): fecha a janela.
+// ui.alvo(x, y, w, h, tecla): o que o mouse aperta ali; clicar vale como a tecla ("enter", "cima",
+// "esc"... ou uma letra). Registrar de novo a cada on_draw. Sem nenhum, o app não tem a seta.
+int ui_alvo(lua_State* l) {
+    static const struct { const char* nome; Tecla t; } T[] = {
+        {"enter", Tecla::Enter}, {"del", Tecla::Del}, {"tab", Tecla::Tab}, {"espaco", Tecla::Espaco}, {"esc", Tecla::Esc},
+        {"cima", Tecla::Cima}, {"baixo", Tecla::Baixo}, {"esquerda", Tecla::Esquerda}, {"direita", Tecla::Direita}};
+    const int x = luaL_checkinteger(l, 1), y = luaL_checkinteger(l, 2) + dy(), w = luaL_checkinteger(l, 3), h = luaL_checkinteger(l, 4);
+    // Um número de 1 a 31 volta no on_key como {tecla = "clique", alvo = n}.
+    if (lua_type(l, 5) == LUA_TNUMBER) {
+        const lua_Integer n = luaL_checkinteger(l, 5);
+        if (g_noQuadro) return luaL_error(l, "ui.alvo dentro do ui.quadro");
+        if (n < 1 || n > 31) return luaL_error(l, "ui.alvo: use um numero de 1 a 31");
+        ponteiro::appUsaMouse();
+        ::alvo::letra(x + 4, y + 2, w - 8, h - 4, (char)n);
+        return 0;
+    }
+    const char* s = luaL_checkstring(l, 5);
+    if (g_noQuadro) return luaL_error(l, "ui.alvo dentro do ui.quadro");
+    ponteiro::appUsaMouse();
+    for (const auto& t : T) if (!strcmp(t.nome, s)) { ::alvo::tecla(x, y, w, h, t.t); return 0; }
+    if (!s[0] || s[1]) return luaL_error(l, "ui.alvo: tecla desconhecida");
+    ::alvo::letra(x + 4, y + 2, w - 8, h - 4, s[0]);
+    return 0;
+}
+
 int ui_pasta(lua_State* l) {
     if (g_noQuadro) return luaL_error(l, "ui.pasta dentro do ui.quadro");
     constexpr int MAX_ITENS = 1000;
     const bool abrir = !lua_isnoneornil(l, 1);
     if (abrir) {
+        ponteiro::appUsaMouse();
         luaL_checktype(l, 1, LUA_TTABLE);
         lua_settop(l, 1);
         lua_getfield(l, 1, "titulo");
@@ -658,6 +847,158 @@ int lua_print(lua_State* l) {
 }
 
 // ==========================================================================================
+// Os programas do app: main.lua e os que o pacote.codigo() abre
+// ==========================================================================================
+
+// A mensagem no topo da pilha é a de falta de memória do Lua?
+bool faltouMemoria() { const char* m = lua_tostring(L, -1); return m && strstr(m, "not enough memory"); }
+
+constexpr int MAX_CODIGOS = 8;
+aup::Codigo* g_codigos = nullptr;  // o que a assinatura diz de cada .lua
+int g_nCodigos = 0;
+bool g_livreDeAssinatura = false;  // modo desenvolvedor: o código pode mudar no cartão
+
+enum class Carga { Ok, NaoExiste, Alterado, Falhou };  // Falhou: a mensagem do Lua está na pilha
+
+// O texto do programa vai direto do disco para o compilador do Lua, em pedaços: com o arquivo
+// inteiro na memória, um app de 34 KB não abria (2026-12-23). O SHA-256 sai na mesma leitura, e o
+// programa só é devolvido se for o assinado.
+// Compilar aqui deixa a RAM esburacada e o programa com os dados de depuração. O compilado vai para um
+// arquivo na flash (C:), a memória é limpa e ele volta de lá inteiro e compacto (2026-12-23). Só
+// existe com o app aberto: quem escreveu foi este sistema, do código já conferido, e o hash dele
+// fica na RAM. Voltar a uma parte já usada não compila de novo.
+struct Pronto { bool ha; size_t tam; uint8_t sha[32]; };
+Pronto g_prontos[MAX_CODIGOS + 1];
+
+void nomePronto(int i, char* out, size_t tam) { snprintf(out, tam, "/lua%d.part", i); }
+
+void apagarProntos() {
+    char c[16];
+    for (int i = 0; i <= MAX_CODIGOS; i++) {
+        if (!g_prontos[i].ha) continue;
+        nomePronto(i, c, sizeof(c));
+        drives::c().remove(c);
+        g_prontos[i].ha = false;
+    }
+}
+
+struct Fluxo {
+    File f;
+    mbedtls_sha256_context sha;
+    size_t n = 0, total = 0;
+    bool ok = true;
+    uint8_t b[512];
+    Fluxo() { mbedtls_sha256_init(&sha); mbedtls_sha256_starts_ret(&sha, 0); }
+    ~Fluxo() { mbedtls_sha256_free(&sha); }
+    void descarregar() {
+        mbedtls_sha256_update_ret(&sha, b, n);
+        ok = ok && f.write(b, n) == n;
+        total += n;
+        n = 0;
+    }
+};
+
+// A função no topo da pilha vai para a flash. Ela continua na pilha.
+bool guardarPronto(lua_State* l, int i, const char* nome) {
+    if (!drives::cMontado()) return false;
+    char c[16];
+    nomePronto(i, c, sizeof(c));
+    std::unique_ptr<Fluxo> x(new (std::nothrow) Fluxo);
+    if (!x || !(x->f = drives::c().open(c, FILE_WRITE))) return false;
+    const lua_Writer gravar = [](lua_State*, const void* p, size_t n, void* ud) -> int {
+        Fluxo& x = *(Fluxo*)ud;
+        for (const uint8_t* q = (const uint8_t*)p; n && x.ok;) {
+            const size_t k = min(n, sizeof(x.b) - x.n);
+            memcpy(x.b + x.n, q, k);
+            x.n += k; q += k; n -= k;
+            if (x.n == sizeof(x.b)) x.descarregar();
+        }
+        return x.ok ? 0 : 1;
+    };
+    // No modo desenvolvedor ficam os números das linhas, para as mensagens de erro.
+    bool ok = lua_dump(l, gravar, x.get(), !g_livreDeAssinatura) == 0;
+    x->descarregar();
+    ok = ok && x->ok;
+    x->f.close();
+    if (!ok) { drives::c().remove(c); return false; }
+    g_prontos[i].tam = x->total;
+    mbedtls_sha256_finish_ret(&x->sha, g_prontos[i].sha);
+    return g_prontos[i].ha = true;
+}
+
+// Deixa a função na pilha. Falso (sem nada na pilha) se o arquivo não serve.
+bool lerPronto(lua_State* l, int i, const char* nome) {
+    char c[16];
+    nomePronto(i, c, sizeof(c));
+    std::unique_ptr<Fluxo> x(new (std::nothrow) Fluxo);
+    if (!x || !(x->f = drives::c().open(c, FILE_READ)) || x->f.size() != g_prontos[i].tam) return false;
+    const lua_Reader ler = [](lua_State*, void* p, size_t* n) -> const char* {
+        Fluxo& x = *(Fluxo*)p;
+        *n = x.f.read(x.b, sizeof(x.b));
+        mbedtls_sha256_update_ret(&x.sha, x.b, *n);
+        return *n ? (const char*)x.b : nullptr;
+    };
+    const int st = lua_load(l, ler, x.get(), nome, "b");
+    size_t n = 1;
+    while (n) ler(l, x.get(), &n);
+    x->f.close();
+    uint8_t h[32];
+    mbedtls_sha256_finish_ret(&x->sha, h);
+    if (st == LUA_OK && !memcmp(h, g_prontos[i].sha, 32)) return true;
+    lua_pop(l, 1);
+    return false;
+}
+
+Carga carregar(lua_State* l, const char* rel) {
+    const aup::Codigo* certo = nullptr;
+    for (int i = 0; i < g_nCodigos; i++) if (!strcmp(g_codigos[i].nome, rel)) certo = &g_codigos[i];
+    if (!certo && !g_livreDeAssinatura) return apps::existe(g_id, rel) ? Carga::Alterado : Carga::NaoExiste;
+    const int qual = certo ? certo - g_codigos : MAX_CODIGOS;  // o último não é reaproveitado
+    char nome[64];
+    snprintf(nome, sizeof(nome), "=%s/%s", g_id, rel);
+    if (certo && g_prontos[qual].ha && lerPronto(l, qual, nome)) return Carga::Ok;
+    struct Leitura {
+        File f;
+        mbedtls_sha256_context sha;
+        size_t lidos = 0;
+        char b[512];
+    };
+    std::unique_ptr<Leitura> x(new (std::nothrow) Leitura);
+    if (!x) { lua_pushstring(l, "sem memoria"); return Carga::Falhou; }
+    x->f = apps::abrir(g_id, rel);
+    if (!x->f) return Carga::NaoExiste;
+    mbedtls_sha256_init(&x->sha);
+    mbedtls_sha256_starts_ret(&x->sha, 0);
+    const lua_Reader ler = [](lua_State*, void* p, size_t* n) -> const char* {
+        Leitura& x = *(Leitura*)p;
+        *n = x.f.read((uint8_t*)x.b, sizeof(x.b));
+        x.lidos += *n;
+        mbedtls_sha256_update_ret(&x.sha, (const uint8_t*)x.b, *n);
+        return *n ? x.b : nullptr;
+    };
+    const int st = lua_load(l, ler, x.get(), nome, "t");  // só texto: bytecode é recusado
+    size_t n = 1;
+    while (n) ler(l, x.get(), &n);  // com um erro, o Lua para antes do fim
+    uint8_t h[32];
+    mbedtls_sha256_finish_ret(&x->sha, h);
+    mbedtls_sha256_free(&x->sha);
+    x->f.close();
+    if (!g_livreDeAssinatura && (x->lidos != certo->tam || memcmp(h, certo->sha, 32))) {
+        lua_pop(l, 1);
+        Serial.printf("[app:%s] %s diferente do assinado: bloqueado\n", g_id, rel);
+        return Carga::Alterado;
+    }
+    x.reset();
+    if (st != LUA_OK) return Carga::Falhou;
+    if (!guardarPronto(l, qual, nome)) return Carga::Ok;  // sem a flash, vale o que está na RAM
+    lua_pop(l, 1);
+    lua_gc(l, LUA_GCCOLLECT, 0);
+    if (lerPronto(l, qual, nome)) return Carga::Ok;
+    lua_pushstring(l, "not enough memory");
+    return Carga::Falhou;
+}
+
+// ==========================================================================================
 // API: dados (arquivos do app em /data/<app_id>/ da conta, seção 7.1)
 // ==========================================================================================
 
@@ -675,18 +1016,24 @@ const char* caminhoDado(lua_State* l, int idx, char* out, size_t tam) {
 
 void pastaDados(char* out, size_t tam) { snprintf(out, tam, "/usuarios/%s/data/%s", g_conta, g_id); }
 
+// dados.ler(nome, [inicio], [quantos]) -> os bytes ou nil, como o pacote.ler
 int dados_ler(lua_State* l) {
     char c[96];
     caminhoDado(l, 1, c, sizeof(c));
+    const lua_Integer ini = luaL_optinteger(l, 2, 0), quantos = luaL_optinteger(l, 3, -1);
+    luaL_argcheck(l, ini >= 0, 2, "o inicio nao pode ser negativo");
     File f = SD.exists(c) ? SD.open(c, FILE_READ) : File();
-    if (!f) { lua_pushnil(l); return 1; }
-    luaL_Buffer b;
-    luaL_buffinit(l, &b);
-    char tmp[256];
-    int n;
-    while ((n = f.read((uint8_t*)tmp, sizeof(tmp))) > 0) luaL_addlstring(&b, tmp, n);
+    if (!f || (size_t)ini > f.size()) { if (f) f.close(); lua_pushnil(l); return 1; }
+    size_t n = f.size() - ini;
     f.close();
-    luaL_pushresult(&b);
+    if (quantos >= 0 && (size_t)quantos < n) n = quantos;
+    // O tamanho certo de uma vez: crescer aos poucos gastava quase o triplo do arquivo.
+    luaL_Buffer b;
+    char* p = luaL_buffinitsize(l, &b, n);
+    f = SD.open(c, FILE_READ);
+    const size_t lidos = f && f.seek(ini) ? f.read((uint8_t*)p, n) : 0;
+    if (f) f.close();
+    luaL_pushresultsize(&b, lidos);
     return 1;
 }
 
@@ -696,7 +1043,7 @@ int dados_gravar(lua_State* l) {
     size_t n;
     const char* s = luaL_checklstring(l, 2, &n);
     pastaDados(pasta, sizeof(pasta));
-    if (!SD.exists(pasta)) SD.mkdir(pasta);
+    arquivos::criarPastas(pasta);
     File f = SD.open(c, FILE_WRITE);
     bool ok = f && f.write((const uint8_t*)s, n) == n;
     if (f) f.close();
@@ -722,6 +1069,120 @@ int dados_listar(lua_State* l) {
         f.close();
     }
     if (d) d.close();
+    return 1;
+}
+
+// ==========================================================================================
+// API: pacote (os arquivos que vieram com o app, só para ler) e ir (infravermelho)
+// ==========================================================================================
+
+// pacote.ler(arquivo, [inicio], [quantos]) -> os bytes ou nil. O começo do arquivo é 0. Ler um
+// pedaço por vez deixa o app usar arquivos maiores que o limite de memória (seção 6).
+int pacote_ler(lua_State* l) {
+    const lua_Integer ini = luaL_optinteger(l, 2, 0), quantos = luaL_optinteger(l, 3, -1);
+    luaL_argcheck(l, ini >= 0, 2, "o inicio nao pode ser negativo");
+    size_t n = 0;
+    {
+        File f = abrirDoPacote(l, 1);
+        if (!f || (size_t)ini > f.size()) { if (f) f.close(); lua_pushnil(l); return 1; }
+        n = f.size() - ini;
+        f.close();
+    }
+    if (quantos >= 0 && (size_t)quantos < n) n = quantos;
+    // A memória do Lua vem antes de abrir: um erro dela pularia o fechamento do arquivo.
+    luaL_Buffer b;
+    char* p = luaL_buffinitsize(l, &b, n);
+    size_t lidos = 0;
+    {
+        File f = abrirDoPacote(l, 1);
+        if (f && f.seek(ini)) lidos = f.read((uint8_t*)p, n);
+        if (f) f.close();
+    }
+    if (lidos != n) { lua_pushnil(l); return 1; }
+    luaL_pushresultsize(&b, n);
+    return 1;
+}
+
+// pacote.copiar(arquivo, inicio, quantos, nome) -> true se um pedaço do arquivo do pacote virou o
+// arquivo 'nome' do dados. Vai aos poucos: o pedaço pode ser maior que a memória.
+int pacote_copiar(lua_State* l) {
+    char c[96], pasta[80];
+    caminhoDado(l, 4, c, sizeof(c));
+    const lua_Integer ini = luaL_checkinteger(l, 2);
+    lua_Integer falta = luaL_checkinteger(l, 3);
+    luaL_argcheck(l, ini >= 0, 2, "o inicio nao pode ser negativo");
+    luaL_argcheck(l, falta >= 0, 3, "a quantidade nao pode ser negativa");
+    bool ok = false;
+    {
+        File de = abrirDoPacote(l, 1);
+        ok = de && (size_t)ini + falta <= de.size() && de.seek(ini);
+        pastaDados(pasta, sizeof(pasta));
+        if (ok) arquivos::criarPastas(pasta);
+        File para = ok ? SD.open(c, FILE_WRITE) : File();
+        ok = ok && para;
+        uint8_t b[512];
+        while (ok && falta) {
+            const size_t q = falta < (lua_Integer)sizeof(b) ? falta : sizeof(b);
+            ok = de.read(b, q) == q && para.write(b, q) == q;
+            falta -= q;
+        }
+        if (para) para.close();
+        if (de) de.close();
+        if (!ok && SD.exists(c)) SD.remove(c);
+    }
+    lua_pushboolean(l, ok);
+    return 1;
+}
+
+// pacote.codigo(arquivo) -> uma função que roda outro .lua do pacote. Serve para um app grande ter
+// na memória só a parte em uso.
+int pacote_codigo(lua_State* l) {
+    const char* nome = luaL_checkstring(l, 1);
+    const size_t n = strlen(nome);
+    if (n < 5 || n >= sizeof(aup::Codigo::nome) || strcmp(nome + n - 4, ".lua") || nome[0] == '/' || strstr(nome, ".."))
+        return luaL_error(l, "nome de programa invalido: %s", nome);
+    const Carga c = carregar(l, nome);
+    if (c == Carga::Ok) return 1;
+    if (c == Carga::NaoExiste) return luaL_error(l, "%s nao encontrado", nome);
+    if (c == Carga::Alterado) return luaL_error(l, "%s foi alterado: instale o app de novo", nome);
+    return lua_error(l);
+}
+
+int pacote_tamanho(lua_State* l) {
+    File f = abrirDoPacote(l, 1);
+    if (!f) { lua_pushnil(l); return 1; }
+    lua_pushinteger(l, f.size());
+    f.close();
+    return 1;
+}
+
+// ir.enviar(hz, duracoes) -> true se enviou. As durações, em microssegundos, alternam aceso e
+// apagado: uma tabela de números ou um texto de string.pack("<I2").
+int ir_enviar(lua_State* l) {
+    if (!g_podeIr) return luaL_error(l, "falta a permissao \"ir\" no manifest.json");
+    const uint32_t hz = luaL_checkinteger(l, 1);
+    size_t n;
+    const uint16_t* us;
+    if (lua_istable(l, 2)) {
+        n = lua_rawlen(l, 2);
+        luaL_argcheck(l, n > 0 && n <= ir::MAX_DURACOES, 2, "de 1 a 2048 duracoes");
+        uint16_t* v = (uint16_t*)lua_newuserdatauv(l, n * 2, 0);  // o coletor do Lua libera
+        for (size_t i = 0; i < n; i++) {
+            lua_rawgeti(l, 2, i + 1);
+            const lua_Integer d = lua_tointeger(l, -1);
+            v[i] = d < 1 ? 1 : d > 65535 ? 65535 : d;
+            lua_pop(l, 1);
+        }
+        us = v;
+    } else {
+        const char* s = luaL_checklstring(l, 2, &n);
+        luaL_argcheck(l, n >= 2 && n % 2 == 0 && n / 2 <= ir::MAX_DURACOES, 2, "de 1 a 2048 duracoes de 2 bytes");
+        void* v = lua_newuserdatauv(l, n, 0);  // alinhado
+        memcpy(v, s, n);
+        us = (const uint16_t*)v;
+        n /= 2;
+    }
+    lua_pushboolean(l, ir::enviar(hz, us, n));
     return 1;
 }
 
@@ -775,8 +1236,8 @@ void montarAmbiente() {
         {"limpar", ui_limpar}, {"texto", ui_texto}, {"largura_texto", ui_largura_texto},
         {"altura_texto", ui_altura_texto}, {"retangulo", ui_retangulo}, {"circulo", ui_circulo},
         {"linha", ui_linha}, {"triangulo", ui_triangulo}, {"cor", ui_cor}, {"popup", ui_popup},
-        {"digitar", ui_digitar}, {"pixels", ui_pixels}, {"quadro", ui_quadro},
-        {"pasta", ui_pasta}, {"pasta_foco", ui_pasta_foco},
+        {"digitar", ui_digitar}, {"pixels", ui_pixels}, {"quadro", ui_quadro}, {"imagem", ui_imagem},
+        {"pasta", ui_pasta}, {"pasta_foco", ui_pasta_foco}, {"alvo", ui_alvo},
         {nullptr, nullptr}};
     luaL_newlib(L, UI);
     lua_pushinteger(L, LARGURA); lua_setfield(L, -2, "LARGURA");
@@ -802,6 +1263,12 @@ void montarAmbiente() {
         {"ler", dados_ler}, {"gravar", dados_gravar}, {"apagar", dados_apagar}, {"listar", dados_listar},
         {nullptr, nullptr}};
     registrarModulo("dados", DADOS);
+
+    static const luaL_Reg PACOTE[] = {{"ler", pacote_ler}, {"tamanho", pacote_tamanho}, {"copiar", pacote_copiar}, {"codigo", pacote_codigo}, {nullptr, nullptr}};
+    registrarModulo("pacote", PACOTE);
+
+    static const luaL_Reg IR[] = {{"enviar", ir_enviar}, {nullptr, nullptr}};
+    registrarModulo("ir", IR);
 
     static const luaL_Reg JSON[] = {{"codificar", json_codificar}, {"decodificar", json_decodificar}, {nullptr, nullptr}};
     registrarModulo("json", JSON);
@@ -897,7 +1364,12 @@ void telaInicial() {
 // Tela azul (seção 6): o app passou do limite. O aparelho fica nela até religar pela chave.
 [[noreturn]] void telaAzul() {
     char m[64];
-    snprintf(m, sizeof(m), janela::L("Memória: %u KB de %u KB", "Memory: %u KB of %u KB", "Memoria: %u KB de %u KB"),
+    // Longe do limite: quem ficou sem memória foi o aparelho, e não o app.
+    if (g_pico + 8 * 1024 < g_limite)
+        snprintf(m, sizeof(m), janela::L("Memória cheia: o app usava %u KB", "Memory full: the app used %u KB", "Memoria llena: la app usaba %u KB"),
+                 (unsigned)((g_pico + 1023) / 1024));
+    else
+        snprintf(m, sizeof(m), janela::L("Memória: %u KB de %u KB", "Memory: %u KB of %u KB", "Memoria: %u KB de %u KB"),
              (unsigned)((g_pico + 1023) / 1024), (unsigned)LIMITE_KB);
     // A memória do app sai antes: sem ela livre, os textos da tela azul não apareciam.
     if (L) { lua_close(L); L = nullptr; }
@@ -951,7 +1423,13 @@ char teclaNaBarra(const teclado::Evento& ev) {
 }
 
 void empurrarTecla(const teclado::Evento& ev) {
-    lua_createtable(L, 0, 5);
+    lua_createtable(L, 0, 6);
+    if (ev.tecla == Tecla::Caractere && ev.c > 0 && ev.c < 32) {  // clicou num ui.alvo numerado
+        lua_pushstring(L, "clique"); lua_setfield(L, -2, "tecla");
+        lua_pushinteger(L, ev.c); lua_setfield(L, -2, "alvo");
+        lua_pushboolean(L, ev.shift); lua_setfield(L, -2, "direito");
+        return;
+    }
     const char* nome = "char";
     switch (teclaDe(ev)) {
         case Tecla::Enter: nome = "enter"; break;
@@ -969,12 +1447,13 @@ void empurrarTecla(const teclado::Evento& ev) {
     else if (ev.ehEsc()) nome = "esc";
     lua_pushstring(L, nome); lua_setfield(L, -2, "tecla");
     if (ev.tecla == Tecla::Caractere && !ev.ehEsc()) {
-        char c[2] = {ev.c, 0};
+        const char c[3] = {ev.c, ev.c2, 0};  // um acento do teclado USB tem dois bytes
         lua_pushstring(L, c); lua_setfield(L, -2, "char");
     }
     lua_pushboolean(L, ev.shift); lua_setfield(L, -2, "shift");
     lua_pushboolean(L, ev.ctrl); lua_setfield(L, -2, "ctrl");
     lua_pushboolean(L, ev.alt); lua_setfield(L, -2, "alt");
+    lua_pushboolean(L, ev.repeticao); lua_setfield(L, -2, "repetida");
 }
 
 // Suspende: on_suspend() -> JSON em /usuarios/<conta>/tmp/<id>/state.json (seção 7).
@@ -1091,7 +1570,7 @@ void tarefaPython(void*) {
 void porTecla(const teclado::Evento& ev) {
     int c = 0;  // os códigos do MatrixKeyboard do UIFlow2
     switch (ev.tecla) {
-        case Tecla::Caractere: c = ev.c; break;
+        case Tecla::Caractere: if (ev.c2) return; c = ev.c; break;
         case Tecla::Enter: c = 0x0D; break;
         case Tecla::Del: c = 0x08; break;
         case Tecla::Espaco: c = ' '; break;
@@ -1194,7 +1673,7 @@ Saida executarPython(char* codigo, size_t n) {
             popup::mostrar(popup::Categoria::Erro, g_nome, g_erro);
             break;
         }
-        if (sistema::bloqueioPendente()) { minimizarPython(); saida = Saida::Bloquear; break; }
+        if (sistema::bloqueioPendente()) { if (!navegar::fechando()) minimizarPython(); saida = Saida::Bloquear; break; }
         teclado::Evento ev;
         char pedido = 0;
         while (!pedido && teclado::proximo(ev)) {
@@ -1292,7 +1771,15 @@ bool suspenso(const char* id, int conta) {
 const char* aberto() { return L || g_python ? g_id : ""; }
 
 // O pico que o app declara no manifesto, em KB (sem ele, um valor de jogo).
-static int memoriaDoApp(const char* id) {
+static bool temPermissao(const char* id, const char* qual) {
+    JsonDocument doc;
+    File f = apps::abrir(id, "manifest.json");
+    if (f) { deserializeJson(doc, f); f.close(); }
+    for (JsonVariantConst v : doc["permissoes"].as<JsonArrayConst>()) if (!strcmp(v | "", qual)) return true;
+    return false;
+}
+
+int memoriaDoApp(const char* id) {
     JsonDocument doc;
     File f = apps::abrir(id, "manifest.json");
     if (f) { deserializeJson(doc, f); f.close(); }
@@ -1300,20 +1787,25 @@ static int memoriaDoApp(const char* id) {
 }
 
 Saida executar(const char* id, int conta) {
+    const ponteiro::App semMouse;  // a seta só aparece se o app usar ui.alvo ou ui.pasta
     strlcpy(g_id, id, sizeof(g_id));
     strlcpy(g_conta, contas::conta(conta).id, sizeof(g_conta));
     strlcpy(g_nome, id, sizeof(g_nome));
     bool assinado = false;
     for (int i = 0; i < apps::quantidade(); i++)
         if (!strcmp(apps::app(i).id, id)) { strlcpy(g_nome, apps::nome(i), sizeof(g_nome)); assinado = apps::app(i).assinado; }
-    g_usado = g_pico = 0;
+    g_usado = g_pico = g_vivo = 0;
+    g_limpando = false;
+    g_limpezas = 0;
     g_pedirFechar = g_redesenhar = g_digitando = g_naBarra = g_focoFechar = g_noQuadro = false;
     g_ritmo = TICK_MS;
+    g_podeIr = temPermissao(id, "ir");
     memoria::imprimir("antes do app");
     // Apertado para um jogo: a ligação parada do Aurium Remote (~45 KB) sai e volta depois.
     const memoria::Estado ram = memoria::ler();
-    if (ram.livre < 125 * 1024 || ram.maiorBloco < 60 * 1024) {
-        m5remote::soltarParada();
+    m5remote::Segurar semRemote(false);
+    if (ram.livre < (size_t)max(125, memoriaDoApp(id) + 60) * 1024 || ram.maiorBloco < 60 * 1024) {
+        semRemote.ligar();
         memoria::imprimir("sem o remote");
     }
     // Ainda não cabe: o Bluetooth sai enquanto o app está aberto e volta quando ele fechar.
@@ -1337,42 +1829,57 @@ Saida executar(const char* id, int conta) {
     // Um projeto do UIFlow2 tem main.py no lugar do main.lua.
     const bool python = !apps::existe(id, "main.lua") && apps::existe(id, "main.py");
     const char* principal = python ? "main.py" : "main.lua";
+    if (!python) {
+        g_livreDeAssinatura = dev;
+        g_nCodigos = 0;
+        g_codigos = (aup::Codigo*)malloc(MAX_CODIGOS * sizeof(aup::Codigo));
+        if (g_codigos && !dev) g_nCodigos = aup::codigosAssinados(apps::disco(id), id, g_codigos, MAX_CODIGOS);
+    }
+    struct Soltar { ~Soltar() { apagarProntos(); free(g_codigos); g_codigos = nullptr; g_nCodigos = 0; } } soltar;
     size_t n = 0;
-    char* codigo = lerArquivo(id, principal, n);
-    if (!codigo) {
+    char* codigo = python ? lerArquivo(id, principal, n) : nullptr;
+    if (python ? !codigo : !apps::existe(id, principal)) {
         snprintf(g_erro, sizeof(g_erro), "%s nao encontrado", principal);
         mostrarErro();
         return Saida::Erro;
     }
 
     // O código que vai rodar é o que foi assinado (7.1). No modo desenvolvedor pode mudar.
-    if (!dev && !aup::conteudoConfere(apps::disco(id), id, principal, (const uint8_t*)codigo, n)) {
-        free(codigo);
-        Serial.printf("[app:%s] %s diferente do assinado: bloqueado\n", id, principal);
+    const auto alterado = [] {
         popup::mostrar(popup::Categoria::Bloqueio, g_nome,
                        idioma::atual() == idioma::Lingua::Pt ? "Os arquivos deste app foram alterados. Instale o app de novo."
                        : idioma::atual() == idioma::Lingua::Es ? "Los archivos de esta app fueron alterados. Instala la app de nuevo."
                                                                : "This app's files were changed. Install the app again.");
         return Saida::Erro;
-    }
+    };
 
     if (python) {
+        if (!dev && !aup::conteudoConfere(apps::disco(id), id, principal, (const uint8_t*)codigo, n)) {
+            free(codigo);
+            return alterado();
+        }
         const Saida s = executarPython(codigo, n);
         memoria::imprimir("depois do app");
         return s;
     }
 
+    g_faixaMenor = memoriaDoApp(id) >= 100;
+    g_lugar = malloc(LARGURA * (g_faixaMenor ? FAIXA / 2 : FAIXA) * 2 + 32);
     L = lua_newstate(alocar, nullptr);
-    if (!L) { free(codigo); strlcpy(g_erro, "sem memoria", sizeof(g_erro)); mostrarErro(); return Saida::Erro; }
+    if (!L) { soltarLugar(); strlcpy(g_erro, "sem memoria", sizeof(g_erro)); mostrarErro(); return Saida::Erro; }
     lua_sethook(L, gancho, LUA_MASKCOUNT, 1000);
     montarAmbiente();
     carregarTextos();
 
-    char nomeChunk[40];
-    snprintf(nomeChunk, sizeof(nomeChunk), "=%s/main.lua", id);
     g_inicioCb = millis();
-    int st = luaL_loadbufferx(L, codigo, n, nomeChunk, "t");  // só texto: bytecode é recusado
-    free(codigo);
+    const Carga carga = carregar(L, principal);
+    if (carga == Carga::Alterado || carga == Carga::NaoExiste) {
+        soltarLugar();
+        lua_close(L);
+        L = nullptr;
+        return alterado();
+    }
+    int st = carga == Carga::Ok ? LUA_OK : faltouMemoria() ? LUA_ERRMEM : LUA_ERRSYNTAX;
     Res r = Res::Ok;
     if (st == LUA_OK) {
         recortar();
@@ -1396,6 +1903,7 @@ Saida executar(const char* id, int conta) {
         char est[96];
         caminhoEstado(g_conta, g_id, est, sizeof(est));
         File f = drives::existe(est) ? drives::de(est).open(est, FILE_READ) : File();
+        if (f && !f.size()) { f.close(); f = File(); }  // posto nos abertos ao ligar (core/inicio): começa do zero
         if (f) {
             JsonDocument doc;
             bool ok = !deserializeJson(doc, f);
@@ -1415,14 +1923,28 @@ Saida executar(const char* id, int conta) {
         }
     }
 
+    soltarLugar();
     Saida saida = Saida::Fechou;
     uint32_t ultimoTick = millis();
     const bool temTick = [] { lua_getglobal(L, "on_tick"); bool t = lua_isfunction(L, -1); lua_pop(L, 1); return t; }();
 
+    size_t menorLivre = SIZE_MAX;
     while (r == Res::Ok) {
+        // Cada vez que a RAM livre bate um novo mínimo, fica no log: é o que explica uma queda.
+        const size_t livre = ESP.getFreeHeap();
+        if (livre + 2048 < menorLivre) {
+            menorLivre = livre;
+            Serial.printf("[app:%s] usa %u KB, livre %u KB, maior bloco %u KB, %d limpeza(s)\n", g_id, (unsigned)(g_usado / 1024),
+                          (unsigned)(livre / 1024), (unsigned)(ESP.getMaxAllocHeap() / 1024), g_limpezas);
+        }
         sistema::tick();
         barra::atualizar();
-        if (sistema::bloqueioPendente()) { suspender(); saida = Saida::Bloquear; break; }
+        if (sistema::bloqueioPendente()) {
+            if (navegar::fechando()) fechar();  // o Fechar da barra, com o mouse
+            else suspender();
+            saida = Saida::Bloquear;
+            break;
+        }
         if (g_digitando) teclado::marcarDigitacao();
         teclado::Evento ev;
         bool acabou = false;
@@ -1480,7 +2002,8 @@ Saida executar(const char* id, int conta) {
     barra::definirFoco({});
     barra::definirJanela(false);
     if (r == Res::Memoria) {
-        registrar("estourou a memoria: pico %u KB de %u KB", (unsigned)(g_pico / 1024), (unsigned)LIMITE_KB);
+        registrar("sem memoria: pico %u KB de %u KB", (unsigned)(g_pico / 1024), (unsigned)LIMITE_KB);
+        memoria::imprimir("sem memoria");
         apagarEstado();
         telaAzul();
     } else if (r == Res::Erro) {

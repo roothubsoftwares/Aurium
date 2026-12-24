@@ -41,6 +41,8 @@ bool emJanela();
 // nullptr = a barra na cor de destaque. Guarda uma cópia.
 void definirMesa(const Fundo* f);
 
+Foco itemEm(int x);  // o item naquele ponto da barra (o clique do mouse)
+
 int altura();  // 15, 17 ou 19
 
 // O desenho da bateria (24x10, com o pino em x - 2) direto na tela, para o Status.

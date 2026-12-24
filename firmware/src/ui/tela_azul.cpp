@@ -21,7 +21,7 @@ using janela::L;
 using texto::Alinha;
 using texto::Fonte;
 
-constexpr uint16_t AZUL = cor::rgb(0x1C5FA8), VERDE = cor::rgb(0x7FD14B), CLARO = cor::rgb(0xBFD6EE), BRANCO = 0xFFFF;
+constexpr uint16_t AZUL = cor::AZUL.fundo, VERDE = cor::rgb(0x7FD14B), CLARO = cor::rgb(0xBFD6EE), BRANCO = 0xFFFF;
 constexpr int TX = 80, TW = 156;                 // os textos
 constexpr int CX = 40, CY = 34, CH = 62;         // a chave: centro, topo e altura
 constexpr int CURSO = CH - 33;                   // quanto o botão anda

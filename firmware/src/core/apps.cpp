@@ -18,19 +18,18 @@ namespace apps {
 
 namespace {
 
-// Apps nativos da v1 (seção 11). Cores provisórias até haver ícones de verdade.
+// Apps que vêm no sistema (CLAUDE.md 13.1). O Gravador e o Editor de texto serão apps da Loja.
 const App NATIVOS[] = {
     {"configuracoes", {"Configurações", "Settings", "Ajustes"}, 0x6B6D, false},
     {"meu_m5", {"Meu M5", "My M5", "Mi M5"}, 0x0476, false},
     {"lixeira", {"Lixeira", "Trash", "Papelera"}, 0x8410, false},
-    {"gravador", {"Gravador", "Recorder", "Grabadora"}, 0xE1C6, false},
-    {"editor", {"Editor de texto", "Text editor", "Editor de texto"}, 0x0476, false},
     {"loja", {"Loja", "Store", "Tienda"}, 0xFD20, false},
     {"tarefas", {"Gerenciador de tarefas", "Task manager", "Administrador de tareas"}, 0x4508, false},
     {"arquivos", {"Arquivos", "Files", "Archivos"}, 0xFE00, false},
     {"instalador", {"Instalador de pacotes", "Package installer", "Instalador de paquetes"}, 0x8010, false},
     {"terminal", {"Terminal", "Terminal", "Terminal"}, 0x2104, false},
     {"remote", {"Aurium Remote", "Aurium Remote", "Aurium Remote"}, 0xE8E4, false},
+    {"mensagens", {"Mensagens", "Messages", "Mensajes"}, 0x4608, false},
 };
 constexpr int N_NATIVOS = sizeof(NATIVOS) / sizeof(NATIVOS[0]);
 constexpr int MAX_LUA = 24;

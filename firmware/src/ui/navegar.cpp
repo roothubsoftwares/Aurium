@@ -4,11 +4,13 @@
 #include "../core/apps.h"
 #include "../core/idioma.h"
 #include "../core/m5remote.h"
+#include "../core/usb_modo.h"
 #include "../core/registro.h"
 #include "../core/sistema.h"
 #include "../hal/hal.h"
 #include "ajuda.h"
 #include "app_configuracoes.h"
+#include "aviso_mensagem.h"
 #include "barra.h"
 #include "captura.h"
 #include "popup.h"
@@ -26,7 +28,7 @@ using teclado::Tecla;
 using teclado::Tipo;
 
 // O que abre por cima da tela atual, sem sair dela (feito no tick(), fora da tela).
-enum class Aviso : uint8_t { Nenhum, Print, Ajuda, Status, Gerenciador, Notificacoes };
+enum class Aviso : uint8_t { Nenhum, Print, Ajuda, Status, Notificacoes };
 
 bool g_liberado = false, g_tarefas = false, g_ocupado = false;
 int g_pausado = 0;
@@ -172,8 +174,11 @@ Filtro filtroBarra(Evento& ev) {
 // --- Atalhos ------------------------------------------------------------------------------
 
 // A tela atual cuida da própria ajuda: o Terminal (na linha de comando) e o controle do PC.
+bool controlandoPc() {
+    return m5remote::estado() == m5remote::Estado::Vendo || usb_modo::modo() == usb_modo::Modo::Entradas;
+}
 bool ajudaPropria() {
-    return !strcmp(barra::appNaTela(), "terminal") || m5remote::estado() == m5remote::Estado::Vendo;
+    return !strcmp(barra::appNaTela(), "terminal") || controlandoPc();
 }
 
 Filtro atalho(const Evento& ev) {
@@ -186,23 +191,26 @@ Filtro atalho(const Evento& ev) {
         pedir(Destino::Tarefas);
         return Filtro::Parar;
     }
-    if (ev.tecla == Tecla::Del) return avisar(Aviso::Gerenciador);
+    if (ev.tecla == Tecla::Del) return pedirApp("tarefas");
     switch (ev.c) {
         case '.': case '>':  // numa caixa de texto, só com o Fn (o ▼)
             if (escrevendo && !ev.fn) return Filtro::Engolir;
             pedir(Destino::Area);
             return Filtro::Parar;
         case ',': case '<':
-            return escrevendo ? Filtro::Engolir : avisar(Aviso::Gerenciador);
+            return escrevendo ? Filtro::Engolir : pedirApp("tarefas");
         case 's': return pedirApp("configuracoes");
         case 't': return pedirApp("terminal");
         case 'v': return pedirItem(configuracoes::ITEM_VOLUME);
         case 'w': return pedirItem(configuracoes::ITEM_WIFI);
         case 'b': return pedirItem(configuracoes::ITEM_BLUETOOTH);
-        case 'n': return avisar(Aviso::Notificacoes);
+        case 'n':  // com o aviso de uma mensagem na tela, vai direto para a conversa
+            return aviso_mensagem::abrir() ? pedirApp("mensagens") : avisar(Aviso::Notificacoes);
         case 'i': return ajudaPropria() || g_ocupado ? Filtro::Passar : avisar(Aviso::Ajuda);
         case 'm': case 'x':  // só no controle do PC (ui/remote_controle, ui/app_remote)
-            return m5remote::estado() == m5remote::Estado::Vendo ? Filtro::Passar : Filtro::Engolir;
+            return controlandoPc() ? Filtro::Passar : Filtro::Engolir;
+        case 'k':  // o idioma do teclado do PC, pelo cabo
+            return usb_modo::modo() == usb_modo::Modo::Entradas ? Filtro::Passar : Filtro::Engolir;
     }
     return Filtro::Engolir;  // Opt + tecla é do sistema: a tela nunca recebe
 }
@@ -246,6 +254,8 @@ void pausar(bool sim) {
     if (sim) { tomar(); g_aviso = Aviso::Nenhum; }
 }
 
+void irParaApp(const char* id) { pedirApp(id); }
+
 void irParaArea() { pedir(Destino::Area); }
 
 bool pendente() { return g_pedido.destino != Destino::Nenhum; }
@@ -259,10 +269,37 @@ Pedido tomar() {
     return p;
 }
 
+bool fechando() { return g_pedido.fechar; }
+
+void cliqueNaBarra(int x) {
+    if (!ativo() || popup::aberto() || pendente()) return;
+    const barra::Foco f = barra::itemEm(x);
+    if (f.item == barra::Item::Nenhum) return;
+    if (g_naBarra) devolver();
+    if (f.item == barra::Item::Minimizar || f.item == barra::Item::Fechar) {
+        if (!barra::emJanela()) return;
+        pedir(Destino::Area);
+        g_pedido.fechar = f.item == barra::Item::Fechar;
+        return;
+    }
+    g_zona = barra::foco().item;
+    g_naBarra = false;
+    if (f.item == barra::Item::App && !strcmp(barra::aberto(f.indice), barra::appNaTela())) return;
+    if (f.item == barra::Item::Notificacao) avisar(Aviso::Notificacoes);
+    else if (f.item == barra::Item::Hora) avisar(Aviso::Status);
+    else abrirItem(f);
+}
+
 void naVisaoDeTarefas(bool sim) { g_tarefas = sim; }
 
 void verificar() {
-    if (g_aviso == Aviso::Nenhum || !ativo()) return;
+    if (!ativo()) return;
+    if (g_aviso == Aviso::Nenhum) {
+        uint8_t pilha;
+        if (!g_ocupado && !g_naBarra && !popup::aberto() && !pendente() && &pilha - pxTaskGetStackStart(nullptr) > 4000)
+            aviso_mensagem::verificar();
+        return;
+    }
     // A ajuda e os avisos rodam por cima do que está aberto, na mesma pilha (a ajuda com o bloqueio
     // gasta uns 5,5 KB). No meio de algo fundo, como copiar pastas, eles esperam acabar.
     uint8_t aqui;
@@ -310,9 +347,6 @@ void verificar() {
             tela_notificacoes::abrir();
             tela_guardada::restaurar("sistema");
         }
-    } else {
-        porCima(L("Gerenciador de tarefas", "Task manager", "Administrador de tareas"),
-                L("Em breve.", "Coming soon.", "Próximamente."), popup::Categoria::Info);
     }
     g_ocupado = false;
 }

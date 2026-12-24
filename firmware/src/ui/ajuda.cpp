@@ -277,11 +277,13 @@ String textoSistema() {
         {"Opt + T", "Terminal", "Terminal", "Terminal"},
         {"Opt + I", "Esta ajuda", "This help", "Esta ayuda"},
         {"Opt + Espaço", "Print da tela", "Screenshot", "Captura de pantalla"},
-        {"Opt + Del", "Gerenciador de tarefas (em breve)", "Task manager (soon)", "Administrador de tareas (pronto)"},
+        {"Opt + Del", "Gerenciador de tarefas", "Task manager", "Administrador de tareas"},
         {"Opt + N", "Notificações", "Notifications", "Notificaciones"},
         {"Ctrl + C, X, V", "Copiar, recortar, colar", "Copy, cut, paste", "Copiar, cortar, pegar"},
         {"Ctrl + Z, Y", "Desfazer, refazer", "Undo, redo", "Deshacer, rehacer"},
         {"Ctrl + A", "Selecionar tudo", "Select all", "Seleccionar todo"},
+        {"Teclado USB", "Windows = Opt, F1 = ajuda", "Windows = Opt, F1 = help", "Windows = Opt, F1 = ayuda"},
+        {"Mouse USB", "direito = opções, ou voltar no vazio", "right = options, or back on empty space", "derecho = opciones, o volver en lo vacío"},
     };
     String s = txt("Atalhos do sistema\n", "System shortcuts\n", "Atajos del sistema\n");
     for (const A& a : ATALHOS) {

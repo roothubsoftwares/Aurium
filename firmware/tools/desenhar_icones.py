@@ -110,6 +110,13 @@ def gravador(d):
     d.ret(182, 398, 330, 432, BRANCO, 16)
 
 
+def mensagens(d):  # um balão com as três bolinhas
+    d.ret(8, 40, 504, 392, VERDE, 88)
+    d.poli([(96, 360), (250, 360), (96, 500)], VERDE)
+    for x in (144, 256, 368):
+        d.bola(x, 216, 40, BRANCO)
+
+
 def folha(d):  # a dobra no canto; o cinza aparece no branco e no escuro
     d.ret(72, 8, 440, 504, "#B0BEC5", 40)
     d.poli([(300, 0), (450, 0), (450, 150)], (0, 0, 0, 0))
@@ -250,7 +257,7 @@ def su_restaurar(d):  # a seta que volta em torno do aparelho
 
 if __name__ == "__main__":
     SAIDA.mkdir(parents=True, exist_ok=True)
-    for f in (lixeira_vazia, lixeira_cheia, disco, editor, engrenagem, instalador, tarefas, gravador, arquivo, texto, pasta_vazia, pasta_cheia,
+    for f in (lixeira_vazia, lixeira_cheia, disco, editor, engrenagem, instalador, tarefas, gravador, mensagens, arquivo, texto, pasta_vazia, pasta_cheia,
               computador, terminal, loja, su_idioma, su_aparencia, su_wifi, su_conta, su_senha, su_relogio, su_aparelho,
               su_atualizar, su_restaurar):
         d = Desenho()

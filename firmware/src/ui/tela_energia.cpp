@@ -16,6 +16,7 @@
 #include "icone_alfa.h"
 #include "popup.h"
 #include "linha.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "navegar.h"
 #include "../core/registro.h"
@@ -131,6 +132,7 @@ Escolha painel(bool escuro, bool comBloquear, bool comTrocar, int px, int py, in
     const uint16_t corTexto = cor::tema(escuro).texto;
     if (escurecerResto) escurecer(0, 0, px, t.height());
     t.fillRect(px, py, pw, t.height() - py, fundo);
+    alvo::painel(px, py, pw, t.height() - py, px + pw - 1, t.height() - 1);
     const int y0 = py + ITEM_Y0;
     const uint8_t* icones[5] = {en_desligar, en_reiniciar, en_dormir};
     Escolha itens[5] = {Escolha::Desligar, Escolha::Reiniciar, Escolha::Dormir};

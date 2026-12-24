@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include "../hal/hal.h"
+#include "ponteiro.h"
 #include "texto.h"
 #include "seletor.h"
 
@@ -85,6 +86,7 @@ void Campo::limpar() {
 
 void desenharConteudo(Campo& c) {
     auto& t = hal::tela();
+    alvo::caixa(c.fx, c.y, c.largura, c.altura, c.ativo);
     t.fillRect(c.fx + 1, c.y + 1, c.largura - 2, c.altura - 2, BRANCO);
     char vis[200];
     if (c.mascara) {
@@ -178,7 +180,16 @@ bool editar(Campo& c, const teclado::Evento& ev) {
         return true;
     };
 
-    if (digita && ev.ctrl) {
+    if (ev.c2 && ev.tecla == Tecla::Caractere) {  // uma letra com acento, do teclado USB
+        // Nas senhas não entra: no teclado do aparelho não daria para digitar depois.
+        if (c.mascara || c.soNumeros) return true;
+        if (!c.tudo && c.tam + 2 > c.max) return true;
+        lembrar(!c.tudo);
+        if (c.tudo) apagarTudo();
+        c.tudo = false;
+        const char par[2] = {ev.c, ev.c2};
+        por(par, 2);
+    } else if (digita && ev.ctrl) {
         const char k = tolower(ev.c);
         c.revelando = false;
         if (k == 'a') c.tudo = c.tam > 0;

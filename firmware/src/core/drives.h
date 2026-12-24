@@ -1,6 +1,6 @@
 #pragma once
 // Os dois drives (docs/PLANO_ARMAZENAMENTO.md, etapa 2):
-//   C: a memória interna, um LittleFS na parte "spiffs" da flash (1,5 MB), sempre presente;
+//   C: a memória interna, um LittleFS na parte "spiffs" da flash (2,6 MB), sempre presente;
 //   D: o cartão SD, opcional.
 // O sistema continua usando os caminhos de sempre (/config/..., /usuarios/<conta>/...): de()
 // escolhe o drive pelo começo do caminho. Ficam no C: as configurações do aparelho, os
@@ -13,6 +13,7 @@ namespace drives {
 // Monta o C: (formata na primeira vez). Chamar no boot, antes de ler qualquer configuração.
 bool iniciar();
 bool cMontado();
+bool remontarC();  // desmonta e monta de novo; nunca formata
 fs::FS& c();
 
 // Copia para o C: o que, numa versão antiga, ficava no cartão (uma vez só, sem apagar o cartão).

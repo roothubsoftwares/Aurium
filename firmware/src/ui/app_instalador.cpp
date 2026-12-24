@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <M5GFX.h>
 #include <SD.h>
+#include "../core/m5remote.h"
 #include "../core/apps.h"
 #include "../core/arquivos.h"
 #include "../core/aup.h"
@@ -19,6 +20,7 @@
 #include "fundo.h"
 #include "janela.h"
 #include "popup.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "texto.h"
 
@@ -62,6 +64,7 @@ void desenharIcone(fs::FS& fs, const char* arquivo, const aup::Info& a) {
         File f = png ? fs.open(arquivo, FILE_READ) : File();
         if (f && f.seek(a.iconePos) && f.read(png, a.iconeTam) == a.iconeTam)
             ok = t.drawPng(png, a.iconeTam, ICONE_X, ICONE_Y, ICONE_T, ICONE_T, 0, 0, ICONE_T / 144.0f, ICONE_T / 144.0f);
+        t.releasePngMemory();  // a biblioteca guarda ~44 KB para o próximo PNG (2026-12-23)
         if (f) f.close();
         free(png);
     }
@@ -315,6 +318,7 @@ bool escolherDisco(const char* nome, uint8_t permissoes, bool& noC) {
         texto::desenhar(fd, Fonte::R12, nomeDisco(i == 0), LIN_X, y, corTexto());
         atalho::sublinhar(Fonte::R12, nomes[i], marcas[i].pos, LIN_X, y, corTexto());
         texto::desenhar(fd, Fonte::R12, livre[i], FIM_X, y, corValor(), Alinha::Direita);
+        alvo::item(0, y - 1, 240, 16, LIN_X + 2, y + 7);
         if (i == foco && !naJanela) seletor::desenhar(LIN_X, y, Fonte::R12, true, corFundo());
     };
     limpar();
@@ -393,6 +397,7 @@ bool abrir(fs::FS& fs, const char* arquivo, const Combinado* c) {
     // [ABERTO: pedir aqui a senha de um administrador, em vez de recusar.]
     if (!permitido(titulo)) return false;
     telaProgresso(titulo, L("Conferindo o pacote…", "Checking the package…", "Comprobando el paquete…"));
+    m5remote::Segurar semRemote;
     aup::Info a;
     aup::Resultado r = aup::conferir(fs, arquivo, a, progresso);
     if (r != aup::Resultado::Ok) { avisarErro(titulo, r, a); return false; }
@@ -435,6 +440,7 @@ Saida executar() {
         hal::tela().fillRect(0, y - 1, 240, 17, corFundo());
         if (i >= g_n) return;
         escrever(Fonte::R12, g_nomes[i], 20, y, corTexto(), 210);
+        alvo::item(0, y - 1, 240, 17, 22, y + 7);
         if (i == foco && !barraEmFoco) seletor::desenhar(20, y, Fonte::R12, true, corFundo());
     };
     auto tudo = [&] {

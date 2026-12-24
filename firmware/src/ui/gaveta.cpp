@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include "../hal/hal.h"
 #include "../hal/teclado.h"
+#include "ponteiro.h"
 
 namespace gaveta {
 
@@ -21,7 +22,7 @@ uint16_t* ler(const Gaveta& g) {
 // Marcado pelo relógio: abrindo, começa depressa e pousa devagar; fechando, o contrário.
 void deslizar(const Gaveta& g, const uint16_t* painel, bool abrindo) {
     auto& t = hal::tela();
-    const int total = g.deCima ? g.h : g.w;
+    const int total = g.w;
     int antes = abrindo ? 0 : total, quadros = 0;
     const uint32_t t0 = millis();
     for (bool fim = false; !fim;) {
@@ -36,13 +37,13 @@ void deslizar(const Gaveta& g, const uint16_t* painel, bool abrindo) {
         if (v == antes) { delay(2); continue; }
         t.startWrite();
         if (v < antes) {  // o pedaço que o painel deixou
-            if (g.deCima) t.setClipRect(g.x, g.y + v, g.w, antes - v);
+            if (g.daEsquerda) t.setClipRect(g.x + v, g.y, antes - v, g.h);
             else t.setClipRect(g.x + g.w - antes, g.y, antes - v, g.h);
             t.pushImage(g.x, g.y, g.w, g.h, (const lgfx::swap565_t*)g.embaixo);
         }
         if (v > 0) {
             t.setClipRect(g.x, g.y, g.w, g.h);
-            t.pushImage(g.deCima ? g.x : g.x + g.w - v, g.deCima ? g.y - g.h + v : g.y, g.w, g.h,
+            t.pushImage(g.daEsquerda ? g.x - g.w + v : g.x + g.w - v, g.y, g.w, g.h,
                         (const lgfx::swap565_t*)painel);
         }
         t.endWrite();
@@ -66,8 +67,11 @@ void Gaveta::abrir(const std::function<void(int x)>& desenhar) {
         return;
     }
     hal::desviar(&s);
+    alvo::deslocar(x);
     desenhar(0);
+    alvo::deslocar(0);
     hal::desviar(nullptr);
+    const alvo::Parado parado;  // o painel entra na tela com os alvos dele
     deslizar(*this, (const uint16_t*)s.getBuffer() + y * w, true);
 }
 

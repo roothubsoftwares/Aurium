@@ -1,5 +1,7 @@
 #include "sistema.h"
 #include "bateria.h"
+#include "ota.h"
+#include "pacotes.h"
 #include "bluetooth.h"
 #include "../ui/aviso_bluetooth.h"
 #include "../ui/aviso_bateria.h"
@@ -10,12 +12,17 @@
 #include "../hal/teclado.h"
 #include "central.h"
 #include "config.h"
+#include "desempenho.h"
+#include "dispositivos.h"
+#include "inicio.h"
 #include "m5remote.h"
 #include "memoria.h"
 #include "shell_serial.h"
 #include "wifi.h"
 #include "registro.h"
 #include "../ui/navegar.h"
+#include "../ui/ponteiro.h"
+#include "receptor.h"
 #include "../ui/pedido_remoto.h"
 
 namespace sistema {
@@ -46,7 +53,11 @@ void tick() {
     esp_task_wdt_reset();
     registro::inicioDaVolta();
     hal::atualizar();
+    receptor::antes();
     teclado::atualizar();
+    receptor::depois();          // o teclado e o mouse USB
+    ponteiro::atualizar();
+    dispositivos::atualizar();   // o botão G0 religa o teclado
     shell_serial::atualizar();
     wifi::atualizar();
     m5remote::atualizar();
@@ -55,9 +66,13 @@ void tick() {
     pedido_remoto::verificar();  // um PC pedindo pelo cabo: pop-up em qualquer tela
     aviso_bluetooth::verificar();  // o código de um celular pareando
     bateria::atualizar();
+    desempenho::atualizar();     // o último minuto, para o Gerenciador de tarefas
+    inicio::atualizar();
     aviso_bateria::verificar();  // 20% e 80% (9.12), por cima de qualquer tela
     navegar::verificar();        // print, ajuda e avisos pedidos por um atalho
     registro::atualizar();
+    ota::tick();                 // a reserva do sistema no cartão, quando o aparelho está calmo
+    pacotes::tick();             // o que falta baixar para o cartão, também na calma
 
     const uint32_t agora = millis();
     const config::Aparelho& cfg = config::aparelho();

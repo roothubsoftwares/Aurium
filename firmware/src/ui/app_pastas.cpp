@@ -30,6 +30,7 @@
 #include "pasta.h"
 #include "popup.h"
 #include "linha.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "texto.h"
 
@@ -246,6 +247,32 @@ bool ehImagem(const char* n) {
     return !strcasecmp(p, ".jpg") || !strcasecmp(p, ".jpeg") || !strcasecmp(p, ".png") || !strcasecmp(p, ".bmp");
 }
 
+void formatarTamanho(uint64_t b, char* out, size_t tam);
+char g_livre[2][16], g_total[2][16];  // de cada disco (0 = interna), medidos ao abrir o Meu M5
+
+void medirDiscos() {
+    for (int c = 0; c < 2; c++) {
+        g_livre[c][0] = 0;
+        if (!montadoJ(c ? "/" : "/.c")) continue;
+        if (c && !hal::sdResponde()) continue;
+        const uint64_t t = c ? SD.totalBytes() : drives::cTotal(), u = c ? SD.usedBytes() : drives::cUsado();
+        if (!t) continue;
+        formatarTamanho(t - u, g_livre[c], sizeof(g_livre[c]));
+        formatarTamanho(t, g_total[c], sizeof(g_total[c]));
+    }
+}
+
+// Na lista, "11,60 GB livres"; no rodapé dos blocos, também o total.
+const char* notaItem(int i) {
+    if (g_itens[i].tipo != Tipo2::Disco) return nullptr;
+    const int c = !ehC(g_itens[i].nome);
+    if (!g_livre[c][0]) return c ? L("não responde", "not responding", "no responde") : nullptr;
+    static char s[64];
+    if (g_e->j.lista) snprintf(s, sizeof(s), L("%s livres", "%s free", "%s libres"), g_livre[c]);
+    else snprintf(s, sizeof(s), L("%s livres de %s", "%s free of %s", "%s libres de %s"), g_livre[c], g_total[c]);
+    return s;
+}
+
 void listar(Estado& e) {
     g_n = 0;
     e.semSD = false;
@@ -259,6 +286,7 @@ void listar(Estado& e) {
             it.marcado = false;
         }
         e.semSD = !g_n;
+        medirDiscos();
         return;
     }
     File d = abrir(e.caminho);
@@ -388,6 +416,7 @@ void preparar(Estado& e) {
                             : L("Pasta vazia", "Empty folder", "Carpeta vacía");
     e.j.nome = nomeItem;
     e.j.icone = iconeItem;
+    e.j.nota = notaItem;
     e.j.marcado = [](int i) { return g_itens[i].marcado; };
     pasta::ajustar(e.j);
 }
@@ -460,7 +489,7 @@ void abrirItem(Estado& e) {
         if (!sistema::bloqueioPendente() && !g_minimizar) desenharTudo(e);
         return;
     }
-    // PROVISÓRIO: os outros apps que abrem arquivos (Editor, Gravador) ainda não existem.
+    // PROVISÓRIO: os apps que abrem arquivos (Editor, Gravador; serão da Loja) ainda não existem.
     char tit[64];
     strlcpy(tit, it.nome, sizeof(tit));
     popup::mostrar(popup::Categoria::Info, tit,
@@ -1026,16 +1055,15 @@ void detalhes(Estado& e) {
     const Item& it = g_itens[e.j.foco];
     char msg[400], tam[24], local[240];
     if (it.tipo == Tipo2::Disco) {
-        char usado[24], total[24];
+        char livre[24], usado[24], total[24];
         const bool c = ehC(it.nome);
-        formatarTamanho(c ? drives::cUsado() : SD.usedBytes(), usado, sizeof(usado));
-        formatarTamanho(c ? drives::cTotal() : SD.totalBytes(), total, sizeof(total));
-        if (c)
-            snprintf(msg, sizeof(msg), L("Tipo: memória interna (int)\nUsado: %s de %s", "Type: internal storage (int)\nUsed: %s of %s",
-                                         "Tipo: memoria interna (int)\nUsado: %s de %s"), usado, total);
-        else
-            snprintf(msg, sizeof(msg), L("Tipo: cartão SD (sd)\nUsado: %s de %s", "Type: SD card (sd)\nUsed: %s of %s",
-                                         "Tipo: tarjeta SD (sd)\nUsado: %s de %s"), usado, total);
+        const uint64_t u = c ? drives::cUsado() : SD.usedBytes(), t = c ? drives::cTotal() : SD.totalBytes();
+        formatarTamanho(t > u ? t - u : 0, livre, sizeof(livre));
+        formatarTamanho(u, usado, sizeof(usado));
+        formatarTamanho(t, total, sizeof(total));
+        snprintf(msg, sizeof(msg), L("Livre: %s\nUsado: %s\nTotal: %s", "Free: %s\nUsed: %s\nTotal: %s", "Libre: %s\nUsado: %s\nTotal: %s"),
+                 livre, usado, total);
+        popup::comBarra(t ? (int)(u * 100 / t) : 0);
         char tit[64];
         strlcpy(tit, nomeItem(e.j.foco), sizeof(tit));
         popup::mostrar(popup::Categoria::Info, tit, msg);
@@ -1185,6 +1213,7 @@ Acao menu(Estado& e, bool curto) {
     escurecer(0, A, MENU_X, 135 - A);
     auto desenhar = [&]() {
         t.fillRect(MENU_X, A, 240 - MENU_X, 135 - A, corFundo());
+        alvo::painel(MENU_X, A, 240 - MENU_X, 135 - A, 239, 134);
         for (int l = 0; l < MENU_LINHAS && topo + l < n; l++) {
             const int i = topo + l, y = MENU_Y0 + l * linha::PASSO;
             char buf[48];

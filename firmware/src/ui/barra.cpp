@@ -17,6 +17,7 @@
 #include "fundo.h"
 #include "icone_alfa.h"
 #include "icones_apps.h"
+#include "ponteiro.h"
 #include "texto.h"
 
 namespace barra {
@@ -64,6 +65,9 @@ struct Estado {
 };
 
 Estado g_desenhado;
+struct Caixa { Foco foco; int16_t x, w; };
+Caixa g_caixas[MAX_ITENS + 2];  // onde cada item ficou (para o mouse)
+int g_nCaixas = 0;
 uint32_t g_ultimaLeitura = 0;
 int g_bateria = -1;
 
@@ -194,7 +198,16 @@ void desenharEstado(const Estado& e) {
         corT = corDoTexto(e.corBarra);
     }
     s.setTextDatum(top_left);
-    auto contorno = [&](Item it, int x, int w) {
+    g_nCaixas = 0;
+    auto contorno = [&](Item it, int x, int w, int indice = 0) {
+        if (g_nCaixas < MAX_ITENS + 2) {
+            Caixa& c = g_caixas[g_nCaixas++];
+            c.foco.item = it;
+            c.foco.indice = indice;
+            c.x = x;
+            c.w = w;
+        }
+        if (it == Item::App && e.foco.indice != indice) return;
         if (e.foco.item == it) s.drawRoundRect(x, 1, w, B - 2, 2, corT);
     };
 
@@ -204,7 +217,7 @@ void desenharEstado(const Estado& e) {
     for (int i = 0; i < g_nAbertos; i++, x += APPS_PASSO) {
         iconeAberto(s, g_abertos[i], x, meio, corT);
         if (g_naTela[0] && !strcmp(g_abertos[i], g_naTela)) s.fillRect(x + 1, B - 2, 10, 1, VERDE_FRENTE);
-        if (e.foco.indice == i) contorno(Item::App, x - 1, 14);
+        contorno(Item::App, x - 1, 14, i);
     }
 
     // Da direita para a esquerda: Fechar, Minimizar, hora, bateria, atualização, notificação.
@@ -249,6 +262,7 @@ void desenharEstado(const Estado& e) {
 
     s.pushSprite(0, 0);
     s.deleteSprite();
+    alvo::barra(B);
     g_desenhado = e;
 }
 
@@ -316,6 +330,12 @@ void definirAppNaTela(const char* id) {
     }
     strlcpy(g_naTela, id ? id : "", sizeof(g_naTela));
     bateria::definirApp(id);
+}
+
+Foco itemEm(int x) {
+    for (int i = 0; i < g_nCaixas; i++)
+        if (x >= g_caixas[i].x - 1 && x <= g_caixas[i].x + g_caixas[i].w) return g_caixas[i].foco;
+    return {};
 }
 
 int quantidadeAbertos() { return g_nAbertos; }

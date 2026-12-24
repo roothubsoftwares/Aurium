@@ -5,10 +5,13 @@
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <SD.h>
+#include "../core/pacotes.h"
+#include "../core/m5remote.h"
 #include "../core/drives.h"
 #include "../core/ota.h"
 #include "../core/assinatura.h"
 #include <functional>
+#include <memory>
 #include <vector>
 #include "esp_task_wdt.h"
 #include "../core/apps.h"
@@ -34,6 +37,8 @@
 #include "icone_alfa.h"
 #include "icones_apps.h"
 #include "popup.h"
+#include "../core/receptor.h"
+#include "ponteiro.h"
 #include "seletor.h"
 #include "tela_setup.h"
 #include "linha.h"
@@ -41,6 +46,7 @@
 #include "../core/recuperacao.h"
 #include "../core/registro.h"
 #include "texto.h"
+#include "usb_pendrive.h"
 #include "../recursos/gerado/recursos.h"
 
 namespace configuracoes {
@@ -148,6 +154,7 @@ void desenharCaminho() {
     texto::desenhar(fundoTela(), Fonte::R12, p, CAMINHO_X, CAB_Y, corTexto());
     // O fundo do texto (com o "ç" e o "g" embaixo) pode passar da faixa: a linha volta.
     hal::tela().drawFastHLine(0, LINHA_Y, SEP_X, corLinha());
+    if (g_nTrilha) alvo::tecla(0, CAB_Y, SEP_X, LINHA_Y - CAB_Y, Tecla::Esc);  // clicar no caminho volta
 }
 
 void desenharCabecalho() {
@@ -155,6 +162,7 @@ void desenharCabecalho() {
     t.fillRect(0, CAB_Y, 240, LINHA_Y - CAB_Y, corFundo());
     t.drawFastVLine(SEP_X, CAB_Y, LINHA_Y - CAB_Y, corLinha());
     icone_alfa::mascara(jan_buscar, 14, 14, BUSCA_X, CAB_Y, corTexto(), corFundo());
+    alvo::porTab(BUSCA_X, CAB_Y, 14, 14);
     t.drawFastHLine(0, LINHA_Y, 240, corLinha());
     desenharCaminho();
 }
@@ -340,7 +348,10 @@ void desenharLinhas(Rolagem& r) {
 enum class Zona : uint8_t { Lista, Buscar, Minimizar, Fechar };
 
 void focoZona(Zona z, bool ativo) {
-    if (z == Zona::Buscar) hal::tela().drawRect(BUSCA_X, CAB_Y, 13, 14, ativo ? corDestaque() : corFundo());
+    if (z == Zona::Buscar) {
+        hal::tela().drawRect(BUSCA_X, CAB_Y, 13, 14, ativo ? corDestaque() : corFundo());
+        if (ativo) alvo::foco(BUSCA_X + 6, CAB_Y + 7, true);
+    }
     if (z == Zona::Minimizar || z == Zona::Fechar) {
         barra::Foco f;
         if (ativo) f.item = z == Zona::Minimizar ? barra::Item::Minimizar : barra::Item::Fechar;
@@ -499,6 +510,7 @@ void barraValor(const char* tit, uint8_t& valor, int minimo, const std::function
         const int cheio = BW * valor / 100;
         t.fillRect(BX, CY - BH / 2, cheio, BH, corDestaque());
         t.fillRect(BX + cheio, CY - BH / 2, BW - cheio, BH, CINZA);
+        alvo::valor(BX, CY - 9, BW, 18, valor);
         char v[8];
         snprintf(v, sizeof(v), "%d%%", valor);
         cx = texto::trocar(fundoTela(), cx, Fonte::M12, v, BX + BW / 2, PCT_Y, corTexto(), Alinha::Centro);
@@ -955,6 +967,7 @@ bool converterImagem(const char* origem, const char* destino) {
     if (ext && !strcasecmp(ext, ".png")) ok = t.drawPngFile(app_pastas::disco(origem), app_pastas::caminhoNoDisco(origem), 0, 0, 240, 135, 0, 0, s, s, lgfx::datum_t::middle_center);
     else if (ext && !strcasecmp(ext, ".bmp")) ok = t.drawBmpFile(app_pastas::disco(origem), app_pastas::caminhoNoDisco(origem), 0, 0, 240, 135, 0, 0, s, s, lgfx::datum_t::middle_center);
     else ok = t.drawJpgFile(app_pastas::disco(origem), app_pastas::caminhoNoDisco(origem), 0, 0, 240, 135, 0, 0, s, s, lgfx::datum_t::middle_center);
+    t.releasePngMemory();  // a biblioteca guarda ~44 KB para o próximo PNG (2026-12-23)
     Serial.printf("[fundo] %dx%d escala %.3f: %s em %lu ms\n", w, h, s, ok ? "ok" : "FALHOU", millis() - t0);
     if (!ok) return false;
     char tmp[80];
@@ -1033,11 +1046,12 @@ int32_t escolhaDaCor(uint16_t inicial) {
     };
     auto desenharHex = [&] {
         tl.fillRect(HEX_X, HEX_Y, HEX_W, HEX_H, corFundo());
-        tl.drawRect(HEX_X, HEX_Y, HEX_W, HEX_H, corDestaque());
         char t[8];
         snprintf(t, sizeof(t), "#%.*s", nHex, hex);
         texto::Caixa c = texto::desenhar(fundoTela(), Fonte::R12, t, HEX_X + 5, HEX_Y + 3, corTexto());
+        tl.drawRect(HEX_X, HEX_Y, HEX_W, HEX_H, corDestaque());  // depois do texto, que passa da borda de baixo
         if (digitando) tl.drawFastVLine(c.x + c.w + 1, HEX_Y + 4, 10, corTexto());  // cursor
+        alvo::caixa(HEX_X, HEX_Y, HEX_W, HEX_H, digitando);
     };
     auto desenharTrilho = [&](int cy, bool matiz) {
         tl.fillRect(TRILHO_X - 5, cy - 5, TRILHO_W + 10, 11, corFundo());
@@ -1050,6 +1064,7 @@ int32_t escolhaDaCor(uint16_t inicial) {
         const int k = matiz ? H * (TRILHO_W - 1) / 359 : (255 - V) * (TRILHO_W - 1) / 255;
         tl.fillCircle(TRILHO_X + k, cy, 4, corDestaque());
         tl.drawCircle(TRILHO_X + k, cy, 4, 0xFFFF);
+        alvo::valor(TRILHO_X, cy - 9, TRILHO_W, 18, k * 100 / (TRILHO_W - 1));
     };
     auto desenharBotao = [&] {
         tl.fillRect(150, LINHA2_Y + 1, 90, 135 - LINHA2_Y - 1, corFundo());
@@ -1186,6 +1201,7 @@ int painelModo(bool cor) {
     atalho::escolher(nm, 2, marcas);
     auto desenhar = [&] {
         t.fillRect(PX, 0, 240 - PX, 135, corFundo());
+        alvo::painel(PX, 0, 240 - PX, 135, 239, 134);
         const uint8_t* ic[2] = {ps_imagem, ps_cores};
         for (int i = 0; i < 2; i++) {
             linha::desenhar(ic[i], nm[i], PX, 6 + i * linha::PASSO, i == foco, corTexto(), corFundo(), marcas[i].pos);
@@ -1214,20 +1230,36 @@ void telaFundo(const char* tit, bool bloqueio) {
     atalho::Marca marcas[2];  // a linha do título e o Escolher
     Zona jz = Zona::Lista;
     auto& t = hal::tela();
-    auto nGrade = [&] { return modoCor ? 18 : fundo::N_WALLPAPERS; };
+    // Imagens: o padrão, os papéis do cartão e, no fim, a imagem própria que não veio de um deles.
+    struct Papeis { char id[fundo::MAX_PAPEIS][fundo::TAM_ID]; };
+    const std::unique_ptr<Papeis> papeis(new (std::nothrow) Papeis);
+    char* const meuPapel = bloqueio ? c.papelBloqueio : c.papelArea;
+    int nPapeis = 0, topo = 0;  // topo: a primeira linha da grade na tela
+    bool propria = false;
+    auto listar = [&] {
+        nPapeis = papeis ? fundo::listarPapeis(papeis->id, fundo::MAX_PAPEIS) : 0;
+        propria = pref == fundo::PREF_PROPRIA;
+        for (int i = 0; i < nPapeis; i++) propria = propria && strcmp(papeis->id[i], meuPapel);
+    };
+    listar();
+    auto nGrade = [&] { return modoCor ? 18 : 1 + nPapeis + propria; };
     auto colunas = [&] { return modoCor ? 6 : 3; };
     auto atual = [&]() -> int {  // o item da grade que está valendo
         if (modoCor) { for (int i = 0; i < 18; i++) if (pref >= 0 && rgb565(CORES[i]) == pref) return i; return -1; }
-        int img = fundo::imagemDaPref(pref);
-        if (pref == config::COR_PADRAO) img = bloqueio ? 1 : 0;
-        return img;
+        if (pref >= 0) return -1;
+        if (pref == fundo::PREF_PROPRIA && propria) return 1 + nPapeis;
+        const int s = pref == config::COR_PADRAO ? bloqueio : fundo::imagemDaPref(pref);
+        for (int i = 0; i < nPapeis; i++)
+            if (pref == fundo::PREF_PROPRIA ? !strcmp(papeis->id[i], meuPapel) : fundo::numero(papeis->id[i]) == s) return 1 + i;
+        return 0;
     };
     auto celula = [&](int i, int& x, int& y, int& w, int& h) {
         const int col = i % colunas(), lin = i / colunas();
         if (modoCor) { x = COR_X0 + col * COR_PASSO_X; y = COR_Y0 + lin * COR_PASSO_Y; w = h = COR_TAM; }
-        else { x = MINI_X0 + col * MINI_PASSO_X; y = MINI_Y0 + lin * MINI_PASSO_Y; w = fundo::MINI_L; h = fundo::MINI_A; }
+        else { x = MINI_X0 + col * MINI_PASSO_X; y = MINI_Y0 + (lin - topo) * MINI_PASSO_Y; w = fundo::MINI_L; h = fundo::MINI_A; }
     };
     auto desenharCelula = [&](int i) {
+        if (!modoCor && (i / 3 < topo || i / 3 > topo + 1)) return;
         int x, y, w, h;
         celula(i, x, y, w, h);
         const bool emFoco = i == foco, valendo = i == atual();
@@ -1240,11 +1272,23 @@ void telaFundo(const char* tit, bool bloqueio) {
             if (valendo) t.drawRect(x - 2, y - 2, w + 4, h + 4, corTexto());
         } else {
             t.fillRect(x - 2, y - 2, w + 4, h + 4, corFundo());
-            t.pushImage(x, y, w, h, (const lgfx::swap565_t*)fundo::miniatura(i));
+            uint16_t mini[fundo::MINI_L * fundo::MINI_A];
+            char caminho[64];
+            Fundo f = fundo::areaDeTrabalhoPadrao();
+            if (i) {
+                if (i <= nPapeis) fundo::caminhoPapel(papeis->id[i - 1], caminho, sizeof(caminho));
+                else fundo::caminhoProprio(config::idConta(), bloqueio, caminho, sizeof(caminho));
+                f.caminhoSD = caminho;
+            }
+            fundo::miniatura(f, mini);
+            t.pushImage(x, y, w, h, (const lgfx::swap565_t*)mini);
             // Em foco: contorno de 2 px na cor de destaque; a que vale: 1 px na cor do texto.
             if (emFoco) { t.drawRect(x - 2, y - 2, w + 4, h + 4, corDestaque()); t.drawRect(x - 1, y - 1, w + 2, h + 2, corDestaque()); }
             else if (valendo) t.drawRect(x - 1, y - 1, w + 2, h + 2, corTexto());
         }
+        if (modoCor) alvo::item(x - 10, y - 5, COR_PASSO_X, COR_PASSO_Y, x + 6, y + 6);
+        else alvo::item(x, y, w, h);
+        if (emFoco) alvo::foco(x + w / 2, y + h / 2);
     };
     auto desenharTitulo = [&] {
         t.fillRect(0, TF_TIT_Y - 1, 240, 15, corFundo());
@@ -1261,12 +1305,27 @@ void telaFundo(const char* tit, bool bloqueio) {
         t.fillRect(0, TF_ESC_Y - 2, 240, 135 - TF_ESC_Y + 2, corFundo());
         linha::desenhar(ps_escolher, L("Escolher", "Choose", "Elegir"), 0, TF_ESC_Y, foco == ESCOLHER, corTexto(), corFundo(),
                         marcas[1].pos);
+        // O padrão é o único que não sai.
+        if (!modoCor && foco > 0 && foco < ESCOLHER) {
+            texto::desenhar(Fundo::cor(corFundo()), Fonte::R12, L("Del: apagar", "Del: delete", "Supr: borrar"), 230, TF_ESC_Y,
+                            corValor(), Alinha::Direita);
+            alvo::tecla(160, TF_ESC_Y - 2, 72, 18, Tecla::Del);
+        }
+    };
+    auto desenharGrade = [&] {
+        if (!modoCor) {
+            t.fillRect(0, MINI_Y0 - 2, 240, TF_ESC_Y - MINI_Y0, corFundo());
+            const int linhas = (nGrade() + 2) / 3;  // mais embaixo ou em cima?
+            if (topo > 0) t.fillTriangle(201, 64, 207, 64, 204, 60, corTexto());
+            if (topo + 2 < linhas) t.fillTriangle(201, 94, 207, 94, 204, 98, corTexto());
+        }
+        for (int i = 0; i < nGrade(); i++) desenharCelula(i);
     };
     auto tudo = [&] {
         limparTela();
         titulo(tit);
         desenharTitulo();
-        for (int i = 0; i < nGrade(); i++) desenharCelula(i);
+        desenharGrade();
         desenharEscolher();
     };
     auto aplicar = [&](int32_t nova) {
@@ -1280,9 +1339,34 @@ void telaFundo(const char* tit, bool bloqueio) {
         const int velho = foco;
         foco = novo;
         if (velho == TITULO || novo == TITULO) desenharTitulo();
-        if (velho == ESCOLHER || novo == ESCOLHER) desenharEscolher();
+        const auto apagavel = [&](int f) { return !modoCor && f > 0 && f < ESCOLHER; };
+        if (velho == ESCOLHER || novo == ESCOLHER || apagavel(velho) != apagavel(novo)) desenharEscolher();
+        if (!modoCor && novo >= 0 && novo < ESCOLHER && (novo / 3 < topo || novo / 3 > topo + 1)) {
+            topo = novo / 3 < topo ? novo / 3 : novo / 3 - 1;
+            desenharGrade();
+            return;
+        }
         if (velho >= 0 && velho < ESCOLHER) desenharCelula(velho);
         if (novo >= 0 && novo < ESCOLHER) desenharCelula(novo);
+    };
+    auto apagar = [&] {
+        if (popup::mostrar(popup::Categoria::Decisao, L("Apagar esta imagem?", "Delete this picture?", "¿Borrar esta imagen?"),
+                           foco > nPapeis ? L("Ela sai do fundo de tela. O arquivo de onde veio continua onde está.",
+                                              "It leaves the background. The original file stays where it is.",
+                                              "Sale del fondo. El archivo original se queda donde está.")
+                                          : L("Ela sai do aparelho, para todas as contas. Para ter de novo, baixe na Loja.",
+                                              "It leaves the device, for every account. To get it back, use the Store.",
+                                              "Sale del aparato, para todas las cuentas. Para recuperarla, usa la Tienda."),
+                           true) == popup::Escolha::Sim) {
+            if (foco > nPapeis) { fundo::usarPapel("alvorada", bloqueio); }
+            else if (!fundo::apagarPapel(papeis->id[foco - 1]))
+                aviso(popup::Categoria::Erro, L("Imagem", "Picture", "Imagen"),
+                      L("Não foi possível apagar.", "It could not be deleted.", "No se pudo borrar."));
+            listar();
+            if (foco >= nGrade()) foco = nGrade() - 1;
+            if (topo > foco / 3) topo = foco / 3;
+        }
+        if (!g_sair) tudo();
     };
     auto paraJanela = [&](Zona z) {  // o seletor da tela some e o foco vai para a faixa
         voltarPara = foco;
@@ -1300,6 +1384,11 @@ void telaFundo(const char* tit, bool bloqueio) {
             if (rj == RJanela::Tela) trocarFoco(k == Tecla::Tab ? TITULO : voltarPara);
             continue;
         }
+        if (k == Tecla::Del && !modoCor && foco > 0 && foco < ESCOLHER) {
+            apagar();
+            if (g_sair) return;
+            continue;
+        }
         if (voltar(ev)) return;
         const int letra = porLetra(marcas, 2, ev);
         if (letra >= 0) { k = Tecla::Enter; trocarFoco(letra ? ESCOLHER : TITULO); }
@@ -1313,7 +1402,7 @@ void telaFundo(const char* tit, bool bloqueio) {
             else if (k == Tecla::Cima) paraJanela(Zona::Minimizar);
             else if (k == Tecla::Enter) {
                 const int m = painelModo(modoCor);
-                if (m >= 0 && (m == 1) != modoCor) { modoCor = m == 1; }
+                if (m >= 0 && (m == 1) != modoCor) { modoCor = m == 1; topo = 0; }
                 tudo();
             }
         } else if (foco == ESCOLHER) {
@@ -1331,7 +1420,9 @@ void telaFundo(const char* tit, bool bloqueio) {
                         arquivos::criarPastas(pasta);
                         if (converterImagem(origem, destino)) {
                             pref = fundo::PREF_PROPRIA;
+                            meuPapel[0] = 0;
                             config::salvarConta();
+                            listar();
                             barra::desenhar();
                             delay(1200);  // a imagem fica um pouco na tela
                         } else {
@@ -1351,7 +1442,19 @@ void telaFundo(const char* tit, bool bloqueio) {
             else if (k == Tecla::Direita && foco + 1 < n) trocarFoco(foco + 1);
             else if (k == Tecla::Cima) trocarFoco(foco >= cols ? foco - cols : TITULO);
             else if (k == Tecla::Baixo) trocarFoco(foco + cols < n ? foco + cols : ESCOLHER);
-            else if (k == Tecla::Enter) aplicar(modoCor ? (int32_t)rgb565(CORES[foco]) : fundo::prefImagem(foco));
+            else if (k == Tecla::Enter) {
+                if (modoCor) aplicar((int32_t)rgb565(CORES[foco]));
+                else if (foco <= nPapeis && foco != atual()) {
+                    const int n0 = nGrade();
+                    if (!fundo::usarPapel(foco ? papeis->id[foco - 1] : "alvorada", bloqueio))
+                        aviso(popup::Categoria::Erro, L("Imagem", "Picture", "Imagen"),
+                              L("Sem espaço na memória interna.", "The internal storage is full.", "Sin espacio en la memoria interna."));
+                    if (g_sair) return;
+                    listar();
+                    if (nGrade() != n0) tudo();
+                    else { desenharGrade(); }
+                }
+            }
             (void)col;
         }
         if (g_sair) return;
@@ -1397,6 +1500,8 @@ void itemCores(const char* tit) {
         t.fillRect(x, y, COR_TAM, COR_TAM, rgb565(CORES[i]));
         if (CORES[i] == 0xF2F2F2 || (escuro() && CORES[i] == 0)) t.drawRect(x, y, COR_TAM, COR_TAM, corLinha());
         if (i == atual()) t.drawRect(x - 2, y - 2, COR_TAM + 4, COR_TAM + 4, corTexto());
+        alvo::item(x - 10, y - 3, COR_PASSO_X, GRADE_PASSO_Y, x + 6, y + 6);
+        if (i == foco) alvo::foco(x + 6, y + 6);
     };
     auto desenharTema = [&] {
         t.fillRect(0, TEMA_Y - 1, 240, 15, corFundo());
@@ -2109,6 +2214,7 @@ bool telaApp(int indice) {
         atalho::sublinhar(Fonte::R12, rot, letra, LIN_X, y, corTexto());
         if (chave >= 0) desenharChave(y + 7, chave);
         else texto::desenhar(fd, Fonte::R12, val, FIM_X, y, corTexto(), Alinha::Direita);
+        if (val == nullptr || chave >= 0 || (l == 0 && podeMover)) alvo::item(0, y - 1, 240, LIN_PASSO, LIN_X + 2, y + 7);
         if (emFoco) seletor::desenhar(LIN_X, y, Fonte::R12, true, corFundo());
     };
     auto acao = [&](Foco f, uint16_t cor) {
@@ -2118,6 +2224,7 @@ bool telaApp(int indice) {
         t.fillRect(0, y - 1, 220, LIN_PASSO, corFundo());
         texto::desenhar(fd, linha::fonte(foco == f), rot, LIN_X, y, cor);
         atalho::sublinhar(linha::fonte(foco == f), rot, marcas[f].pos, LIN_X, y, cor);
+        alvo::item(0, y - 1, 220, LIN_PASSO, LIN_X + 2, y + 7);
         if (foco == f) seletor::desenhar(LIN_X, y, Fonte::M12, true, corFundo());
     };
     auto desenharFoco = [&] {
@@ -2266,6 +2373,7 @@ void itemAplicativos(const char* tit) {
         cortar(Fonte::R12, apps::nome(i), nome, sizeof(nome), FIM_X - NOME_X);
         texto::desenhar(fundoTela(), Fonte::R12, nome, NOME_X, cy - 7, corTexto());
         atalho::sublinhar(Fonte::R12, apps::nome(i), nome, marcas[i].pos, NOME_X, cy - 7, corTexto());
+        alvo::item(0, cy - PASSO / 2, 240, PASSO, ICONE_X + 10, cy);
         seletor::desenharEm(ICONE_X - 1, cy, i == foco && !naJanela, corFundo());
     };
     auto tudo = [&] {
@@ -2521,6 +2629,64 @@ void itemAcessibilidade(const char* tit) {
     }
 }
 
+// Teclado e mouse USB (2026-12-23; core/receptor). O interruptor e a velocidade valem para o
+// aparelho; o idioma do teclado, para a conta.
+void itemEntradas(const char* tit) {
+    Rolagem r;
+    for (;;) {
+        config::Aparelho& a = config::aparelho();
+        const char* const IDIOMAS[3] = {"Português (ABNT2)", "English (US)", "Español"};
+        const char* const VEL[5] = {L("Muito lenta", "Very slow", "Muy lenta"), L("Lenta", "Slow", "Lenta"), L("Normal", "Normal", "Normal"),
+                                    L("Rápida", "Fast", "Rápida"), L("Muito rápida", "Very fast", "Muy rápida")};
+        const char* idiomaTit = L("Idioma do teclado", "Keyboard language", "Idioma del teclado");
+        const char* velTit = L("Velocidade do ponteiro", "Pointer speed", "Velocidad del puntero");
+        receptor::Estado visto;
+        bool teclas, rato;
+        auto montar = [&] {
+            visto = receptor::estado();
+            teclas = receptor::temTeclado();
+            rato = receptor::temMouse();
+            novaLista();
+            add(L("Usar pela porta USB", "Use on the USB port", "Usar en el puerto USB"), "", a.receptorUsb);
+            if (!a.receptorUsb) return;
+            const char* s = visto == receptor::Estado::Pronto
+                                ? teclas && rato ? L("Teclado e mouse", "Keyboard, mouse", "Teclado y ratón")
+                                  : teclas ? L("Teclado", "Keyboard", "Teclado") : L("Mouse", "Mouse", "Ratón")
+                            : visto == receptor::Estado::Ligando ? L("Conectando…", "Connecting…", "Conectando…")
+                            : visto == receptor::Estado::Reiniciar ? L("Reinicie o aparelho", "Restart the device", "Reinicia el equipo")
+                                                                   : L("Nenhum", "None", "Ninguno");
+            add(L("Conectado", "Connected", "Conectado"), s);
+            add(idiomaTit, IDIOMAS[receptor::idiomaDoTeclado() - 1]);
+            add(velTit, VEL[constrain((int)a.mouseVel, 1, 5) - 1]);
+        };
+        montar();
+        const int e = lista(tit, r, false, [&] {
+            if (visto == receptor::estado() && teclas == receptor::temTeclado() && rato == receptor::temMouse()) return false;
+            montar();
+            return true;
+        });
+        if (e < 0) return;
+        if (e == 0) {
+            a.receptorUsb = !a.receptorUsb;
+            config::salvar();
+            if (!a.receptorUsb) receptor::soltar();
+        } else if (e == 1) {
+            aviso(popup::Categoria::Info, tit,
+                  L("Ligue a pecinha do teclado e do mouse sem fio com um adaptador USB-C. Um computador na mesma porta precisa sair antes.",
+                    "Plug in the wireless keyboard and mouse receiver with a USB-C adapter. Unplug the computer from this port first.",
+                    "Conecta el receptor del teclado y ratón con un adaptador USB-C. Antes, desconecta el ordenador de este puerto."));
+        } else {
+            novaLista();
+            if (e == 2) for (auto n : IDIOMAS) add(n);
+            else for (auto n : VEL) add(n);
+            const int x = escolha(e == 2 ? idiomaTit : velTit, e == 2 ? receptor::idiomaDoTeclado() - 1 : constrain((int)a.mouseVel, 1, 5) - 1);
+            if (x >= 0 && e == 2) { config::conta().tecladoUsb = x + 1; config::salvarConta(); }
+            else if (x >= 0) { a.mouseVel = x + 1; config::salvar(); }
+        }
+        if (g_sair) return;
+    }
+}
+
 void itemSom(const char* tit) {
     barraValor(tit, config::aparelho().volume, 0, [](uint8_t v) {
         hal::volume(v);
@@ -2713,7 +2879,16 @@ void itemArmazenamento(const char* tit) {
             calcular();
             desenhar();
         } else if (ev.tecla == Tecla::Enter) {
-            emConstrucao();  // gerenciador (seção 8) e USB MSC ainda não existem
+            if (foco == 1) {
+                // O bloqueio espera o cartão voltar (a tela de baixo é guardada nele).
+                sistema::pausarBloqueioNoLugar(true);
+                usb_pendrive::executar();
+                sistema::pausarBloqueioNoLugar(false);
+                calcular();
+            } else {
+                navegar::irParaApp("tarefas");  // sai daqui no próximo esperar()
+                continue;
+            }
             if (g_sair) return;
             desenhar();
         }
@@ -2727,13 +2902,6 @@ void itemArmazenamento(const char* tit) {
 // O pacote do sistema copiado para o cartão (2026-12-21): /instalar/aurium.bin e o .sig ao lado.
 constexpr const char* ARQ_SISTEMA = "/instalar/aurium.bin";
 
-void progressoOta(int, uint32_t feito, uint32_t total) {
-    auto& t = hal::tela();
-    const int w = total ? (int)(200.0 * feito / total) : 0;
-    t.fillRect(20, 100, 200, 8, CINZA);
-    t.fillRect(20, 100, w, 8, seletor::cor());
-}
-
 void instalarSistema(const char* tit) {
     assinatura::Manifesto m;
     char sig[64];
@@ -2744,22 +2912,21 @@ void instalarSistema(const char* tit) {
                                              "El paquete de la tarjeta no tiene una firma válida de Aurium."));
         return;
     }
-    char msg[200];
-    snprintf(msg, sizeof(msg), L("Instalar o Aurium OS %s?%s A versão atual (%s) continua guardada e o aparelho volta para ela se a nova não ligar.",
-                                 "Install Aurium OS %s?%s The current version (%s) is kept and the device goes back to it if the new one doesn't start.",
-                                 "¿Instalar Aurium OS %s?%s La versión actual (%s) se guarda y el equipo vuelve a ella si la nueva no arranca."),
+    char msg[280];
+    snprintf(msg, sizeof(msg), L("Instalar o Aurium OS %s?%s O aparelho vai reiniciar. A versão atual (%s) %s",
+                                 "Install Aurium OS %s?%s The device will restart. The current version (%s) %s",
+                                 "¿Instalar Aurium OS %s?%s El equipo se reiniciará. La versión actual (%s) %s"),
              m.versao, m.chaveTeste ? L(" (assinado com a chave de TESTE.)", " (signed with the TEST key.)", " (firmado con la clave de PRUEBA.)") : "",
-             AURIUM_VERSAO);
+             AURIUM_VERSAO, ota::temReserva() ? L("está guardada no cartão.", "is saved on the card.", "está guardada en la tarjeta.")
+                                              : L("ainda não tem cópia no cartão.", "has no copy on the card yet.", "aún no tiene copia en la tarjeta."));
     if (popup::mostrar(popup::Categoria::Decisao, tit, msg) != popup::Escolha::Sim) return;
-    mensagem(tit, L("Instalando… não desligue o aparelho.", "Installing… don't turn off the device.", "Instalando… no apagues el equipo."));
-    const ota::Resultado r = ota::instalar(ARQ_SISTEMA, progressoOta);
+    mensagem(tit, L("Conferindo…", "Checking…", "Comprobando…"));
+    const ota::Resultado r = ota::instalar(ARQ_SISTEMA);
     if (r != ota::Resultado::Ok) {
         aviso(popup::Categoria::Erro, tit, L("Não foi possível instalar. Nada mudou no aparelho.", "Couldn't install. Nothing changed on the device.",
                                              "No se pudo instalar. Nada cambió en el equipo."));
         return;
     }
-    aviso(popup::Categoria::Sucesso, tit, L("Instalado. O aparelho vai reiniciar na versão nova.", "Installed. The device will restart on the new version.",
-                                            "Instalado. El equipo se reiniciará en la versión nueva."));
     ota::reiniciar();
 }
 
@@ -2769,8 +2936,8 @@ void voltarVersao(const char* tit, const char* v) {
                                  "¿Volver a Aurium OS %s? El equipo se reiniciará."), v);
     if (popup::mostrar(popup::Categoria::Decisao, tit, msg) != popup::Escolha::Sim) return;
     if (!ota::voltarAnterior()) {
-        aviso(popup::Categoria::Erro, tit, L("A versão anterior não está mais na flash.", "The previous version is no longer in flash.",
-                                             "La versión anterior ya no está en la flash."));
+        aviso(popup::Categoria::Erro, tit, L("A versão anterior não está mais no cartão.", "The previous version is no longer on the card.",
+                                             "La versión anterior ya no está en la tarjeta."));
         return;
     }
     ota::reiniciar();
@@ -2803,7 +2970,7 @@ void itemUpdate(const char* tit) {
         } else if (e == 2) {
             novaLista(false);
             char v[40];
-            snprintf(v, sizeof(v), "Aurium OS %s (%s)", AURIUM_VERSAO, ota::parteAtual());
+            snprintf(v, sizeof(v), "Aurium OS %s", AURIUM_VERSAO);
             add(v, __DATE__);
             if (temAnterior) {
                 snprintf(v, sizeof(v), "Aurium OS %s", ant);
@@ -3168,7 +3335,7 @@ void itemUsuarios(const char* tit) {
 // Menu principal
 // ==========================================================================================
 
-enum Item { BT, WIFI, PERS, BATERIA, APPS, DATA, IDIOMA, ACESS, SOM, TELA, ARMAZ, UPDATE, SISTEMA, USUARIOS, N_ITENS };
+enum Item { BT, WIFI, PERS, BATERIA, APPS, DATA, IDIOMA, ACESS, SOM, TELA, ENTRADAS, ARMAZ, UPDATE, SISTEMA, USUARIOS, N_ITENS };
 
 const char* nomeItem(int i) {
     switch (i) {
@@ -3182,6 +3349,7 @@ const char* nomeItem(int i) {
         case ACESS: return L("Acessibilidade", "Accessibility", "Accesibilidad");
         case SOM: return L("Volume", "Volume", "Volumen");
         case TELA: return L("Tela e bloqueio", "Display and lock", "Pantalla y bloqueo");
+        case ENTRADAS: return L("Teclado e mouse", "Keyboard and mouse", "Teclado y ratón");
         case ARMAZ: return L("Armazenamento", "Storage", "Almacenamiento");
         case UPDATE: return "Aurium Update";
         case SISTEMA: return L("Sistema", "System", "Sistema");
@@ -3191,7 +3359,7 @@ const char* nomeItem(int i) {
 
 const uint8_t* iconeItem(int i) {
     static const uint8_t* const ICONES[N_ITENS] = {cf_bluetooth, cf_wifi, cf_personalizar, cf_bateria, cf_apps, cf_data,
-                                                    cf_idioma, cf_acess, cf_som, cf_tela, cf_armaz,
+                                                    cf_idioma, cf_acess, cf_som, cf_tela, cf_entradas, cf_armaz,
                                                     cf_update, cf_sistema, cf_usuarios};
     return i >= 0 && i < N_ITENS ? ICONES[i] : nullptr;
 }
@@ -3278,6 +3446,7 @@ Saida executar(int& conta, int direto) {
             case ACESS: itemAcessibilidade(tit); break;
             case SOM: itemSom(tit); break;
             case TELA: itemTela(tit); break;
+            case ENTRADAS: itemEntradas(tit); break;
             case ARMAZ: itemArmazenamento(tit); break;
             case UPDATE: itemUpdate(tit); break;
             case SISTEMA: itemSistema(tit); break;

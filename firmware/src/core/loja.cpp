@@ -31,7 +31,7 @@ constexpr const char* ARQ_SIG = "/cache/loja/catalogo.sig";
 constexpr const char* ARQ_PARTE = "/cache/loja/baixando.part";
 constexpr const char* ARQ_PACOTE = "/cache/loja/pacote.aup";
 constexpr const char* ARQ_SERIE = "/config/loja.json";  // no C:, fora do cartão
-constexpr size_t MAX_SIG = 640, MAX_CATALOGO = 256 * 1024, MAX_IMAGEM = 48 * 1024;
+constexpr size_t MAX_SIG = 640, MAX_CATALOGO = 256 * 1024, MAX_IMAGEM = 48 * 1024, TAM_PAPEL = 240 * 135 * 2;
 constexpr size_t MAX_PACOTE = 8 * 1024 * 1024;
 constexpr uint32_t PARADO_MS = 12000;
 constexpr uint32_t PILHA = 12288;  // o mbedTLS usa ~7 KB e o Ed25519 com a FAT, ~6 KB
@@ -67,9 +67,9 @@ bool ehHex64(const char* s) {
     return true;
 }
 
-// Só nomes no formato <sha256>.bin ou .jpg: eles viram caminho no disco e na internet.
+// Só nomes no formato <sha256>.bin, .jpg ou .raw: eles viram caminho no disco e na internet.
 bool imagemValida(const char* s) {
-    return strlen(s) == 68 && ehHex64(s) && (!strcmp(s + 64, ".bin") || !strcmp(s + 64, ".jpg"));
+    return strlen(s) == 68 && ehHex64(s) && (!strcmp(s + 64, ".bin") || !strcmp(s + 64, ".jpg") || !strcmp(s + 64, ".raw"));
 }
 
 // --- HTTPS --------------------------------------------------------------------------------
@@ -402,18 +402,20 @@ Erro sincronizar() {
     return Erro::Ok;
 }
 
-Erro baixarImagem(const Imagem& im) {
+static Erro baixarMidia(const Imagem& im, size_t maximo) {
     if (!imagemValida(im.nome) || !g_midia[0]) return Erro::Resposta;
     char url[240], destino[96], sha[65];
     snprintf(url, sizeof(url), "%s/%s", g_midia, im.nome);
     snprintf(destino, sizeof(destino), "%s/%s", PASTA, im.nome);
     memcpy(sha, im.nome, 64);
     sha[64] = 0;
-    return baixarArquivo(url, destino, MAX_IMAGEM, sha);
+    return baixarArquivo(url, destino, maximo, sha);
 }
+Erro baixarImagem(const Imagem& im) { return baixarMidia(im, MAX_IMAGEM); }
+Erro baixarPapel(const Papel& p) { return baixarMidia(p.arquivo, TAM_PAPEL); }
 
-Erro baixarPacote(const Ficha& f) {
-    return baixarArquivo(f.url, ARQ_PACOTE, f.tamanho < MAX_PACOTE ? f.tamanho : MAX_PACOTE, f.sha256);
+Erro baixarPacote(const char* url, uint32_t tamanho, const char* sha256) {
+    return baixarArquivo(url, ARQ_PACOTE, tamanho < MAX_PACOTE ? tamanho : MAX_PACOTE, sha256);
 }
 
 // --- Guardado ------------------------------------------------------------------------------
@@ -442,7 +444,98 @@ bool catalogoValido() {
     return ok && !memcmp(dig, m.sha256, 32);
 }
 
-int listar(App* out, int max) {
+// O que vem depois da lista de apps. Um catálogo antigo não tem; a Loja abre sem banners.
+static void lerVitrine(File& f, Vitrine& v) {
+    f.setTimeout(0);  // no fim do arquivo não há o que esperar
+    if (!f.find("\"destaques\":")) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, f)) { Serial.println("[loja] banners ilegiveis"); return; }
+    for (JsonVariantConst d : doc.as<JsonArrayConst>()) {
+        const char *app = d["app"] | "", *im = d["imagem"] | "";
+        if (v.nBanners == MAX_BANNERS || !idValido(app) || !imagemValida(im)) continue;
+        Banner& x = v.banners[v.nBanners++];
+        strlcpy(x.app, app, sizeof(x.app));
+        strlcpy(x.imagem.nome, im, sizeof(x.imagem.nome));
+    }
+    if (!f.find("\"temas\":[")) return;
+    JsonDocument nada;  // aqui só interessa onde cada tema começa
+    nada["x"] = true;
+    while (v.nTemas < MAX_TEMAS && f.peek() == '{') {
+        v.temas[v.nTemas] = f.position();
+        if (deserializeJson(doc, f, DeserializationOption::Filter(nada))) return;
+        v.nTemas++;
+        if (f.read() != ',') return;
+    }
+}
+
+bool lerTema(const Vitrine& v, int i, Tema& t) {
+    t = Tema{};
+    if (i < 0 || i >= v.nTemas) return false;
+    File f = disco().open(ARQ_CATALOGO, FILE_READ);
+    if (!f || !f.seek(v.temas[i])) return false;
+    JsonDocument doc;
+    const bool ok = !deserializeJson(doc, f);
+    f.close();
+    if (!ok) return false;
+    strlcpy(t.nome, noIdioma(doc["nome"]), sizeof(t.nome));
+    for (JsonVariantConst d : doc["papeis"].as<JsonArrayConst>()) {
+        const char *id = d["id"] | "", *im = d["imagem"] | "", *arq = d["arquivo"] | "";
+        if (t.n == PAPEIS_TEMA || !idValido(id) || !imagemValida(im) || !imagemValida(arq)) continue;
+        Papel& x = t.papeis[t.n++];
+        strlcpy(x.id, id, sizeof(x.id));
+        strlcpy(x.nome, noIdioma(d["nome"]), sizeof(x.nome));
+        strlcpy(x.imagem.nome, im, sizeof(x.imagem.nome));
+        strlcpy(x.arquivo.nome, arq, sizeof(x.arquivo.nome));
+    }
+    return t.n > 0;
+}
+
+// Lê 'f' até o fim, com o SHA-256 dele; com 'g', copia também.
+static bool passar(File& f, File* g, char hex[65]) {
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    mbedtls_sha256_starts(&ctx, 0);
+    uint8_t buf[512], dig[32];
+    bool ok = true;
+    for (int n; ok && (n = f.read(buf, sizeof(buf))) > 0;) {
+        mbedtls_sha256_update(&ctx, buf, n);
+        if (g) ok = g->write(buf, n) == (size_t)n;
+    }
+    mbedtls_sha256_finish(&ctx, dig);
+    mbedtls_sha256_free(&ctx);
+    paraHex(dig, hex);
+    return ok;
+}
+
+bool copiarPapel(const Papel& p, const char* destino) {
+    char origem[96], parte[96], hex[65];
+    snprintf(origem, sizeof(origem), "%s/%s", PASTA, p.arquivo.nome);
+    snprintf(parte, sizeof(parte), "%s.part", destino);
+    File f = disco().open(origem, FILE_READ);
+    if (!f) return false;
+    fs::FS& fd = drives::de(destino);
+    File g = fd.open(parte, FILE_WRITE);
+    bool ok = g && f.size() == TAM_PAPEL && passar(f, &g, hex) && !strncmp(hex, p.arquivo.nome, 64);
+    f.close();
+    if (g) g.close();
+    disco().remove(origem);  // já está no lugar dele, ou veio estragado
+    // A imagem de antes só sai depois que a nova está inteira.
+    if (ok) ok = (!drives::existeEm(fd, destino) || fd.remove(destino)) && fd.rename(parte, destino);
+    if (!ok) fd.remove(parte);
+    return ok;
+}
+
+bool hashDoC(const char* caminho, char hex[65]) {
+    if (!drives::cMontado() || !drives::existeEm(drives::c(), caminho)) return false;
+    File f = drives::c().open(caminho, FILE_READ);
+    if (!f) return false;
+    const bool ok = passar(f, nullptr, hex);
+    f.close();
+    return ok;
+}
+
+int listar(App* out, int max, Vitrine& v) {
+    v = Vitrine{};
     File f = disco().open(ARQ_CATALOGO, FILE_READ);
     if (!f) return -1;
     {   // o cabeçalho: tudo até "apps" (o endereço das imagens)
@@ -459,7 +552,7 @@ int listar(App* out, int max) {
         f.seek(pos);
     }
     JsonDocument filtro;
-    for (const char* c : {"id", "nome", "versao", "cor", "icone"}) filtro[c] = true;
+    for (const char* c : {"id", "nome", "versao", "cor", "icone", "categoria"}) filtro[c] = true;
     int n = 0;
     while (n < max && f.peek() == '{') {
         App& a = out[n];
@@ -471,11 +564,14 @@ int listar(App* out, int max) {
         strlcpy(a.nome, noIdioma(doc["nome"]), sizeof(a.nome));
         strlcpy(a.versao, doc["versao"] | "", sizeof(a.versao));
         a.cor = cor565(doc["cor"] | "");
+        a.jogo = !strcmp(doc["categoria"] | "", "jogos");
         const char* ic = doc["icone"] | "";
         if (imagemValida(ic)) strlcpy(a.icone.nome, ic, sizeof(a.icone.nome));
         if (idValido(a.id)) n++;
         else Serial.println("[loja] app com id invalido, pulado");
-        if (f.read() != ',') break;
+        const int sep = f.read();
+        if (sep == ']') lerVitrine(f, v);
+        if (sep != ',') break;
         esp_task_wdt_reset();
     }
     f.close();

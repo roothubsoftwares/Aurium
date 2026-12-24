@@ -24,6 +24,9 @@ Escolha mostrar(Categoria cat, const char* titulo, const char* mensagem, bool na
 // caber em 4 linhas. Devolve Ok ou Cancelar.
 Escolha mostrarComEspera(const char* titulo, const char* mensagem, int segundos);
 
+// O próximo mostrar() ganha uma barra de 0 a 100 embaixo da mensagem (que deve caber em 3 linhas).
+void comBarra(int porcento);
+
 // Há um pop-up aberto agora?
 bool aberto();
 
