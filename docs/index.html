@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aurium OS: um sistema operacional para o Cardputer</title>
+<meta name="description" content="O Aurium transforma o M5Stack Cardputer num computador de bolso com apps, loja e contas. Use no dia a dia ou crie seus apps em Lua e Python.">
+<meta property="og:title" content="Aurium OS">
+<meta property="og:description" content="Um sistema operacional para o M5Stack Cardputer.">
+<meta property="og:image" content="https://roothubsoftwares.github.io/Aurium/imagens/capa.png">
+<link rel="icon" href="imagens/icone.png">
+<style>
+@font-face{font-family:Poppins;src:url(imagens/Poppins-Medium.ttf);font-weight:500;font-display:swap}
+:root{--papel:#f7f7f7;--texto:#292d32;--suave:#5b6168;--linha:#d3d6da;--azul:#1470bd;--marca:#379df1;--noite:#211d38;--neve:#ffd9cf}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--papel);color:var(--texto);font:17px/1.6 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+a{color:var(--azul)}
+h1,h2{font-family:Poppins,"Segoe UI",sans-serif;font-weight:500;line-height:1.14;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h2{font-size:clamp(28px,4vw,40px)}
+h3{font-size:18px;margin:0 0 4px}
+p{margin:0}
+img{max-width:100%;display:block}
+.px{image-rendering:pixelated;width:100%;height:auto;aspect-ratio:16/9}
+.dentro{width:min(1080px,100% - 40px);margin-inline:auto}
+:focus-visible{outline:3px solid var(--marca);outline-offset:3px}
+
+/* topo: a foto do sistema vira o cenário */
+.topo{background:var(--noite) url(imagens/fundo.png) center 62%/cover;color:#fff;position:relative;isolation:isolate}
+.topo::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(#211d38e6,#211d38b8 55%,#211d38f2)}
+nav{display:flex;flex-wrap:wrap;gap:6px 26px;align-items:center;padding:20px 0}
+nav a{color:#fff;text-decoration:none;padding:6px 0}
+nav a:hover{text-decoration:underline;text-underline-offset:5px}
+nav .nome{font:500 25px/1 Poppins,sans-serif;margin-right:auto}
+.abre{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:52px;align-items:center;padding:44px 0 72px}
+h1{font-size:clamp(36px,5vw,56px)}
+.abre .lide{margin:20px 0 28px;font-size:19px;color:#e9e6f3;max-width:34em}
+.acoes{display:flex;flex-wrap:wrap;gap:12px}
+.botao{display:inline-block;padding:12px 22px;border-radius:8px;background:var(--marca);color:#0b1b2a;font-weight:600;text-decoration:none}
+.botao:hover{background:#64b5f8}
+.botao.vazado{background:none;color:#fff;box-shadow:inset 0 0 0 1.5px #ffffff8c}
+.botao.vazado:hover{background:#ffffff1f}
+.aviso{margin-top:22px;font-size:15px;color:var(--neve);max-width:36em}
+
+/* a demonstração: tela + teclas */
+.tela{background:#0a0b10;border-radius:14px;padding:12px;box-shadow:0 24px 60px #0007}
+.tela img{border-radius:3px}
+.legenda{min-height:3.2em;margin:14px 2px 10px;color:#e9e6f3;font-size:16px}
+.teclas{display:flex;flex-wrap:wrap;gap:8px}
+.tecla{font:600 15px/1 inherit;font-family:inherit;color:#25282d;background:#eceae4;border:0;border-bottom:4px solid #b5b1a6;border-radius:7px;padding:11px 14px 9px;cursor:pointer}
+.tecla:hover{background:#fff}
+.tecla[aria-pressed=true]{background:var(--marca);border-bottom-width:1px;border-color:#1c6cb0;transform:translateY(3px)}
+
+section{padding:76px 0}
+section+section{border-top:1px solid var(--linha)}
+.cabeca{max-width:42em;margin-bottom:38px}
+.cabeca p{margin-top:12px;color:var(--suave);font-size:18px}
+.usos{display:grid;grid-template-columns:repeat(3,1fr);gap:32px 40px}
+.usos p{color:var(--suave)}
+.dupla{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px;align-items:start}
+.dupla>*{min-width:0}
+.linguas{margin:0}
+.linguas div{padding:16px 0;border-top:1px solid var(--linha)}
+.linguas div:last-child{border-bottom:1px solid var(--linha)}
+dt{font-weight:600}
+dd{margin:2px 0 0;color:var(--suave)}
+pre{margin:0;background:#292d32;color:#e6e6e6;border-radius:10px;padding:20px;overflow-x:auto;font:14px/1.6 Consolas,"Ubuntu Mono",monospace}
+pre b{font-weight:400;color:#7cc0f8}
+pre i{font-style:normal;color:#ffc9a8}
+.nota{color:var(--suave);font-size:15.5px;margin-top:14px}
+.passos{margin:0 0 26px;padding-left:1.3em}
+.passos li{padding:0 0 12px 6px}
+.passos li::marker{font-weight:600;color:var(--azul)}
+.breve{border-left:4px solid var(--marca);padding:4px 0 4px 20px}
+.jogos{display:grid;grid-template-columns:repeat(3,1fr);gap:26px 22px}
+.jogos img{border-radius:4px}
+.jogos figure{margin:0}
+.jogos figcaption{margin-top:8px;color:var(--suave);font-size:15.5px;line-height:1.45}
+.jogos b{color:var(--texto);display:block}
+.mais{margin-top:32px}
+footer{background:var(--noite);color:#d9d5e8;padding:40px 0;font-size:15.5px}
+footer a{color:#fff}
+footer .dentro{display:flex;flex-wrap:wrap;gap:12px 28px}
+footer p{flex-basis:100%;color:#b5afcb}
+@media(max-width:860px){.abre,.dupla{grid-template-columns:minmax(0,1fr);gap:36px}.usos,.jogos{grid-template-columns:repeat(2,minmax(0,1fr))}.abre{padding-top:20px}section{padding:56px 0}}
+@media(max-width:520px){.usos{grid-template-columns:1fr}nav .nome{flex-basis:100%}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="topo">
+  <div class="dentro">
+    <nav aria-label="Principal">
+      <a class="nome" href="#inicio">aurium</a>
+      <a href="#usar">Usar</a><a href="#criar">Criar</a><a href="#instalar">Instalar</a><a href="#loja">Loja</a><a href="#remote">Remote</a>
+      <a href="https://github.com/roothubsoftwares/Aurium">GitHub</a>
+    </nav>
+    <div class="abre" id="inicio">
+      <div>
+        <h1>Seu Cardputer com um sistema de verdade</h1>
+        <p class="lide">O Aurium OS dá ao M5Stack Cardputer uma área de trabalho, contas e uma loja de apps. Use no dia a dia ou crie os seus programas, sem apagar tudo a cada teste.</p>
+        <div class="acoes">
+          <a class="botao" href="#instalar">Instalar</a>
+          <a class="botao vazado" href="#criar">Criar um app</a>
+        </div>
+        <p class="aviso">Em fase de testes, no Cardputer clássico. O código é aberto e gratuito.</p>
+      </div>
+      <div>
+        <div class="tela"><img class="px" id="tela" src="imagens/area-de-trabalho.png" width="720" height="405" alt="Área de trabalho do Aurium, com montanhas ao fundo e os apps embaixo"></div>
+        <p class="legenda" id="legenda" aria-live="polite">Esta é a área de trabalho. Aperte uma tecla para ver o que ela abre.</p>
+        <div class="teclas" id="teclas"></div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<section id="usar"><div class="dentro">
+  <div class="cabeca"><h2>Útil desde o primeiro dia</h2>
+  <p>O Cardputer tem teclado de verdade, infravermelho e cabe no bolso. O Aurium aproveita o que ele faz melhor que o celular.</p></div>
+  <div class="usos">
+    <div><h3>Teclado e mouse do PC</h3><p>Ligue o cabo USB e controle o computador. Não precisa instalar nada nele.</p></div>
+    <div><h3>Controle remoto</h3><p>TV, ar-condicionado, ventilador e projetor, com centenas de marcas.</p></div>
+    <div><h3>Mensagens do celular</h3><p>Leia as notificações do Android e responda pelo teclado.</p></div>
+    <div><h3>Acesso à distância</h3><p>Veja a tela do PC no Cardputer, ou a do Cardputer no PC.</p></div>
+    <div><h3>Arquivos e pendrive</h3><p>Organize o cartão SD no aparelho ou abra-o no computador pelo cabo.</p></div>
+    <div><h3>Jogos</h3><p>Baixe da loja e jogue sem internet.</p></div>
+  </div>
+  <p class="mais"><a href="https://github.com/roothubsoftwares/Aurium/blob/main/docs/USAR.md">Ver o guia de uso e os atalhos</a></p>
+</div></section>
+
+<section id="criar"><div class="dentro">
+  <div class="cabeca"><h2>Uma base para testar suas ideias</h2>
+  <p>Mande o seu programa pelo cabo e ele abre numa janela. Se der erro, só ele para, e o sistema mostra o motivo.</p></div>
+  <div class="dupla">
+    <div>
+      <dl class="linguas">
+        <div><dt>Lua</dt><dd>Para apps e jogos. Desenho, teclado, som, arquivos e infravermelho com poucas linhas.</dd></div>
+        <div><dt>Python</dt><dd>Para projetos simples do UIFlow2, o site de blocos da M5Stack.</dd></div>
+        <div><dt>C++</dt><dd>Para mudar o próprio sistema, que é aberto.</dd></div>
+        <div><dt>Uma IA</dt><dd>Descreva o app em português. O guia traz um texto pronto, com as regras do Aurium.</dd></div>
+      </dl>
+      <p class="mais"><a href="https://github.com/roothubsoftwares/Aurium/blob/main/docs/CRIAR-APPS.md">Criar o primeiro app</a></p>
+    </div>
+    <div>
+<pre tabindex="0" aria-label="Exemplo de app em Lua"><b>local</b> n = 0
+
+<b>function</b> on_draw()
+  ui.limpar()
+  ui.texto(120, 45, <i>"Enter: "</i> .. n,
+    { tamanho = 18, alinha = <i>"centro"</i> })
+<b>end</b>
+
+<b>function</b> on_key(t)
+  <b>if</b> t.tecla == <i>"enter"</i> <b>then</b>
+    n = n + 1
+    on_draw()
+  <b>end</b>
+<b>end</b></pre>
+      <p class="nota">Um app inteiro em Lua: conta quantas vezes você apertou o Enter.</p>
+    </div>
+  </div>
+</div></section>
+
+<section id="instalar"><div class="dentro">
+  <div class="cabeca"><h2>Instalar no Cardputer</h2>
+  <p>Você precisa de um Cardputer clássico, um cabo USB de dados e um computador com Windows. A instalação substitui o programa que está no aparelho, e dá para voltar ao original depois.</p></div>
+  <div class="dupla">
+    <div>
+      <h3>Hoje: compilando o código</h3>
+      <ol class="passos">
+        <li>Instale o Python 3 e o Git.</li>
+        <li>Conecte o Cardputer e rode os comandos ao lado, com a porta dele no lugar de COM3.</li>
+        <li>Quando aparecer SUCCESS, ele reinicia. Escolha o idioma e siga a configuração na tela.</li>
+      </ol>
+      <p><a href="https://github.com/roothubsoftwares/Aurium/blob/main/docs/INSTALAR.md">Passo a passo completo, com soluções de problemas</a></p>
+    </div>
+    <div>
+<pre style="font-size:12.5px" tabindex="0" aria-label="Comandos de instalação">pip install platformio
+git clone https://github.com/roothubsoftwares/Aurium.git
+cd Aurium\firmware
+python -m platformio device list
+python -m platformio run -e recuperacao
+python -m platformio run -e cardputer -t upload --upload-port COM3</pre>
+    </div>
+  </div>
+  <div class="breve mais"><h3>Em breve: direto pelo navegador</h3><p>Conectar o cabo, abrir esta página no Chrome ou no Edge e clicar em Instalar. Ainda não está disponível.</p></div>
+</div></section>
+
+<section id="loja"><div class="dentro">
+  <div class="cabeca"><h2>Aurium Store</h2>
+  <p>A loja já vem no aparelho. Escolha, instale e jogue. Os apps são gratuitos, e o código de todos é aberto.</p></div>
+  <div class="jogos" id="jogos"></div>
+  <p class="mais"><a href="https://github.com/roothubsoftwares/AuriumStore">Abrir a Aurium Store no GitHub</a></p>
+</div></section>
+
+<section id="remote"><div class="dentro dupla">
+  <div>
+    <h2>Aurium Remote</h2>
+    <p style="margin-top:14px">O programa para Windows que liga o computador ao Cardputer. Use um pelo outro, instale apps e veja a bateria e o espaço do aparelho.</p>
+    <p class="nota">Funciona pelo cabo, na rede ou pela internet, com um ID de 9 dígitos. Todo acesso pede um Sim, a não ser de um computador que você marcou como seguro. Ainda não há criptografia de ponta a ponta, então não use para senhas.</p>
+    <p class="mais"><a class="botao" href="https://github.com/roothubsoftwares/AuriumRemote#instalar-no-windows">Instalar o Aurium Remote</a></p>
+  </div>
+  <div class="tela"><img class="px" src="imagens/aurium-remote.png" width="720" height="405" alt="Aurium Remote no Cardputer, mostrando o ID e três opções"></div>
+</div></section>
+</main>
+
+<footer><div class="dentro">
+  <a href="https://github.com/roothubsoftwares/Aurium">Aurium OS</a>
+  <a href="https://github.com/roothubsoftwares/AuriumStore">Aurium Store</a>
+  <a href="https://github.com/roothubsoftwares/AuriumRemote">Aurium Remote</a>
+  <a href="https://github.com/roothubsoftwares/Aurium/issues">Contar um problema</a>
+  <p>Sistema sob licença GPLv3. Projeto independente, sem ligação com a M5Stack. As telas do sistema nesta página são prévias feitas no computador.</p>
+</div></footer>
+
+<script>
+const telas = [
+  ["Início", "area-de-trabalho", "Área de trabalho: seus apps ficam na fila de baixo, e as setas escolhem."],
+  ["Opt", "lancador", "Lançador: um toque no Opt mostra todos os apps, com busca."],
+  ["Opt + B", "configuracoes", "Bluetooth: pareie o celular para receber as mensagens dele."],
+  ["Opt + N", "mensagens", "Mensagens: a conversa abre pronta para você responder."],
+  ["Enter na hora", "status", "Status: Wi-Fi, Bluetooth, volume e brilho num lugar só."],
+  ["Enter no Remote", "teclado-e-mouse", "Teclado e mouse: o Cardputer controla o computador pelo cabo USB."],
+];
+const img = document.getElementById("tela"), leg = document.getElementById("legenda"), box = document.getElementById("teclas");
+telas.forEach(([rotulo, arq, texto], i) => {
+  const b = document.createElement("button");
+  b.className = "tecla"; b.type = "button"; b.textContent = rotulo;
+  b.setAttribute("aria-pressed", i === 0);
+  b.onclick = () => {
+    img.src = `imagens/${arq}.png`; img.alt = leg.textContent = texto;
+    for (const o of box.children) o.setAttribute("aria-pressed", o === b);
+  };
+  box.append(b);
+  new Image().src = `imagens/${arq}.png`;
+});
+const loja = "https://raw.githubusercontent.com/roothubsoftwares/AuriumStore/main/oficiais/";
+for (const [id, nome, texto] of [
+  ["controle_remoto", "Controle remoto", "TV, ar, ventilador, box, DVD e projetor."],
+  ["raptor", "Raptor", "Suba o rio e não fique sem combustível."],
+  ["formula_gt", "Fórmula GT", "Ultrapasse todos antes de o tempo acabar."],
+  ["encaixe", "Encaixe", "Gire as peças e complete as linhas."],
+  ["faxina", "Faxina", "Um robô aspirador contra os gatos."],
+  ["pipoca", "Pipoca", "Estoure pipoca e limpe a despensa."],
+]) {
+  const f = document.createElement("figure");
+  f.innerHTML = `<img class="px" loading="lazy" width="240" height="135" src="${loja}${id}/loja/2.png" alt="Tela do app ${nome}"><figcaption><b>${nome}</b>${texto}</figcaption>`;
+  document.getElementById("jogos").append(f);
+}
+</script>
+</body>
+</html>

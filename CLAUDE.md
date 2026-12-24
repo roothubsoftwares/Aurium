@@ -27,7 +27,40 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 - O Claude Code **não enxerga a tela nem aperta teclas**. Quando o resultado depender disso, pedir ao usuário para olhar e descrever, com uma pergunta objetiva.
 - Todo build deve imprimir na serial: heap livre, maior bloco livre e a menor marca de heap (ver seção 6).
 - **Andamento:** o que já existe, as medições e as pendências ficam em `docs/ANDAMENTO.md`. Atualizar esse arquivo ao terminar uma etapa.
-- **Aurium Remote: acesso ao aparelho pela internet, estilo AnyDesk** (2026-12-19; antes chamado M5Remote, nome que ficou só no repositório `roothubsoftwares/AuriumRemote` e no código do firmware (`m5remote.*`); substitui o espelho da rede local, que saiu). Cada instalação tem um **ID de 9 dígitos** (NVS `remote`, com um segredo que prende o ID ao aparelho; o `fabrica` apaga). O app nativo **Aurium Remote** mostra o ID e só fica conectado ao servidor enquanto está aberto ou com uma sessão ativa (o TLS custa ~45 KB). Todo pedido de acesso passa por um **pop-up de Decisão** no aparelho. O servidor é um Cloudflare Worker com um Durable Object (`servidor/` do repositório M5Remote, fora do Aurium); a ligação é `wss://`, com as raízes GTS R1/R4 e ISRG X1/X2 gravadas no firmware (`firmware/src/core/m5remote.cpp`). A tela vai em faixas de 8 linhas que mudaram (crua ou RLE), uma mensagem WebSocket fragmentada por volta; as teclas do PC entram na matriz (`teclado::remota`), com o mesmo mapa de antes (setas = Fn + ; . , /, Esc = Fn + `, F1 = Fn, Alt esquerdo ou F2 = Opt, F3 = Alt). No PC: `python aurium_remote.py` (repositório `roothubsoftwares/AuriumRemote`; `firmware/tools/m5remote/` fica no `.gitignore`). Serial (modo desenvolvedor): `remote on|off|aceitar|recusar|fim` e `remote servidor <host:porta> ws` (teste com o `wrangler dev`; `padrao` volta). Servidor: `https://aurium-remote.roothubsoftwares.workers.dev` (conta Cloudflare do projeto, plano grátis). **O M5 acessando o PC** (2026-12-19): "Acessar um PC" no app pede o ID do PC; o PC aceita numa janela dele, mostra um aviso vermelho "Controlado por…" com Encerrar e manda a tela em JPEG de 240x135 (~5 KB; um quadro por vez, o próximo só depois do "desenhei" do M5; buffer de 32 KB só na sessão). No M5, tela cheia; toque no Opt troca mouse/teclado; no mouse, `; . , /` movem o ponteiro (acelera segurando), Enter clica, segurar Enter = botão direito, Espaço = duplo clique, G segura o botão, W/S rolam, = e - dão zoom (1x a 8x em volta do ponteiro); Opt + Q encerra, Opt + I mostra os controles. **Na mesma rede e no cabo** (2026-12-20): com o app aberto e pronto, o aparelho manda a cada 2 s um broadcast UDP (porta 41930, só envio, nada escuta) com o ID e o nome; o PC da mesma rede mostra "Na sua rede" e pergunta se quer conectar (o pedido segue pelo servidor e pelo pop-up de Decisão). Os PCs que já se conectaram (nos dois sentidos, até 5, NVS `remote`/`pcs`) aparecem embaixo da caixa em "Acessar um PC"; Del tira da lista. Um Cardputer no cabo USB que não responde ao shell mas responde à ROM (modo de gravar) faz o PC perguntar "Deseja ligar o M5?" e resetar pelo esptool. **Minimiza sozinho** (2026-12-21): quando um PC começa a acessar o M5, o app se minimiza (fica nos abertos, com "Acessado por…"); quando o M5 acessa o PC, a janela do Aurium Remote no PC se minimiza e só o aviso vermelho fica. O app ganhou Minimizar e Fechar na barra (Tab passa por eles; Opt + H e Opt + Q). **O M5 como teclado e mouse do PC** (2026-12-21; `ui/remote_controle.cpp`): depois de escolher o PC, o app pergunta "Acessar a tela do PC" (como acima) ou "Controlar mouse e teclado". Neste, o PC não manda a tela nem troca de resolução. Um desenho (`img/keyboard.svg` 70x51 em x 85, y 50; `img/mouse.svg` 44x63 em x 98, y 44) mostra o que está apertado: qualquer tecla acende uma teclinha qualquer, só o Espaço acende a barra; no mouse, os botões, a rodinha e setas de direção (o eixo menor só conta acima de 20% do movimento). Cor: a de destaque; o apertado é a mesma cor 27% mais perto do branco em HSL (`#008EB5` vira `#0FCBFF`), ou mais escura se não der contraste; cor que some no fundo vira `#505050` (escuro: `#808080`). Embaixo, a conexão pela ida e volta a cada 2 s: estável (verde, até 500 ms), instável (amarelo, até 1 s), ruim ou sem resposta (vermelho); pelo servidor, uma rede boa dá ~300 a 360 ms. Toque no Opt troca teclado/mouse; no mouse, `; . , /` movem (duas juntas = diagonal), A ou Enter = esquerdo, D = direito, E = rodinha (segurar a tecla segura o botão), W/S rolam, Espaço = duplo clique, G prende o esquerdo; Opt + H minimiza sem encerrar. Ao acessar a tela do PC, ele passa para 1280x720 (temporário, `CDS_FULLSCREEN`), o zoom começa em 4x com o ponteiro no meio, e a tela volta no fim, na queda ou após 1 min sem resposta. **Central no PC, estilo iTunes** (2026-12-22): com um Cardputer no cabo ou na mesma rede, o programa abre no **Início** (aparelho, versão, bateria, espaço do C: e do D:) com a **Loja de apps**, a **Atualização** e o **Acesso remoto** (a tela de antes, que continua sendo a primeira quando não há nenhum por perto). No aparelho é o *modo central* (`core/central.*`): a mesma ligação local e a mesma chave do Remote, sem tela nem teclas. **Toda instalação pede o Sim num pop-up de Decisão no aparelho**, com uma conta de administrador aberta e desbloqueada, e passa por `aup` e `ota` como as outras. O sistema vai direto para a outra parte da flash, sem o cartão. O PC também confere as assinaturas e recusa um catálogo de série menor. **Computadores seguros** (2026-12-23): depois do Sim, um segundo pop-up pergunta se o PC é seguro; só então ele recebe a chave e passa a entrar sem perguntar, pela rede local, pelo cabo ou **pela internet**, mesmo com o app fechado. Com um PC seguro na lista, o aparelho fica **sempre ligado ao servidor** quando há Wi-Fi (~45 KB de RAM; decisão do mantenedor, sabendo que um app grande pode não abrir). Pela internet, o PC prova a chave num desafio ('N' e 'H', em `m5remote.h`) antes de ver a tela. Um PC que não é seguro só é ouvido com o app aberto. A Loja, o clima e a atualização soltam essa ligação quando falta RAM (`m5remote::liberarMemoria`), e abrir um app com a RAM apertada também (`soltarParada`); ela volta sozinha. [ABERTO: publicar as versões assinadas do sistema; o PC procura `sistema/aurium.bin.sig` no AuriumStore e o `aurium.bin` no Release `sistema-<versão>`.] [ABERTO: trocar pelo `aurium.roothub.com.br`; criptografia de ponta a ponta (hoje o servidor vê a tela e as teclas).]
+- **Aurium Remote: acesso ao aparelho pela internet, estilo AnyDesk** (2026-12-19; antes chamado M5Remote, nome que ficou só no repositório `roothubsoftwares/AuriumRemote` e no código do firmware (`m5remote.*`); substitui o espelho da rede local, que saiu). Cada instalação tem um **ID de 9 dígitos** (NVS `remote`, com um segredo que prende o ID ao aparelho; o `fabrica` apaga). O app nativo **Aurium Remote** mostra o ID e só fica conectado ao servidor enquanto está aberto ou com uma sessão ativa (o TLS custa ~45 KB). Todo pedido de acesso passa por um **pop-up de Decisão** no aparelho. O servidor é um Cloudflare Worker com um Durable Object (`servidor/` do repositório M5Remote, fora do Aurium); a ligação é `wss://`, com as raízes GTS R1/R4 e ISRG X1/X2 gravadas no firmware (`firmware/src/core/m5remote.cpp`). A tela vai em faixas de 8 linhas que mudaram (crua ou RLE), uma mensagem WebSocket fragmentada por volta; as teclas do PC entram na matriz (`teclado::remota`), com o mesmo mapa de antes (setas = Fn + ; . , /, Esc = Fn + `, F1 = Fn, Alt esquerdo ou F2 = Opt, F3 = Alt). No PC: `python aurium_remote.py` (repositório `roothubsoftwares/AuriumRemote`; `firmware/tools/m5remote/` fica no `.gitignore`). Serial (modo desenvolvedor): `remote on|off|aceitar|recusar|fim` e `remote servidor <host:porta> ws` (teste com o `wrangler dev`; `padrao` volta). Servidor: `https://aurium-remote.roothubsoftwares.workers.dev` (conta Cloudflare do projeto, plano grátis). **O M5 acessando o PC** (2026-12-19): "Acessar um PC" no app pede o ID do PC; o PC aceita numa janela dele, mostra um aviso vermelho "Controlado por…" com Encerrar e manda a tela em JPEG de 240x135 (~5 KB; um quadro por vez, o próximo só depois do "desenhei" do M5; buffer de 32 KB só na sessão). No M5, tela cheia; toque no Opt troca mouse/teclado; no mouse, `; . , /` movem o ponteiro (acelera segurando), Enter clica, segurar Enter = botão direito, Espaço = duplo clique, G segura o botão, W/S rolam, = e - dão zoom (1x a 8x em volta do ponteiro); Opt + Q encerra, Opt + I mostra os controles. **Na mesma rede e no cabo** (2026-12-20): com o app aberto e pronto, o aparelho manda a cada 2 s um broadcast UDP (porta 41930, só envio, nada escuta) com o ID e o nome; o PC da mesma rede mostra "Na sua rede" e pergunta se quer conectar (o pedido segue pelo servidor e pelo pop-up de Decisão). Os PCs que já se conectaram (nos dois sentidos, até 5, NVS `remote`/`pcs`) aparecem embaixo da caixa em "Acessar um PC"; Del tira da lista. Um Cardputer no cabo USB que não responde ao shell mas responde à ROM (modo de gravar) faz o PC perguntar "Deseja ligar o M5?" e resetar pelo esptool. **Minimiza sozinho** (2026-12-21): quando um PC começa a acessar o M5, o app se minimiza (fica nos abertos, com "Acessado por…"); quando o M5 acessa o PC, a janela do Aurium Remote no PC se minimiza e só o aviso vermelho fica. O app ganhou Minimizar e Fechar na barra (Tab passa por eles; Opt + H e Opt + Q). **O M5 como teclado e mouse do PC** (2026-12-21; `ui/remote_controle.cpp`): depois de escolher o PC, o app pergunta "Acessar a tela do PC" (como acima) ou "Controlar mouse e teclado". Neste, o PC não manda a tela nem troca de resolução. Um desenho (`img/keyboard.svg` 70x51 em x 85, y 50; `img/mouse.svg` 44x63 em x 98, y 44) mostra o que está apertado: qualquer tecla acende uma teclinha qualquer, só o Espaço acende a barra; no mouse, os botões, a rodinha e setas de direção (o eixo menor só conta acima de 20% do movimento). Cor: a de destaque; o apertado é a mesma cor 27% mais perto do branco em HSL (`#008EB5` vira `#0FCBFF`), ou mais escura se não der contraste; cor que some no fundo vira `#505050` (escuro: `#808080`). Embaixo, a conexão pela ida e volta a cada 2 s: estável (verde, até 500 ms), instável (amarelo, até 1 s), ruim ou sem resposta (vermelho); pelo servidor, uma rede boa dá ~300 a 360 ms. Toque no Opt troca teclado/mouse; no mouse, `; . , /` movem (duas juntas = diagonal), A ou Enter = esquerdo, D = direito, E = rodinha (segurar a tecla segura o botão), W/S rolam, Espaço = duplo clique, G prende o esquerdo; Opt + H minimiza sem encerrar. Ao acessar a tela do PC, ele passa para 1280x720 (temporário, `CDS_FULLSCREEN`), o zoom começa em 4x com o ponteiro no meio, e a tela volta no fim, na queda ou após 1 min sem resposta. **Central no PC, estilo iTunes** (2026-12-22): com um Cardputer no cabo ou na mesma rede, o programa abre no **Início** (aparelho, versão, bateria, espaço do C: e do D:) com a **Loja de apps**, a **Atualização** e o **Acesso remoto** (a tela de antes, que continua sendo a primeira quando não há nenhum por perto). No aparelho é o *modo central* (`core/central.*`): a mesma ligação local e a mesma chave do Remote, sem tela nem teclas. **Toda instalação pede o Sim num pop-up de Decisão no aparelho**, com uma conta de administrador aberta e desbloqueada, e passa por `aup` e `ota` como as outras. O sistema novo passa pelo cartão SD e é gravado pela recuperação (9.11); sem o cartão, com ele como pendrive ou com menos de 5 MB livres, o aparelho recusa logo no pedido. O PC também confere as assinaturas e recusa um catálogo de série menor. **Computadores seguros** (2026-12-23): depois do Sim, um segundo pop-up pergunta se o PC é seguro; só então ele recebe a chave e passa a entrar sem perguntar, pela rede local, pelo cabo ou **pela internet**, mesmo com o app fechado. Com um PC seguro na lista, o aparelho fica **sempre ligado ao servidor** quando há Wi-Fi (~45 KB de RAM; decisão do mantenedor, sabendo que um app grande pode não abrir). Pela internet, o PC prova a chave num desafio ('N' e 'H', em `m5remote.h`) antes de ver a tela. Um PC que não é seguro só é ouvido com o app aberto. A Loja, o clima e a atualização soltam essa ligação quando falta RAM (`m5remote::liberarMemoria`), e abrir um app com a RAM apertada também (`soltarParada`); ela volta sozinha. [ABERTO: publicar as versões assinadas do sistema; o PC procura `sistema/aurium.bin.sig` no AuriumStore e o `aurium.bin` no Release `sistema-<versão>`.] [ABERTO: trocar pelo `aurium.roothub.com.br`; criptografia de ponta a ponta (hoje o servidor vê a tela e as teclas).]
+
+### Telas do Aurium Remote e o cabo USB (2026-12-23) [proposta B escolhida pelo mantenedor; falta aprovar no aparelho]
+
+Vale por cima do que o parágrafo do Aurium Remote acima diz sobre as telas do app. Desenhos: `docs/propostas/remote_telas.py`. Código: `ui/app_remote.cpp`, `ui/remote_controle.cpp`, `ui/usb_pendrive.cpp`, `core/usb_modo.*`.
+
+**Tela inicial** (barra com Minimizar e Fechar, sem cabeçalho)
+
+| Elemento | Geometria | Cor |
+|---|---|---|
+| "Seu ID" ("Your ID", "Tu ID") | Roboto 12, centro em x = 120, topo em y = 19 | apagado |
+| O ID | Roboto 22, centro em x = 120, topo em y = 31 | destaque |
+| Situação | bolinha de 5 px (centro em y = 64) e Roboto 12, topo em y = 57, os dois centrados | bolinha verde `#33CC33`, amarela ou vermelha; texto do tema |
+| Linha | x 12 a 227, y = 76 | linha do tema |
+| Três ações | ícones de 24, 26 e 24 px, centros em x 60, 120 e 180, y = 94 | em foco, destaque com a seta antes; indisponível, cor do trilho |
+| Nome da ação em foco | Roboto Medium 12, centro em x = 120, topo em y = 112 | texto do tema |
+
+- **As ações:** Ver a tela de um PC; Teclado e mouse; Cartão como pendrive. **Teclado e mouse usa o cabo** se ele estiver num computador; senão, a internet. O nome diz qual ("· pelo cabo", "· pela internet") ou o que falta ("Ligue o cabo USB num computador", "Conecte o Wi-Fi primeiro").
+- **Teclas:** ← / → e Tab andam; ↑ vai ao Minimizar e ao Fechar; Enter abre; Esc e Del fecham. O foco começa em Teclado e mouse com o cabo ligado, e em Ver a tela sem ele.
+- **Com um PC acessando** ("Acessado por") ou **esperando o PC aceitar:** o texto pequeno em y = 32, o nome do PC em Roboto 22 em y = 45 e um botão (Encerrar ou Cancelar) em y = 88, tudo centrado.
+- **Escolher o PC:** cabeçalho com o nome da ação (linha em y = 30) e 4 linhas de 20 px a partir de y = 35: "Digitar um ID" e os PCs que já se conectaram, com um cadeado nos seguros e o ID à direita. Digitar um número já abre a caixa do ID. Del esquece.
+
+**Teclado e mouse** (pela internet ou pelo cabo): duas abas, Teclado e Mouse, em Roboto 12 (a que vale em Roboto Medium 12), centros em x 60 e 180, topo em y = 16, com um traço de 120×2 em y = 31. Desenho do teclado em y = 48 e do mouse em y = 43. Rodapé em y = 117: a conexão à esquerda e "Opt + I: ajuda" à direita.
+
+**Teclado e mouse pelo cabo USB**
+- O aparelho vira um teclado e um mouse comuns: nada para instalar no computador. **Opt + M** troca, **Opt + X** sai, e minimizar também desliga o modo.
+- O computador recebe a posição da tecla, então os símbolos dependem do idioma de teclado que está nele. O rodapé mostra o idioma usado ("Cabo USB · Português") e **Opt + K** troca entre Português (ABNT2), English (US) e Español. Começa no idioma do sistema e a escolha fica na conta (`teclado_pc`). Só saem caracteres sem acento.
+
+**Cartão como pendrive** (também em Configurações → Armazenamento → Armazenamento USB)
+- **Só administrador**, sempre com o pop-up de Decisão "O computador vai poder ver e apagar tudo o que está no cartão, de todas as contas", com o Não em vermelho.
+- A tela diz se está esperando, em uso ou se já pode tirar o cabo (o computador usou Ejetar). **Terminar** sem ejetar pergunta antes. Enquanto o computador usa o cartão, a tela não apaga nem bloqueia; o Opt + L devolve o cartão e depois bloqueia.
+- O sistema fica sem o cartão até o fim (`hal::sdMontado()` falso).
+
+**Como funciona:** o ESP32-S3 divide o USB entre a serial e o TinyUSB. Ligar um destes modos **tira a COM do computador** (sem gravar o firmware, sem shell, sem Aurium Remote pelo cabo) e desligar devolve, sem reiniciar. O computador vê só o teclado ou só o disco, nunca os dois. Se o aparelho travar num deles, o boot seguinte devolve a serial (`usb_modo::aoIniciar`). [ABERTO: pedir números de USB próprios à Espressif antes de uma versão pública; os de hoje são os dos exemplos dela.]
 
 ## 4. Arquitetura
 
@@ -86,10 +119,10 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
   | **Opt + L** | Bloqueia a tela |
   | **Opt + S** | Configurações |
   | **Opt + I** | Ajuda |
-  | **Opt + Del** (ou ←) | Gerenciador de tarefas ("Em breve"). Numa caixa de texto, só o Del |
+  | **Opt + Del** (ou ←) | Gerenciador de tarefas (seção 8). Numa caixa de texto, só o Del |
   | **Opt + Espaço** | **Print da tela**: `prints/print-<data>-<hora>.bmp` nos Documentos da conta; a luz pisca |
   | **Opt + T** | Terminal |
-  | **Opt + N** | Notificações (seção 5) |
+  | **Opt + N** | Notificações (seção 5); com o aviso de uma mensagem na tela, ou até 6 s depois, a conversa (seção 11) |
   | **Opt + V**, **Opt + W**, **Opt + B** | Volume, Wi-Fi, Bluetooth |
   | **Ctrl + C, X, V** | Copiar, recortar, colar (caixas de texto, pastas, Terminal) |
   | **Ctrl + Z, Y** | Desfazer, refazer |
@@ -141,6 +174,20 @@ Objetivo de plataforma ("a Apple do M5"): hoje cada Cardputer roda um firmware s
 - Fica **4 px antes do texto** e centrado na altura das maiúsculas dele.
 - **Cor padrão `#008EB5` → `0x0476`** (a "cor padrão" do sistema), nos temas claro e escuro, até a conta trocar a **cor em destaque** em Personalizar → Cores (9.3; 2026-12-21). A barra superior usa a cor escolhida; o seletor, as caixas, as chaves, os botões e a borda do pop-up também, a não ser que ela tenha menos de 1,5:1 de contraste com o branco (ex.: o branco da paleta): aí eles ficam em `#808080` (`seletor::cor()`).
 - Código: `firmware/src/ui/seletor.h`. As grades de ícones e os botões continuam com a borda de seleção (9.7).
+
+### Teclado e mouse USB no Cardputer (2026-12-23) [programado e testado pela serial; o mouse e o teclado sem fio de verdade, pelo mantenedor]
+
+Um conjunto sem fio (uma pecinha só), ou um teclado ou mouse com fio, ligado por um adaptador na porta USB. É a mesma porta do cabo do computador: um de cada vez. Código: `core/receptor.*` (a porta e o idioma do teclado), `core/hid_mouse.h` (os dados do mouse), `ui/ponteiro.*` (a seta e o que é clicável).
+
+- **A seta** é a opção E, escolhida pelo mantenedor: branca, curta, com contorno escuro (`docs/propostas/mouse_seta.png`). **Sem um mouse, ela nunca aparece**: só surge quando um mouse conectado se mexe ou é apertado, e some ao digitar e ao tirar a pecinha.
+- **Botões:** esquerdo = abrir; direito = as opções do item (o mesmo que segurar o Enter) ou, num lugar vazio, voltar. Clicar no caminho, no alto da janela, também volta. A **rodinha** rola as listas; no dock, na Visão de tarefas e numa pasta com uma fileira só de blocos, anda para os lados. O mouse fica no modo completo do USB, porque no modo simples a maioria não manda a rodinha; se o descritor dele não der para ler, fica no simples.
+- **Terminal:** arrastar com o esquerdo seleciona; o direito copia a seleção ou, sem ela, cola.
+- **Aurium Remote:** controlando um PC, o mouse USB move o ponteiro dele.
+- **Sem mouse:** a instalação, os jogos e os projetos do UIFlow2. Na Ajuda, só a rodinha. Um app em Lua só mostra a seta depois de registrar um alvo (`ui.alvo`, `docs/api-apps.md`); o Controle remoto usa.
+- **Teclado:** Português (ABNT2, com Ç), English (US) e Español, com os acentos. Começa no idioma do sistema. **A tecla Windows vale o Opt**; os atalhos são os da seção 5.
+- **Configurações → Teclado e mouse** (depois de Tela e bloqueio): Usar pela porta USB (chave), Conectado, Idioma do teclado e Velocidade do ponteiro (5 passos).
+- **Tela nova:** `linha::desenhar`, `seletor`, `atalho`, `campo`, `popup` e a janela padrão já registram o que é clicável. O que for desenhado à mão registra com `alvo::item` (ou `letra`, `tecla`, `valor`, `caixa`) **depois** de desenhar, porque desenhar por cima tira o alvo.
+- **Testar sem mouse** (serial, modo desenvolvedor): `mouse em X Y | clique [d] | roda N | onde | some` e `hid 1|2 <bytes>`.
 
 ### Notificações
 - API para apps publicarem notificações (pensado para apps de conversa no futuro).
@@ -361,7 +408,7 @@ Aparecem **depois da tela de carregamento**, para entrar numa conta (login). Reg
 > | Separador | 1×20, `#999999`, y = 107, 47 px depois do começo; os itens depois dele andam 5 px |
 > | Nome do item em foco | Título, centrado em x = 120, topo em y = 85, branco com sombra preta de 1 px |
 >
-> - **Fixos:** Meu M5 e Lixeira (antes do separador) e **Editar** (o último). Entre eles, até **8** apps que a pessoa escolhe. Conta nova: Configurações, Aurium Remote, Loja, Terminal, Editor de texto e Arquivos.
+> - **Fixos:** Meu M5 e Lixeira (antes do separador) e **Editar** (o último). Entre eles, até **8** apps que a pessoa escolhe. Conta nova: Configurações, Aurium Remote, Loja, Terminal e Arquivos.
 > - **Foto clara:** dock e barra em branco a 30% e textos em `#333333`, sem sombra. O sistema mede a foto ao escolher o fundo, **a faixa da barra e a do dock em separado** (uma foto pode ser clara em cima e escura embaixo): em cada uma vale o que der mais contraste.
 > - ← / → andam no dock e dão a volta; ↑ vai à barra; ↓, Esc ou Del voltam. Sem a seta: o foco é o tamanho e o nome.
 >
@@ -421,7 +468,7 @@ Abre depois do login e ao minimizar um app. Tem **três faixas**: a barra superi
   - O carrossel de 3 ícones de 2026-12-17 saiu.
 - **Menu do Launcher** (protótipo de 2026-12-20, aprovado no aparelho): **Enter no Launcher da barra** abre um painel à esquerda (x 0 a 119, abaixo da barra; fundo branco, tema escuro `#333333`), com o resto da área escurecido 40%. Itens com ícone de 12 px (Material Symbols preenchidos de `img/launcher/`, x = 14) e texto em Roboto 12 (o em foco em Roboto Medium 12, x = 30): **Apps** (a lista de todos os apps no mesmo painel, em ordem alfabética: ícone de **20 px** em x 16, reduzido dos de 36 px de `img/Icon/`, e o nome em Roboto 12 em x = 46, **4 por tela** com 24 px entre elas e o ▼ em x 60, y 120; Enter abre o app, Esc volta ao menu; apps sem desenho ainda usam o quadrado provisório de 24 px), **Notificações** ("Em breve" por enquanto), **Brilho** (abre Tela e bloqueio), **Volume** (a barra de volume) e **Configurações** (o Wi-Fi/Bluetooth saiu em 2026-12-22: o Wi-Fi abre pela barra e pelas Configurações). Os 5 cabem na tela (topos em y 22, 39, 56, 73 e 89); com mais, a lista rola e um **▼** (6×5, x 57, y 111) avisa. O **⏻** (12×12, x 104, y 119) troca o painel pelo **de energia, no mesmo lugar** (Desligar, Reiniciar, Dormir, Bloquear, Trocar de conta); Esc nele volta ao menu. ↑ / ↓ (ou Tab) andam, → vai ao ⏻, Enter escolhe, Esc, Del ou ← fecham. O toque no Opt continua abrindo direto a grade.
   - **Menu mais leve** (2026-12-22; vale por cima dos itens e das medidas acima e abaixo): Pesquisar e quatro itens, **Apps, Notificações, Configurações e Energia**, com 22 px entre eles (`linha::PASSO_MENU`), topos em y 46, 68, 90 e 112. Brilho e Volume ficam só no Status, e o ⏻ do canto virou o item Energia. O painel de energia usa o mesmo espaço entre as linhas.
-  - **Gaveta e Pesquisar** (2026-12-22; vale por cima das medidas acima): o painel **desce da barra em 0,5 s** e, com Esc, Del, ← ou o Opt de novo, sobe de volta em 0,5 s; ao escolher um item, não há volta. Acima de **Apps** ficam a lupa (13 px, x 13) e a caixa **Pesquisar** (84×17, x 30, y 19); os itens começam em y 39, com 16 px entre eles, e o foco começa em Apps.
+  - **Gaveta e Pesquisar** (2026-12-22; vale por cima das medidas acima): o painel **entra pela esquerda em 0,5 s** (pedido do mantenedor, 2026-12-23; antes descia da barra), como o Status faz pela direita, e, com Esc, Del, ← ou o Opt de novo, volta pelo mesmo caminho em 0,5 s; ao escolher um item, não há volta. Acima de **Apps** ficam a lupa (13 px, x 13) e a caixa **Pesquisar** (84×17, x 30, y 19); os itens começam em y 39, com 16 px entre eles, e o foco começa em Apps.
     - **Busca:** Enter na caixa (↑ a partir de Apps) ou **digitar uma letra** no menu ou na lista de apps. A lista filtra a cada letra, sem diferenciar maiúsculas nem acentos, primeiro os nomes com uma palavra começando pelo texto. `;` e `.` andam na lista sem o Fn, Enter abre o app, Esc (ou Del com a caixa vazia) volta ao menu.
 - **Launcher = todos os apps** (decidido em 2026-12-17): abre a lista com **todos os apps instalados**. Na área de trabalho ela abre com:
   - **Enter no Launcher** da barra (ou no "+", para adicionar);
@@ -581,6 +628,8 @@ Um só desenho para todos os avisos do sistema e dos apps. O app (ou o sistema) 
     - Fundo `#1C5FA8`. À esquerda, uma chave em pé (32×62 em x 24, y 34) que desce do On ao Off e volta. À direita (x = 80): "O Aurium parou" ou "<App> parou" (Roboto 18; nome comprido, Medium 14), três linhas de instrução em Roboto 12, "Tire antes o cabo USB." quando há cabo (ele também alimenta o aparelho) e, em y = 117, o detalhe (memória usada, ou o endereço do erro).
     - A memória do app e o Bluetooth são soltos antes de desenhar. O shell da serial continua atendendo.
     - **Testar:** `travar memoria`, `travar sistema` ou `travar laco` no app Terminal (sempre) ou na serial (modo desenvolvedor).
+  - **O código do app é lido do disco aos poucos** (2026-12-23, 0.0.9): o texto inteiro na memória não deixava um app de 34 KB abrir. Um app grande se divide em vários `.lua` e abre a parte em uso com `pacote.codigo()`. Com um app grande aberto, ou um pacote sendo baixado, a ligação parada do Aurium Remote não volta (`m5remote::Segurar`).
+  - **O lixo do Lua é limpo antes de faltar RAM ao aparelho** (0.0.10): com menos de 36 KB livres, o alocador recusa uma vez e o Lua limpa na hora; os últimos 14 KB nunca são do app. (0.0.11) Os objetos de até 128 bytes ficam juntos em páginas de 1 KB, porque cada `malloc` gasta uns 16 bytes a mais; e cada parte do app, depois de compilada, vai para a flash e volta compacta (`/lua<n>.part` no C:, só com o app aberto). Um app com `memoria_kb` de 100 ou mais usa uma faixa menor no `ui.quadro`. (0.0.12) A `resizebox` do `lib/lua/src/lauxlib.c` foi mudada para também limpar e pedir de novo: sem isso, juntar textos (`..`, `table.concat`) com pouca RAM dava tela azul. Manter a mudança ao atualizar o Lua. A cada novo mínimo de RAM livre, uma linha `[app:<id>] usa ...` sai na serial.
   - O ocorrido é gravado em `/logs/`.
   - Vale igual no aparelho e no simulador (12.5).
 - O SD **não** é usado como memória virtual (lento e se desgasta). Ele serve para arquivos, cache e estados salvos.
@@ -595,7 +644,7 @@ Objetivo: o aparelho não pode ser invadido pela rede nem servir de ponte para a
 - **Downloads:** HTTPS só com a raiz ISRG Root X1, hostname conferido pelo TLS, SHA-256 gravado no firmware, sem seguir redirecionamentos. O **ip-api** é HTTP sem TLS: a resposta é só uma sugestão, e o fuso tem que estar na tabela do firmware (caracteres e deslocamento conferidos).
 - **NTP** não é autenticado: alguém na rede pode atrasar ou adiantar a hora. Nada de segurança depende da hora por enquanto (licenças e certificados com validade terão de levar isso em conta).
 - **Shell pela USB:** quem está do outro lado do cabo pode ser qualquer PC, ou um programa malicioso nele. **Fora do modo desenvolvedor**, só `help`, `ver`, `free`, `uptime`, `df` e `reboot`. Arquivos, contas, `fabrica`, `previa`, `popup`, `barra`, `data`, `registro`, `tecla`, `arq-ler`, `travar` e `m5remote` exigem o modo desenvolvedor, que só um administrador liga no próprio aparelho. O `conta-testar` (que conferia senhas pela serial e permitia tentar sem limite) **saiu**.
-- **O aparelho não ataca o PC pela USB:** o firmware usa só a serial CDC (`ARDUINO_USB_MODE=1`), sem teclado HID nem pendrive. Quando vierem o cofre de senhas e o deck de atalhos (USB HID, seção 13), o HID só pode ser ligado por uma ação da pessoa no aparelho.
+- **O aparelho não ataca o PC pela USB:** o normal é só a serial. O teclado, o mouse e o pendrive (seção 3, 2026-12-23) só são ligados por uma ação da pessoa no aparelho, um de cada vez, com a tela deles aberta; nenhum comando da serial, da rede ou de um app os liga. No sentido contrário, um teclado USB ligado no aparelho (seção 5) faz o mesmo que o teclado dele, e nada além disso; a tela de bloqueio e a senha continuam valendo. O cofre de senhas e o deck de atalhos (seção 13) seguem a mesma regra.
 - **Apps em Lua** não têm rede, arquivos (`io`, `os`), `require`, `debug`, `load`, `dofile`, `loadfile` nem `string.dump`.
 - **Limites honestos:**
   - A porta USB também dá acesso **JTAG** (ler a flash e a RAM, inclusive a NVS com os hashes de senha e as redes Wi-Fi). Isso exige ter o aparelho na mão. A proteção seria a **criptografia da flash + Secure Boot** do ESP32-S3, que queimam eFuses e não têm volta: **decidido em 2026-12-20 não usar** (o aparelho continua aberto para outros firmwares). O que protege as senhas é o hash lento (9.9).
@@ -629,10 +678,10 @@ Objetivo: o aparelho não pode ser invadido pela rede nem servir de ponte para a
 ## 7.1 Estrutura de pastas no SD (estilo Linux)
 
 > **Dois discos (2026-12-21; plano em `docs/PLANO_ARMAZENAMENTO.md`):** o sistema fica todo na flash e funciona **sem o cartão**.
-> - **C: (memória interna):** a parte `spiffs` da flash (1,5 MB), formatada como LittleFS. Guarda `/config`, `/system/lang` e, de cada conta, `config/`, `tmp/`, `sessao/` e os **Documentos do C:**. Código: `firmware/src/core/drives.h` (a rota é pelo caminho).
+> - **C: (memória interna):** a parte `spiffs` da flash (2,6 MB desde a 0.0.13), formatada como LittleFS. Guarda `/config`, `/system/lang` e, de cada conta, `config/`, `tmp/`, `sessao/` e os **Documentos do C:**. Código: `firmware/src/core/drives.h` (a rota é pelo caminho).
 > - **D: (cartão SD, opcional):** documentos, gravações, dados dos apps, a Lixeira, `/cache`, `/logs` e `/instalar`.
 > - **Apps** podem ficar em `/apps` de qualquer um dos dois (5.ª etapa do plano); sem o cartão, os do D: não aparecem.
-> - A tabela de partições não mudou (`default_8MB.csv`): app0 e app1 de 3,2 MB cada (a parte A e a B da atualização, 9.11), NVS, `spiffs` = C:.
+> - **Tabela própria desde 2026-12-23** (`firmware/particoes.csv`): sistema 4,5 MB (uma cópia só), recuperação 768 KB, C: 2,6 MB, NVS. A reserva do sistema fica no cartão (9.11).
 > - A árvore abaixo continua valendo para o cartão; o que é do C: está marcado.
 
 Tudo fica no microSD, com a raiz `/` sendo a raiz do cartão.
@@ -678,10 +727,53 @@ Segurança (o SD sai do aparelho e pode ser alterado em outro computador):
 
 ## 8. Gerenciador de tarefas (nativo)
 
-- Lista os apps suspensos, o app ativo e os serviços.
-- Mostra a RAM de cada app (medida pelo alocador do Lua), a RAM livre total e a menor marca atingida.
-- Botão **Encerrar**: mata o app e libera a memória, passando pela pergunta de salvar quando houver dados não salvos.
-- Serviços do sistema aparecem na lista, mas não podem ser encerrados.
+> **Layout "Mapa"** [proposta B, escolhida pelo mantenedor em imagem e programada em 2026-12-23 (`ui/app_tarefas.*`); falta testar e aprovar no aparelho]. Imagens e script: `docs/propostas/gerenciador_*`. Vale por cima da regra antiga de que nenhum serviço podia ser encerrado.
+
+- Abre com **Opt + Del**, pelo Lançador e por Configurações → Armazenamento. É uma janela: Minimizar e Fechar na barra.
+- **Um app minimizado não ocupa RAM** (seção 7): aparece como "Pausado". Quem ocupa são os serviços e o sistema.
+- **Itens, nesta ordem:** os apps abertos da conta (o mais recente primeiro, até 12), Aurium Remote, Bluetooth, Wi-Fi e Sistema. Um serviço desligado não aparece.
+
+| Elemento | Geometria (tamanho Pequeno) | Cor |
+|---|---|---|
+| KB livres | Medium 26, x = 10, topo em y = 15 | texto |
+| "KB livres" | Leitura, 5 px depois do número, topo em y = 26 | texto |
+| Mapa | 20 × 4 quadrados de 9×8, x 10 + 11 × coluna, y 47 + 10 × linha | ver abaixo |
+| Nome do item em foco | Informação, x = 10, topo em y = 89 | texto |
+| KB dele, ou "Pausado" | Leitura, 8 px depois do nome, mesmo topo | apagado |
+| Ação | Informação, termina em x = 228, topo em y = 89, primeira letra sublinhada | `seletor::cor()` |
+| Ícones | 7 por tela, centros em x 24 + 31 × posição, y = 120; apps com 16 px (20 em foco), serviços em SVG com 14 px (18 em foco) | os SVGs na cor do texto |
+| Seta de seleção | a padrão, começa 17 px antes do centro do ícone | a padrão |
+
+- **Mapa:** cada quadrado vale 1/80 da RAM que o sistema administra (~4 KB). Enche a partir do Sistema, depois Wi-Fi, Bluetooth e Remote; o resto é livre. Em uso: cheio na cor do trilho. Do item em foco: cheio em `seletor::cor()`. Livre: só o contorno, na cor do trilho. Um app pausado não acende nenhum.
+- **Ícones dos serviços:** `hub.svg`, `bluetooth.svg`, `launcher/wifi.svg` e `deployed_code.svg` (Sistema).
+- **Teclas:** o foco começa no primeiro item. ← / → andam pelos ícones; com mais de 7, a fila rola de um em um. **Enter**, a letra sublinhada ou **Del** fazem a ação. ↑ ou Tab vão para a barra e ↓ volta. **Esc** fecha.
+- **Ações:** nos apps, **Encerrar** ("Close", "Cerrar"), com uma Decisão (Não em vermelho) avisando que o que não foi salvo será perdido; as janelas do sistema fecham sem perguntar, porque só guardam o lugar em que estavam. Nos serviços, **Desligar** ("Turn off", "Apagar"), igual à chave de cada um nas Configurações. **O Aurium Remote** fica desligado até a pessoa abrir o app ou reiniciar (`m5remote::pararAteAbrir`), também para os computadores seguros (com um deles na lista, pergunta antes); o acesso pelo cabo USB continua. O **Sistema** (barra, notificações, núcleo) não tem ação. Depois da ação, o foco vai para o item seguinte.
+- **Textos:** "KB livres" ("KB free", "KB libres"), "Pausado" ("Paused", "En pausa"), "Sistema" ("System", "Sistema").
+- **Redesenho:** ao mudar o foco, só os quadrados do item de antes e do novo, a linha do nome e os dois ícones. A RAM livre é relida a cada 2 s, e o número e o mapa só mudam se o valor mudou. Fundo liso, sem buffer.
+- **Números:** a RAM livre é medida. O gasto de cada serviço é uma **estimativa** (Bluetooth 49 KB, Remote 45 KB, Wi-Fi 36 KB); o Sistema é o que sobra da conta.
+- [ABERTO: conferir o gasto do Wi-Fi (os 36 KB vêm do que sobrou ao desligá-lo, em 2026-12-23; a serial mostra quanto ele devolve); e a pergunta "Deseja salvar?", porque fechar um app suspenso ainda não roda o `on_close()` dele.]
+
+### As quatro páginas (2026-12-23) [escolhidas pelo mantenedor em imagem e programadas; falta testar e aprovar no aparelho]
+O que está acima é a primeira página, **Tarefas**. Desenhos: `docs/propostas/gerenciador2_*`. Código: `ui/app_tarefas.cpp` (moldura e abas), `ui/tarefas_paginas.*`, `core/desempenho.*`, `core/inicio.*` e `core/dispositivos.*`.
+
+| Abas | Geometria | Cor |
+|---|---|---|
+| Ícones (Tarefas `apps.svg`, Desempenho 4 barras por código, Ao ligar `power.svg`, Dispositivos `settings_input.svg`) | 13×13, x 163 + 18 × posição, y = 17; com 3 abas, encostam na direita | a atual em `seletor::cor()`; as outras, apagado |
+| Traço da atual | 13×2 em y = 32 | `seletor::cor()` |
+| Foco | contorno 17×15, raio 2, em x − 2, y 16 | texto |
+
+- **Teclas** (valem por cima das de cima): ↑ no primeiro item, ou Tab, sobem para as abas; nelas ← / → trocam a página na hora, ↓ ou Enter descem, ↑ ou Tab vão para Minimizar e Fechar. Esc fecha. Minimizar guarda a página.
+- **Desempenho:** número em Medium 26 (x 10, y 15) com a legenda; gráfico do último minuto em x 10, y 47, 218×48 (linha em `seletor::cor()`, área a 30%, pontilhado nos quartos); embaixo (y 96) o período e o detalhe; em y 116, CPU, Memória e Wi-Fi (x 24, 88 e 172), trocados com ← / →. Uma amostra por segundo, sempre, mesmo com a janela fechada (menos de 1 KB de RAM).
+  - **CPU:** medida pelo tempo em que os dois núcleos ficam ociosos, conferido a cada ms. Não dá para dizer de qual app é. **Wi-Fi:** os bytes que passam pela rede; o topo do gráfico se ajusta ao pico (mínimo de 10 KB/s) e está escrito embaixo.
+- **Ao ligar:** só com o **modo desenvolvedor** ligado e numa conta de **administrador**; senão, a aba não aparece. Lista (5 linhas, centros em y 53 + 17 × linha) com Wi-Fi, Bluetooth, Aurium Remote (só se houver um computador seguro) e os apps, cada um com os KB e uma chave; Enter troca.
+  - Os apps são da conta (`config/inicio.json`, até 12) e os serviços, do aparelho (`inicio_wifi`, `inicio_bluetooth`, `inicio_remote`; sem escolha, voltam como estavam). **Só o último app ligado abre na tela**; os outros ficam minimizados, sem ocupar RAM.
+  - O número do alto é a previsão da RAM livre. Se sobrarem menos de 40 KB, a chave não liga e um pop-up de Bloqueio diz quantos KB faltam e o que desligar. É uma **estimativa**.
+  - Se o aparelho desligar até 30 s depois de abrir os apps, na próxima vez eles não abrem e um aviso explica: um app que trava não prende o aparelho.
+- **Dispositivos:** 11 peças (Cartão SD, Wi-Fi, Bluetooth, Tela, Bateria, Alto-falante, Teclado, Memória interna, Infravermelho, Microfone, USB), 6 por tela (centros em y 44 + 16 × linha), as com erro primeiro. À direita: OK, Desligado, Sem cartão, Testar ou **Com erro** (vermelho, com `warning.svg`). Enter abre a ficha: ícone de 20 px em (12, 19), nome em Título, dados a partir de y = 44 (17 px entre eles) e os botões em y = 121.
+  - **Todas têm Reconectar**, sem reiniciar o aparelho (`dispositivos::reconectar`): desliga e liga de novo a parte do sistema que cuida da peça. O cartão é solto, a comunicação é religada e ele é montado outra vez; a energia dele não dá para cortar por programa, então um cartão travado de vez ainda pode pedir que se tire e coloque. A memória interna é remontada e **nunca** formatada.
+  - **Testar** no Alto-falante e no Infravermelho faz e pergunta à pessoa; no Microfone, escuta. O cartão, a tela, a memória interna e a bateria são lidos de verdade ao abrir a página.
+  - Wi-Fi e Bluetooth usam o mesmo chip e a mesma antena, e o programa deles vem no Aurium: a linha Atualização fala da versão do sistema.
+- **Botão G0 (lateral):** com o aparelho ligado, um toque **religa o teclado** e solta teclas presas, o Fn e o Aa, em qualquer tela; um bip confirma. É a saída quando o teclado trava. Não ajuda se o sistema inteiro travou.
 
 ## 9. Configurações (app nativo, coração do sistema)
 
@@ -779,7 +871,8 @@ Menu principal, nesta ordem:
 > - **Parear:** o Gadgetbridge procura "Bangle.js Aurium"; os dois mostram **o mesmo código de 6 números** e a pessoa confirma nos dois. Um celular novo **só é aceito com esta tela aberta** e o aparelho desbloqueado; o que chega de quem não pareou é ignorado, e a ligação cai em 45 s.
 > - Os celulares são de cada conta; até 6 chaves na NVS (`nimble_bond`), e excluir a conta as apaga.
 > - Do celular chegam notificações, chamadas e a hora. O que ele manda é só lido como dados, nunca executado. O registro guarda só o app de origem, nunca o texto.
-> - [ABERTO: iPhone (ANCS), responder mensagens, controle de música e arquivos.]
+> - **Responder** (2026-12-23): `responderMensagem` manda `{"t":"notify","id":…,"n":"REPLY","msg":"…"}` ao Gadgetbridge, que usa o "Responder" da notificação. Só as que chegam com `"reply":true`. Telas: app Mensagens (seção 11). [ABERTO: testar com o WhatsApp e o Instagram de verdade.]
+> - [ABERTO: iPhone (ANCS), controle de música e arquivos.]
 
 - Botão **ligar/desligar**. O BT começa **desligado** e só liga quando o usuário liga.
 - Opção **Receber mensagens do celular** (liga/desliga): repassa as notificações do celular para o Cardputer.
@@ -901,7 +994,7 @@ Menu principal, nesta ordem:
 - **Dois discos (2026-12-21):** o gráfico mostra a memória interna (C:) ou o cartão (D:); **← / →** trocam. Sobre o dispositivo mostra o tamanho dos dois.
 - Espaço total, usado e **livre** no SD (com divisão por categoria: apps, documentos, sistema).
 - Botão **Gerenciador de tarefas**: abre o gerenciador (seção 8) para encerrar ou abrir apps.
-- **Armazenamento USB**: expõe o SD ao PC como pendrive (USB MSC); enquanto ativo, o sistema não acessa o SD.
+- **Armazenamento USB**: expõe o SD ao PC como pendrive (USB MSC); enquanto ativo, o sistema não acessa o SD. Feito em 2026-12-23 (seção 3, "Cartão como pendrive").
 
 ### 9.11 Aurium Update
 - **Não procura atualização ao entrar nesta tela** (revisto em 2026-12-18). A procura é feita **uma vez a cada boot**, assim que o Wi-Fi conecta: um pedido pequeno ao índice assinado (12.1), sem baixar nada.
@@ -912,7 +1005,12 @@ Menu principal, nesta ordem:
   - **Buscar agora**: procura na hora.
   - Com versão nova, aparece **Baixar e instalar**, com a versão e as notas; o download segue a regra de memória dos downloads grandes (seção 6).
 - Baixa e instala a atualização do sistema (OTA, pacote assinado, com **rollback**: se a gravação falhar, volta para a versão anterior).
-- **Partes A e B (2026-12-21; `firmware/src/core/ota.h`):** a versão nova é gravada na parte da flash que não está em uso, depois de conferida a assinatura (tipo `sistema`); o SHA-256 é conferido na mesma passada da gravação. Ela fica **em teste** até entrar numa conta; **três boots sem chegar lá** voltam para a anterior. Opções (só administrador): **Instalar do cartão SD** (quando há `/instalar/aurium.bin` + `.sig`) e **Voltar para a 0.0.x** (a outra parte). O histórico mostra as duas versões. Serial (modo desenvolvedor): `sistema`, `sistema instalar <arquivo>`, `sistema anterior`.
+- **Uma cópia só do sistema e a reserva no cartão** (2026-12-23, no lugar das partes A e B; `core/ota.*`, `core/ota_comum.h`, `firmware/recuperacao/`):
+  - 20 s depois do login, com o aparelho parado, o sistema copia a si mesmo para `/sistema/reserva.bin` do cartão. Só um aparelho com o mesmo segredo (NVS `ota`) aceita essa cópia.
+  - **Atualizar** precisa do cartão: o sistema confere a assinatura, reinicia no **programa de recuperação**, que confere o arquivo inteiro antes de apagar e então grava. Se a energia cair no meio, ele recomeça. A versão de antes fica em `/sistema/anterior.bin` ("Voltar para a 0.0.x", só administrador).
+  - **Manutenção do Aurium** (sempre no azul da tela de travamento, `cor::AZUL`, com textos brancos, a pedido do mantenedor; imagens em `docs/propostas/manutencao_telas.png`) [falta a aprovação no aparelho]: abre sozinha quando o sistema está estragado, quando trava 3 vezes seguidas ou quando a versão nova não chega ao login em 3 tentativas; ou segurando **Del** ao ligar. Opções: Tentar abrir de novo, Restaurar o sistema, Detalhes e Apagar tudo (código de 4 caracteres; o cartão fica). Sem cartão, só pelo computador.
+  - **Gravar pelo cabo:** compilar antes a recuperação (`pio run -e recuperacao`) e depois o sistema; o upload leva os dois. O instalador da web precisa incluir a recuperação em 0x490000.
+  - Mudar a tabela de partições apaga o C:, mas não a NVS (contas, senhas, Wi-Fi).
 - **Histórico de atualizações** (tela própria): lista das versões instaladas, com a data; Enter numa versão mostra as notas dela.
 
 ### 9.12 Sistema
@@ -1182,13 +1280,14 @@ Regras comuns:
 
 1. **Launcher** (tela inicial com ícones)
 2. **Configurações** (seção 9)
-3. **Microfone / gravador**: grava em WAV no SD e toca
-4. **Editor de texto (.txt)**
+3. **Microfone / gravador**: grava em WAV no SD e toca (app da Loja, 13.1)
+4. **Editor de texto (.txt)** (app da Loja, 13.1)
 5. **Loja**
 6. **Gerenciador de tarefas** (seção 8)
 7. **Arquivos** (gerenciador de arquivos, estilo Explorer do Windows)
 8. **Instalador de Pacotes** (abre arquivos `.aup`; ver 12.2)
 9. **Terminal** (shell de linha de comando)
+10. **Mensagens** (responder às mensagens do celular)
 
 ### App Terminal
 - Shell de texto com comandos **estilo Linux**:
@@ -1235,6 +1334,7 @@ Regras comuns:
 ### Janela de pastas: Meu M5 e Arquivos (2026-12-19; lista nova de 2026-12-20, aprovada no aparelho)
 > **Desde 2026-12-22 a janela é a padrão da seção 5 ("Visual novo"), em blocos ou em lista** (`ui/pasta.*`). Valem dali o layout e as teclas; daqui, o que cada menu faz.
 
+- **Espaço de cada disco** (2026-12-23) [falta aprovar no aparelho]: no Meu M5, em blocos, o rodapé mostra "Cartão SD · 11,60 GB livres de 14,80 GB"; em lista, "11,60 GB livres" à direita, na cor apagada. Detalhes mostra Livre, Usado e Total com uma barra (`popup::comBarra`). Um cartão mudo aparece como "não responde". Qualquer janela padrão pode ter esse dado (`pasta::Janela::nota`).
 - **Uma janela só** para os dois apps: o **Meu M5** começa no aparelho (o cartão SD aparece como um disco) e o **Arquivos** (também **Opt + E**) começa nos **Documentos** da conta. Código: `firmware/src/ui/app_pastas.cpp`.
 - **Layout** (protótipo de 2026-12-20), fundo branco, linhas `#999999` → `0x9CD3`, textos `#333333`. Sem barra de título nem lateral:
 
@@ -1268,11 +1368,48 @@ Regras comuns:
   - **Excluir definitivo** apaga de vez (pop-up de Decisão "Não dá para desfazer", Não em vermelho). **Restaurar** devolve à pasta de origem (nome repetido vira "nome (2)"); se ela não existe mais, vai para os Documentos, com um aviso. **Mover** guarda o item, e o **Colar** é feito nos Arquivos (a área de transferência continua depois de fechar a janela, só para a mesma conta).
 - [ABERTO: busca, abrir arquivos (os apps que abrem cada tipo ainda não existem; hoje um pop-up avisa), ]
 
+### App Mensagens (2026-12-23; layout "Conversas" escolhido pelo mantenedor em imagem; programado, falta testar e aprovar no aparelho)
+- Código: `core/mensagens.*` (as conversas), `ui/app_mensagens.*` (lista e conversa) e `ui/aviso_mensagem.*` (o aviso). Imagens e script: `docs/propostas/mensagens_*`.
+- **De onde vêm:** as notificações do Gadgetbridge que aceitam resposta. A conversa é o par aplicativo + nome. **Só na RAM**: até 8 conversas e 40 mensagens, que somem ao sair da conta ou desligar. Nada do conteúdo vai para o disco, a serial ou o registro.
+- As medidas são do texto Pequeno; a janela segue o tamanho do texto da conta.
+
+| Tela | Elemento | Geometria | Cor |
+|---|---|---|---|
+| Aviso | faixa por cima da tela, logo abaixo da barra | 240×38, linha de 1 px embaixo | `faixa` do tema; linha no destaque |
+| Aviso | nome, "Opt + N" e a mensagem | M12 em x 32 (topo + 3); M12 terminando em x 234; R12 em x 32 (topo + 18), 200 px | texto |
+| Todas | disco com a inicial | raio 9, letra M12 branca | a do aplicativo (WhatsApp `#128C7E`, Instagram `#C13584`, outros `#546E7A`) |
+| Lista | 3 conversas, 33 px entre elas | disco em x 25; nome M12 em x 42; hora R12 até x 228; última mensagem R12 na linha de baixo | a não lida na cor do texto; a lida, apagada |
+| Lista | "Celular conectado" / "Sem o celular" no cabeçalho | R12 até x 234, bolinha de raio 2 | verde ou cinza |
+| Conversa | balões | recebida a partir de x 8, enviada até x 228; texto de até 190 px, margem de 6, raio 4 | `faixa` (escuro `#3D434A`); destaque |
+| Conversa | caixa e "Enviar" | caixa em x 14, y 112, altura 19; Enviar em M12 até x 230 | destaque |
+
+- **Aviso:** fica 4 s e só aparece depois de 1,2 s sem teclas. Qualquer tecla o tira e segue para a tela de baixo, que volta igual (a faixa é guardada em 18 KB de RAM; sem ela, fica só a bolinha). Não aparece no bloqueio, com a tela apagada, por cima de um pop-up nem controlando um PC.
+- **Lista:** ↑ / ↓ andam, Enter ou → abre, **Del** tira a conversa do aparelho (não do celular), Esc ou ← fecha. ↑ na primeira ou Tab vão para a barra.
+- **Conversa:** abre **já digitando** (exceção à regra do Enter para digitar). **Enter envia**; Fn + ↑ / ↓ rolam; Tab ou Fn + → vão ao Enviar, e mais um Tab à barra; Esc volta à lista. A resposta tem até 160 bytes. O que estava escrito fica guardado (só na RAM) ao minimizar.
+- Depois de enviar: "Enviada ao celular" ("Sent to phone", "Enviado al móvil"). O Gadgetbridge **não confirma** que o aplicativo enviou. Sem conexão: "Não enviada: sem o celular", em vermelho, e o texto continua na caixa.
+- Nas **Notificações**, o Enter numa mensagem que dá para responder abre a conversa.
+- **Limites:** só responde, não começa conversas; sem emojis, fotos nem áudios. [ABERTO: digitar acentos, que o teclado do aparelho não tem.]
+
 ### App Loja (2026-12-21; layout aprovado, com os ajustes pedidos no mesmo dia)
 - Código: `core/loja.*` (catálogo, downloads) e `ui/app_loja.*` (telas); o que é comum às janelas simples ficou em `ui/janela.*`.
-- **Grade de 5 colunas × 2 linhas** (protótipo do mantenedor de 2026-12-21) sobre fundo liso: branco, ou `#333333` no tema escuro. Nas últimas 23 linhas, um degradê de 0 a 37% de preto, e o nome por cima em `#333333` (escuro: `#FFFFFF`). Ícones de 36 px, centros em x 32, 78, 124, 170 e 216 e y 42 e 84, seletor padrão, e embaixo o nome do app em foco com "· instalado" ou "· tem atualização". Sem o "+". Com mais de 10 apps, ← / → na borda trocam de tela ("1/3" no canto).
+- **Tela principal com abas e banner** (2026-12-23; layout A escolhido pelo mantenedor em imagem, `docs/propostas/loja_abas_propostas.png`; programada e gravada) [falta testar e aprovar no aparelho]. No lugar da grade de 5 × 2 com degradê. Fundo liso do tema.
+
+  | Elemento | Geometria | Cor |
+  |---|---|---|
+  | Abas Aplicativos, Jogos, Papéis de parede | textos a partir de x = 12, topo em y = 16; a que vale em Roboto Medium 12, as outras em Roboto 12 | texto; as outras, apagado |
+  | Linha das abas | y = 32, com um traço de 2 px (y 31) embaixo da que vale | linha do tema; destaque |
+  | Banner (Aplicativos e Jogos) | 216×36 em x 12, y 37; um quadradinho de 4×4 por banner em y = 66 | a imagem da internet |
+  | Apps | uma fileira de 5 ícones de 36 px, centros em x 32, 78, 124, 170 e 216, topo em y = 78 | seletor padrão |
+  | Nome | Roboto Medium 12, centrado em x = 120, topo em y = 117 (papéis: 120); ▼ em x 228 e ▲ em x 217 se houver mais apps | texto |
+  | Papéis de parede | 3 × 2 miniaturas de 68×38, x 10 + 76 × coluna, y 37 + 42 × linha; "1/6" terminando em x = 234 | foco: contorno de 2 px no destaque |
+
+  - **Abre em Jogos.** Apps do **mais baixado para o menos** (contagem do GitHub, somando as versões, atualizada só quando o catálogo é gerado de novo).
+  - **Banner:** troca a cada 5 s e para com o foco nele; ← / → trocam à mão e Enter abre a página do app. As imagens ficam só na internet (`destaques/` do AuriumStore) e no cache do cartão.
+  - **Papéis de parede:** um **tema por tela**, com até 6 imagens (Nuvens, Mar, Montanhas, Floresta, Deserto e Espaço); passar da beirada abre o tema seguinte. Só o tema da tela fica na RAM. **Enter baixa (64 KB) e já põe na área de trabalho.** Os do sistema que já estão no aparelho usam o arquivo dele; os outros viram a imagem própria da conta, no C:, e funcionam sem o cartão. São desenhados por código em `firmware/tools/gerar_papeis.py`. Para pôr mais, basta publicar no AuriumStore (`papeis/`), sem mexer no firmware: até 16 temas.
+  - **Teclas:** o foco começa no primeiro app. ↑ vai ao banner, às abas e à barra; Tab passa abas → banner → itens → barra. Nas abas, ← / → trocam na hora. Esc ou Del fecham.
 - **Página do app** (Enter), em três partes trocadas com ↑ / ↓: o topo (ícone, nome, autor, categoria, tamanho, o botão **Instalar / Atualizar / Abrir** e os prints de 96×54; Enter num print o mostra na tela inteira), **Sobre** e **Informações** (versão, última atualização, categoria, tamanho, "Disponível para" e permissões).
 - **Desinstalar** (vermelho, embaixo do Abrir ou Atualizar) aparece com o app instalado; as perguntas são as mesmas das Configurações.
+- **Só o que está na tela fica na RAM** (regra do mantenedor, 2026-12-23; vale para o sistema todo): ao abrir outro app, o de antes grava o estado em JSON (no C:) e sai da memória, e volta de onde estava. A Loja faz o mesmo antes de baixar e instalar, e ao abrir um app pela página dele. **Depois de um PNG, chamar `releasePngMemory()`**: a biblioteca segura ~44 KB.
 - **Instalar** pergunta **"Onde você quer instalar?"**: Memória interna (C:) ou Cartão SD (D:), com o espaço livre de cada um e as permissões do app (Enter instala, Esc cancela), e então baixa e instala. A mesma tela aparece no Instalador, depois da confirmação. Uma atualização fica no disco onde o app está. Só administrador. Um app que não foi feito para o aparelho mostra "Indisponível".
 - **Catálogo:** `catalogo/` do repositório AuriumStore, pelo `raw.githubusercontent.com`; pacotes pelo GitHub Releases (o firmware segue o redirecionamento, só para o GitHub). A assinatura é conferida na chegada e a cada abertura, e uma série menor que a última vista é recusada (`/config/loja.json`, no C:). As imagens têm o SHA-256 no nome. Fica em `/cache/loja`; sem internet, a Loja mostra o catálogo guardado. [ABERTO: trocar pelo `aurium.roothub.com.br`; hoje só existe a chave de teste.]
 - Limites: 60 apps na lista, 256 KB de catálogo.
@@ -1391,7 +1528,7 @@ Fluxo do Instalador de Pacotes:
 
 - Cofre de senhas offline que digita a senha via USB HID (com todos os rádios desligados enquanto o cofre está aberto)
 - Deck de atalhos para o PC (USB HID)
-- Controle remoto IR universal
+- Controle remoto IR universal: **programado em 2026-12-23** e publicado na Loja (1.0.2, catálogo série 5; pede o Aurium 0.0.10) [proposta: falta testar com aparelhos de verdade e aprovar as telas]. App em Lua no AuriumStore (`oficiais/controle_remoto`), com a API `ir` e `pacote` (`docs/api-apps.md`, `core/ir.*`). Início em lista com o Adicionar no fim (opção A, escolhida pelo mantenedor). Os códigos vêm do Flipper-IRDB (CC0) e do SmartIR (MIT), gerados por `ferramentas/codigos_ir.py`. No controle, V é Voltar e Esc sai
 - Comunicador LoRa / Meshtastic (Unit LoRaWAN 915)
 - Apps de conversa com notificações
 - Loja paga com QR code e licenças (ver 12.6)
@@ -1401,6 +1538,23 @@ Fluxo do Instalador de Pacotes:
   - **Conversor de projetos do UIFlow2:** `aurium import` traduz os blocos para Lua e gera o `.aup`. Cobre só o básico e depende do formato de arquivo da M5.
   - **Rodar projetos do UIFlow2 no aparelho:** já existe (seção 4, "Apps em Python"). A ideia tinha sido descartada pela RAM; a medição de 2026-12-22 mostrou 24 KB num projeto simples.
   - Apps feitos assim saem **sem assinatura**: instalam só no modo desenvolvedor ou depois de passar pelo `aurium publish`.
+
+## 13.1 Versão Lite: o que fica no firmware (decidido e programado em 2026-12-23; instalação limpa testada no clássico)
+
+Vale por cima do que as outras seções dizem sobre papéis de parede, idiomas e apps que vêm no sistema.
+
+- **O que se baixa do Git e se instala é a Lite**, que usa só a memória interna. **Com um cartão SD**, o aparelho baixa o resto sozinho, e a pessoa não percebe a diferença.
+- **Apps que vêm no sistema:** Meu M5, Arquivos, Lixeira, Configurações, Gerenciador de tarefas, Terminal, Loja, Instalador, Aurium Remote e Mensagens. São em C++ e não rodam do cartão.
+- **Gravador e Editor de texto não vêm no sistema:** serão **apps da Loja**, que a pessoa baixa, como os jogos (ainda não existem). O dock de uma conta nova tem Configurações, Aurium Remote, Loja, Terminal e Arquivos.
+- **Conexões sempre presentes:** Bluetooth, Wi-Fi, infravermelho e USB. A porta Grove ainda não tem uma API para os apps.
+- **Papéis de parede:** só o padrão, `alvorada`, não pode ser apagado; os outros aparecem em Personalizar (todos os que estão no cartão, inclusive os baixados na Loja) e saem com **Del** ou com um clique em "Del: apagar", para todas as contas. Um apagado não volta sozinho (fica a marca `<nome>.raw.apagado`), só pela Loja. O `alvorada` fica na flash e, sem o cartão, serve para a área de trabalho **e para o bloqueio**. Os outros 5 (`noite`, `dia`, `dourado`, `nevoa`, `aurora`; na flash, só as miniaturas) ficam em `pacotes/wallpapers/*.raw` e baixam para `/system/wallpapers` do cartão. Com o `noite` baixado, ele é o padrão do bloqueio. Mudar uma imagem muda o SHA-256 em `core/pacotes.cpp` (o `gerar_recursos.py` mostra).
+- **Idiomas:** português, inglês e espanhol no firmware, os únicos na primeira tela. Os outros (hoje, o francês) só baixam com um cartão presente; o arquivo fica no C:.
+- **Quando baixa** (`core/pacotes.*`):
+  - no fim da instalação, com Wi-Fi e cartão. **Sem cartão (ou sem Wi-Fi), vai direto para a área de trabalho**;
+  - **depois, sozinho**, se faltar algo: com a conta aberta, Wi-Fi, cartão, 20 s sem teclas e nenhum app da Loja na tela. Um item por vez; uma tecla interrompe, e o item que falha 2 vezes fica para o próximo boot, sem segurar os outros;
+  - quando a pessoa escolhe um papel que falta.
+
+- **O backup do sistema saiu da flash** (2026-12-23): uma cópia só na memória interna e a de reserva no cartão SD (9.11).
 
 ## 14. Em aberto
 
@@ -1417,7 +1571,7 @@ Fluxo do Instalador de Pacotes:
 
 Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvimento M5" (firmware), "Descrição do projeto" (especificação) e "M5Remote" (acesso remoto), do git e do código. **Atualizar esta seção a cada marco.**
 
-- **Versão:** 0.0.7 (`AURIUM_VERSAO` no `platformio.ini`), testada no Cardputer clássico (COM5). Cerca de 10.700 linhas de C++ em `firmware/src/` (`hal/`, `core/`, `ui/`, `app/`).
+- **Versão:** 0.0.13 (`AURIUM_VERSAO` no `platformio.ini`), testada no Cardputer clássico (COM5). Cerca de 10.700 linhas de C++ em `firmware/src/` (`hal/`, `core/`, `ui/`, `app/`).
 - **Repositório:** `roothubsoftwares/Aurium` no GitHub, público (2026-12-22; 12.7). O programa do PC e o servidor do Aurium Remote ficam no repositório à parte `roothubsoftwares/AuriumRemote` (também público desde 2026-12-22).
 - **Quem faz o quê:** a conversa "Descrição do projeto" define as regras neste arquivo, a "Desenvolvimento M5" implementa e testa no aparelho, e a "M5Remote" cuida do acesso remoto. As três editam este arquivo: reler antes de mudar.
 
@@ -1455,25 +1609,25 @@ Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvi
 ### Feito em 2026-12-21, testado pela serial (falta ver na tela)
 - **Sistema sem o cartão:** drive C: (LittleFS na flash) com as configurações e as preferências das contas; o aparelho sobe igual sem o cartão.
 - **Dois discos** no Meu M5, no Arquivos e no Armazenamento (C: e D:).
-- **Atualização pelas partes A e B** com assinatura Ed25519 (chave de teste), volta automática e "Voltar para a versão anterior".
+- **Atualização com assinatura Ed25519** (chave de teste) e "Voltar para a versão anterior"; desde a 0.0.13 pelo cartão e pela recuperação (9.11).
 - **Apps em Lua no C: ou no D:**, com Mover nas Configurações → Aplicativos.
 - Detalhes e medições em `docs/PLANO_ARMAZENAMENTO.md`.
 
 ### Provisório ou incompleto
 - **Fotos das contas:** os 5 animais de montanha já aparecem (2026-12-23), mas a escolha em Usuários → Minha conta ainda mostra "em construção".
-- **Configurações:** em Aplicativos, Buscar atualização, Desinstalar e Idioma do app ainda não fazem nada; em Armazenamento, o Gerenciador de tarefas e o Armazenamento USB não existem.
+- **Configurações:** em Aplicativos, Buscar atualização e Idioma do app ainda não fazem nada.
 - **Aurium Update e downloads do setup:** HTTPS direto do GitHub com o SHA-256 gravado no firmware. Com o repositório agora público (2026-12-22) os dois voltam a funcionar; falta o índice assinado do `aurium.roothub.com.br`.
 - **Área de trabalho:** o menu de opções do app (segurar Enter) não existe; o ícone de download só é testado pelo comando `barra`.
 - **Visão de tarefas:** o Opt + Q ainda não roda o `on_close()` nem pergunta "Deseja salvar?".
-- **Atalhos ainda sem destino:** Opt + ← (Del) aparece como "(em breve)" na ajuda do sistema.
+- **Gerenciador de tarefas com quatro páginas** (seção 8): programado em 2026-12-23; falta testar no aparelho.
 
 ### Em andamento (2026-12-19, ainda sem commit)
 - **Janela de pastas** (conversa "Desenvolvimento M5"): uma só janela para o **Meu M5** (começa no aparelho, com o cartão SD) e o **Arquivos** (começa nos Documentos da conta), com os ícones novos de arquivo, disco e pasta vazia e os botões da janela (buscar, fechar, mais, minimizar). Ver `ui/app_pastas.h`; o layout vai entrar na seção 11.
 - **O M5 acessando o PC** (conversa "M5Remote"): tela do PC em JPEG e controle de mouse e teclado pelo Cardputer (seção 3).
 
 ### Ainda só no papel
-- **Apps nativos da seção 11:** Gravador, Editor de texto e Gerenciador de tarefas. Ao abrir, mostram "Este app ainda não existe".
-- **Bluetooth com iPhone**, resposta a mensagens e controle de música (as mensagens do Android funcionam desde 2026-12-23).
+- **Gravador e Editor de texto**, que serão apps da Loja (13.1).
+- **Bluetooth com iPhone** e controle de música (as mensagens do Android funcionam desde 2026-12-23; a resposta está programada, falta testar com o celular).
 - **API de notificações para os apps**, **áudio em segundo plano** e **ícone de pause**.
 - **Developer ID** e a **CLI `aurium`** com o simulador (seção 12).
 - **Integridade dos apps no SD** (hashes por arquivo, 7.1), as permissões do manifesto e a permissão `net` dos apps.

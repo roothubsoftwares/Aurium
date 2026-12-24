@@ -1,4 +1,4 @@
-# API dos apps em Lua (rascunho, Aurium OS 0.0.7)
+# API dos apps em Lua (rascunho, Aurium OS 0.0.9)
 
 Um app é uma pasta em `/apps/<app_id>/` no SD:
 
@@ -14,8 +14,8 @@ separa os parágrafos. Use só caracteres da fonte do aparelho (ASCII e Latin-1,
 `←` não existem e sairiam como quadrados. Sem o arquivo, Opt + I mostra o nome, a versão, o autor e as
 permissões do manifesto e o aviso "Este app não tem manual".
 
-Por enquanto nenhum app é assinado: eles só aparecem e rodam com o **modo desenvolvedor** ligado
-(Configurações → Sistema). Para mandar um app do PC: `python firmware/tools/aurium_push.py <pasta> COM5`.
+Os apps da Loja são assinados. Um app seu, sem assinatura, só aparece e roda com o **modo desenvolvedor** ligado
+(Configurações → Personalizar). O passo a passo está em [Criar apps](CRIAR-APPS.md). Para mandar um app do PC: `python firmware/tools/aurium_push.py <pasta> COM5`.
 Exemplos: `exemplos/dado`, `exemplos/pasta` (a janela padrão) e `exemplos/teste_memoria`.
 
 ## Ciclo de vida
@@ -55,11 +55,20 @@ Funções globais que o app pode definir (todas opcionais):
 | `ui.retangulo(x, y, w, h, cor, [cheio], [raio])` | retângulo (com cantos arredondados se `raio`) |
 | `ui.circulo(x, y, r, cor, [cheio])`, `ui.linha(x0, y0, x1, y1, cor)`, `ui.triangulo(x0, y0, x1, y1, x2, y2, cor)` | primitivas |
 | `ui.pixels(x, y, largura, desenho, cores, [escala], [espelhado])` | desenho em pixels: `desenho` é um texto com um caractere por pixel, linha por linha, e `cores` diz a cor de cada caractere (`{R = ui.cor("#FF0000")}`); o que não está em `cores` é transparente (desde a 0.0.7) |
-| `ui.quadro(f)` | redesenha a área toda sem piscar, para jogos e animações. O sistema chama `f(y0, y1)` uma vez por faixa da tela; `f` desenha o quadro inteiro, e pode pular o que não toca as linhas `y0` a `y1`. Dentro dela, `ui.texto` não pinta fundo e `ui.popup` não vale (desde a 0.0.7) |
+| `ui.quadro(f)` | redesenha a área toda sem piscar, para jogos e animações. O sistema chama `f(y0, y1)` uma vez por faixa da tela; `f` desenha o quadro inteiro, e pode pular o que não toca as linhas `y0` a `y1`. Dentro dela, `ui.texto` não pinta fundo e `ui.popup` não vale. As faixas têm 30 linhas, ou 15 num app com `memoria_kb` de 100 ou mais (desde a 0.0.7) |
 | `ui.cor(r, g, b)` ou `ui.cor("#RRGGBB")` | cor em RGB565 |
 | `ui.popup{categoria, titulo, mensagem}` | pop-up do sistema (seção 5); devolve `"sim"`, `"nao"`, `"cancelar"` ou `"ok"`; depois dele o sistema chama `on_draw()` |
 | `ui.pasta{...}`, `ui.pasta_foco([i])` | a janela padrão do sistema: veja abaixo |
+| `ui.alvo(x, y, w, h, o)` | o mouse (0.0.13): a área passa a ser clicável. `o` é o nome de uma tecla (`"enter"`, `"esc"`, `"cima"`...) ou uma letra, que chega ao `on_key` como se tivesse sido apertada, ou um número de 1 a 31, que chega como `{tecla = "clique", alvo = n, direito = true ou false}`. Veja abaixo |
 | `ui.LARGURA`, `ui.ALTURA`, `ui.cores` | `ui.cores.fundo`, `texto`, `secundario`, `destaque`, `branco`, `preto` (do tema da conta) |
+
+### `ui.alvo`: o mouse
+
+- A seta só aparece num app que chamou `ui.alvo` ou `ui.pasta`. Um jogo que não chama continua sem ela.
+- **Chame depois de desenhar**, e de novo a cada desenho: pintar por cima do meio de um alvo o tira.
+- Não vale dentro do `ui.quadro`: anote as áreas na primeira faixa e registre no fim.
+- A rodinha chega como `"cima"` e `"baixo"`, e o botão direito num lugar vazio, como `"esc"`.
+- Para rodar também em sistemas antigos: `if ui.alvo then ... end`.
 
 ### `ui.pasta`: a janela padrão do sistema
 
@@ -117,6 +126,24 @@ Para jogos (desde a 0.0.7): `sys.ritmo(ms)` muda o intervalo do `on_tick` (20 a 
 
 `dados.ler(nome)` → texto ou `nil` · `dados.gravar(nome, texto)` → `true`/`false` · `dados.apagar(nome)` ·
 `dados.listar()` → lista de nomes. Nomes simples (letras, números, `_`, `-`, `.`), sem pastas.
+
+## `pacote` e `ir` (desde a 0.0.8)
+
+`pacote.ler(arquivo, [inicio], [quantos])` → os bytes de um arquivo que veio com o app, ou `nil` (o começo é 0; ler
+em partes permite arquivos maiores que a memória) · `pacote.tamanho(arquivo)` → bytes ou `nil`.
+
+`pacote.codigo(arquivo)` → uma função que roda outro `.lua` do pacote (0.0.9). Um app grande fica dividido em partes, e só
+a parte em uso ocupa memória: solte a anterior antes de abrir a próxima · `pacote.copiar(arquivo, inicio, quantos, nome)` →
+`true` se copiou um pedaço do pacote para um arquivo do `dados`, sem passar pela memória do app (0.0.9) ·
+`dados.ler` também aceita `[inicio], [quantos]` (0.0.9).
+
+`ir.enviar(hz, duracoes)` → `true` se enviou pelo infravermelho. As durações, em microssegundos, alternam aceso e
+apagado: uma tabela ou um texto de `string.pack("<I2")`, até 2048. Exige `"ir"` em `permissoes`. O Cardputer só
+envia: não tem receptor.
+
+Também da 0.0.8: `ui.imagem(x, y, arquivo)` desenha um arquivo do pacote de até 64×64 (largura, altura, 0, 0 e, por
+pixel, RGB565 com o byte alto antes e alfa); `negrito = true` no `ui.texto` (e `ui.largura_texto(s, tamanho, true)`)
+em 12 e 14; o tamanho 34, só algarismos; e `t.repetida` no `on_key`, quando a tecla está segurada.
 
 ## `json`
 

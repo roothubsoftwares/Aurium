@@ -57,13 +57,14 @@ as telas, a ajustada ao modo (`t.destaque`). Serve para caixas, chaves, botão p
 ## Peças
 | Peça | Medida | No gerador | No C++ |
 |---|---|---|---|
+| Mouse | o que for clicável registra com `alvo::` depois de desenhar (CLAUDE.md, seção 5) | — | `ponteiro` |
 | Seta de seleção | 4x8, começa 8 px antes do objeto | `seletor()`, `texto(foco=True)` | `seletor::` |
 | **Linha de lista** | ícone 12 em x 14, texto em x 30 (14 sem ícone), 16 px entre linhas (22 em menu curto), R12, M12 só no foco | `lista()` | `linha::desenhar` |
 | Barra superior | "a", apps a cada 15 px, hora; na área de trabalho, transparente e com a bateria | `barra()` | `barra::` |
 | Área de trabalho | foto, dock em y 105 a 128, item em foco maior e com o nome em cima | `dock()` | `tela_area` |
 | **Janela padrão** | caminho; blocos 7x3 de 20 px ou lista de 5 com ícone de 16 | `pasta()` | `pasta::` (Lua: `ui.pasta`) |
 | Janela das Configurações | caminho, busca, linha em 29, lista a partir de y 34 | `janela()` + `lista()` | `app_configuracoes` |
-| Lançador | 120 px à esquerda, desce da barra | `lancador()` | `gaveta::` |
+| Lançador | 120 px à esquerda, entra deslizando da esquerda | `lancador()` | `gaveta::` |
 | Status | x 123 a 239, altura toda, vem da direita; resto 50% mais escuro | `status()` | `status::` |
 | Menu ⋮ | a partir de x 113; resto 40% mais escuro | `painel()` | |
 | Lista de apps | ícone colorido de 20, texto em x 46, 24 px entre linhas, 4 por tela | `app()` | |

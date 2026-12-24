@@ -1,5 +1,7 @@
 # Plano: sistema na flash, drive C: (flash) e drive D: (cartão SD)
 
+> **2026-12-23:** a divisão mudou. As partes A e B saíram: o sistema tem uma cópia só na flash e a reserva fica no cartão (CLAUDE.md, 9.11; `firmware/particoes.csv`). O que segue é o histórico.
+
 > Rascunho de 2026-12-20. Ainda não aprovado para implementar.
 > Substitui o plano do lançador (que exigia o cartão para o sistema abrir).
 > Entre parênteses, de onde vem cada coisa: **flash** (o chip de 8 MB ao lado do processador ESP32-S3), **NVS** (parte da flash que o upload não apaga), **C:** (sistema de arquivos na flash) ou **D:** (cartão SD).

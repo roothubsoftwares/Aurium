@@ -189,7 +189,7 @@ ICONES_APPS = {
     "instalador": "instalador", "tarefas": "tarefas", "gravador": "gravador",
     "pasta": "pasta_cheia", "vazia": "pasta_vazia", "arquivo": "arquivo", "texto": "texto", "disco": "disco",
 }
-DOCK = ("meu_m5", "lixeira", "config", "remote", "loja", "terminal", "editor", "arquivos", "editar")
+DOCK = ("meu_m5", "lixeira", "config", "remote", "loja", "terminal", "arquivos", "editar")
 
 
 @lru_cache(None)
