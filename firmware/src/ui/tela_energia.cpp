@@ -19,6 +19,7 @@
 #include "ponteiro.h"
 #include "seletor.h"
 #include "navegar.h"
+#include "../core/radio.h"
 #include "../core/registro.h"
 #include "texto.h"
 
@@ -115,6 +116,7 @@ void telaFinal(idioma::T mensagem) {
 }
 
 void prepararParaDesligar() {
+    radio::parar();
     bateria::salvar();
     navegar::liberar(false);
     registro::gravar();

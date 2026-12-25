@@ -114,6 +114,7 @@ MASCARAS = [
     ("tf_bt", "bluetooth.svg", (14, 14)), ("tf_bt_f", "bluetooth.svg", (18, 18)),
     ("tf_wifi", "launcher/wifi.svg", (14, 14)), ("tf_wifi_f", "launcher/wifi.svg", (18, 18)),
     ("tf_sistema", "deployed_code.svg", (14, 14)), ("tf_sistema_f", "deployed_code.svg", (18, 18)),
+    ("tf_radio", "music_note.svg", (14, 14)), ("tf_radio_f", "music_note.svg", (18, 18)),
     # as páginas dele, e os Dispositivos (na lista e na ficha)
     ("tg_tarefas", "apps.svg", (13, 13)), ("tg_ligar", "power.svg", (13, 13)), ("tg_disp", "settings_input.svg", (13, 13)),
     ("dv_alerta", "warning.svg", (14, 14)), ("dv_teclado", "keyboard.svg", (12, 12)),

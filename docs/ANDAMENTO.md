@@ -2,7 +2,7 @@
 
 Resumo do que já foi feito, medido e decidido, montado a partir de todas as conversas de desenvolvimento (17 a 19/12/2026). As regras e o desenho de cada tela estão no [`CLAUDE.md`](../CLAUDE.md); este arquivo conta **o que existe hoje** e **o que falta**.
 
-Última atualização: 2026-12-24.
+Última atualização: 2026-12-25.
 
 ## Em uma frase
 
@@ -44,6 +44,7 @@ O Aurium já liga, faz o setup completo, entra em contas com senha, tem área de
 | 24/12 | **Atalhos:** o Gerenciador de tarefas abria com dois; ficou só o Opt + Del (saíram o Opt + `,` e o Windows + ← do teclado USB). **Opt + Q** fecha o app que está na tela, pelo mesmo caminho do X da barra com o mouse. Gravado e testado no clássico pelo mantenedor. A ajuda do Dado (1.0.3) e do Encaixe (1.0.1), que citava o Opt + H, foi corrigida e publicada na Loja (catálogo série 8). O Controle remoto 1.0.3, que funciona com o mouse USB, também foi publicado (série 9). |
 | 24/12 | **O mouse do PC na tela do Cardputer** (Aurium Remote; `ponteiro::apontar`, mensagem `'U'`): por cima da tela, o mouse do computador clica, abre as opções e rola as listas do aparelho. Gravado, testado no Cardputer e aprovado pelo mantenedor. |
 | 24/12 | **Configurações:** Armazenamento ganhou a opção Apps; "Tela e bloqueio" saiu do menu, e Apagar a tela e Bloquear após foram para Personalizar. Aprovado no aparelho. |
+| 25/12 | **0.0.14 e Rádio Mundo 1.0.0, publicado na Loja (série 10):** 5.613 rádios de 160 países, por país, estado e cidade. O sistema ganhou o som em segundo plano (`core/radio`, API `radio`). Testado no clássico pela serial: rádios do Brasil, Alemanha e Japão, 2 min 30 s sem falhas, tela bloqueada, minimizar e voltar, Loja por cima, sem Wi-Fi e instalação pela Loja. **RAM:** a tela azul vinha dos pacotes do Wi-Fi, de 1,7 KB cada um; copiados no tamanho certo, sobram ~26 KB em vez de 10. As páginas de memória do Lua passaram a 512 bytes. A busca de redes com o Wi-Fi conectado voltava vazia (faltava tempo): corrigida. Falta: ouvir no aparelho, Bluetooth ligado junto, tema escuro no aparelho e o Cardputer-Adv. Visto uma vez: num boot, o Wi-Fi não conectou em ~50 s; os três seguintes conectaram. |
 
 ## O que já funciona no aparelho
 

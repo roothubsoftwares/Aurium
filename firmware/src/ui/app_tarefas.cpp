@@ -8,6 +8,7 @@
 #include "../core/inicio.h"
 #include "../core/m5remote.h"
 #include "../core/memoria.h"
+#include "../core/radio.h"
 #include "../core/registro.h"
 #include "../core/sistema.h"
 #include "../core/tarefas.h"
@@ -45,13 +46,13 @@ using inicio::KB_BLUETOOTH;
 using inicio::KB_REMOTE;
 using inicio::KB_WIFI;
 
-enum class Tipo : uint8_t { App, Remote, Bluetooth, Wifi, Sistema };
+enum class Tipo : uint8_t { App, Remote, Radio, Bluetooth, Wifi, Sistema };
 struct Item {
     Tipo tipo;
     int kb;
     char id[24];  // só dos apps
 };
-constexpr int MAX_ITENS = tarefas::MAX + 4;
+constexpr int MAX_ITENS = tarefas::MAX + 5;
 
 struct Tela {
     int conta;
@@ -71,6 +72,7 @@ const char* nome(const Item& it) {
             return i >= 0 ? apps::nome(i) : it.id;
         }
         case Tipo::Remote: return "Aurium Remote";
+        case Tipo::Radio: return L("Rádio", "Radio", "Radio");
         case Tipo::Bluetooth: return "Bluetooth";
         case Tipo::Wifi: return "Wi-Fi";
         default: return L("Sistema", "System", "Sistema");
@@ -103,6 +105,7 @@ bool ler(Tela& v) {
     auto servico = [&](Tipo tipo, int kb) { novos[n].tipo = tipo; novos[n].kb = kb; novos[n++].id[0] = 0; };
     int servicos = 0;
     if (remote) { servico(Tipo::Remote, KB_REMOTE); servicos += KB_REMOTE; }
+    if (radio::ativa() && radio::info().estado != radio::Estado::Pausada) { servico(Tipo::Radio, radio::KB); servicos += radio::KB; }
     if (bluetooth::ligado()) { servico(Tipo::Bluetooth, KB_BLUETOOTH); servicos += KB_BLUETOOTH; }
     if (wifi::estado() != wifi::Estado::Desligado) { servico(Tipo::Wifi, KB_WIFI); servicos += KB_WIFI; }
     v.livre = memoria::ler().livre / 1024;
@@ -199,7 +202,7 @@ void icone(const Tela& v, int i) {
         else if (app >= 0) icone::desenhar(app, cx - lado / 2, ICONE_CY - lado / 2, lado, f);
         free(menor);
     } else {
-        static const uint8_t* const M[4][2] = {{tf_remote, tf_remote_f}, {tf_bt, tf_bt_f}, {tf_wifi, tf_wifi_f}, {tf_sistema, tf_sistema_f}};
+        static const uint8_t* const M[5][2] = {{tf_remote, tf_remote_f}, {tf_radio, tf_radio_f}, {tf_bt, tf_bt_f}, {tf_wifi, tf_wifi_f}, {tf_sistema, tf_sistema_f}};
         const int lado = foco ? 18 : 14;
         icone_alfa::mascara(M[(int)it.tipo - 1][foco], lado, lado, cx - lado / 2, ICONE_CY - lado / 2, janela::corTexto(), fd);
     }
@@ -257,6 +260,10 @@ void agir(Tela& v) {
             registro::evento("Desligou o Aurium Remote");
             m5remote::pararAteAbrir();
             lua_app::fecharSuspenso("remote", v.conta);
+            break;
+        case Tipo::Radio:
+            registro::evento("Desligou a rádio");
+            radio::parar();
             break;
         case Tipo::Bluetooth:
             registro::evento("Desligou o Bluetooth");

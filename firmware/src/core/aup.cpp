@@ -666,8 +666,19 @@ bool appAssinado(fs::FS& fs, const char* id) {
     char c[64];
     snprintf(c, sizeof(c), "/apps/%s/SIGNATURE", id);
     if (!drives::existeEm(fs, c)) return false;  // o comum: nem cria a tarefa
+    // Sem RAM para conferir agora, na lista de apps vale o resultado da última vez neste boot. O código é
+    // conferido de novo ao abrir.
+    static uint32_t certos[32];
+    uint32_t quem = 2166136261u;
+    for (const char* p = id; *p; p++) quem = (quem ^ (uint8_t)*p) * 16777619u;
+    uint32_t* lugar = nullptr;
+    for (uint32_t& v : certos) {
+        if (v == quem) { lugar = &v; break; }
+        if (!v && !lugar) lugar = &v;
+    }
     bool ok = false;
-    emTarefa([&] { ok = appAssinadoNaTarefa(fs, id); });
+    if (!emTarefa([&] { ok = appAssinadoNaTarefa(fs, id); })) return lugar && *lugar == quem;
+    if (lugar) *lugar = ok ? quem : 0;
     return ok;
 }
 

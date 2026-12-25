@@ -85,6 +85,9 @@ void lerCru(int x, int y, int w, int h, uint16_t* px) {
 void iniciar() {
     auto cfg = M5.config();
     M5Cardputer.begin(cfg, true);
+    auto som = M5Cardputer.Speaker.config();
+    som.dma_buf_count = 5;  // 27 ms na fila em vez de 43: 3 KB de RAM a menos
+    M5Cardputer.Speaker.config(som);
     // Rotação 0 = paisagem com o teclado embaixo neste aparelho (a 1 deixava a imagem
     // deitada, conferido pelo usuário em 2026-12-18).
     M5Cardputer.Display.setRotation(0);

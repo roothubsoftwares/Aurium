@@ -15,6 +15,7 @@
 #include "m5remote.h"
 #include "ota.h"
 #include "pacotes.h"
+#include "radio.h"
 #include "registro.h"
 #include "usb_modo.h"
 #include "wifi.h"
@@ -93,9 +94,11 @@ void testar(Peca p) {
         for (int i = 0; i < 15 && ok; i++) { ok = ir::enviar(38000, us, 67); delay(90); }
         if (!ok) de(p) = Estado::Erro;
     } else if (p == Peca::Microfone) {
+        radio::pausar(true);  // o microfone e o alto-falante dividem um pino
         const int v = hal::ouvirMicrofone();
         Serial.printf("[disp] microfone: variacao %d\n", v);
         hal::volume(config::aparelho().volume);
+        radio::pausar(false);
         de(p) = v >= SOM_MINIMO ? Estado::Ok : Estado::Erro;
     }
 }
@@ -140,8 +143,10 @@ void reconectar(Peca p) {
             conferir();
             break;
         case Peca::Som:
+            radio::pausar(true);
             hal::reiniciarSom();
             hal::volume(config::aparelho().volume);
+            radio::pausar(false);
             de(p) = Estado::Testar;
             break;
         case Peca::Teclado: teclado::religar(); break;

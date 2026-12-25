@@ -12,6 +12,7 @@
 #include "drives.h"
 #include "idioma.h"
 #include "memoria.h"
+#include "radio.h"
 #include "m5remote.h"
 #include "raizes_github.h"
 #include "rede.h"
@@ -90,6 +91,7 @@ Erro ligar(const char* host) {
     if (g_cli && !strcmp(g_host, host) && g_cli->connected()) return Erro::Ok;
     desligar();
     if (wifi::estado() != wifi::Estado::Conectado) return Erro::SemWifi;
+    if (!m5remote::liberarMemoria() && radio::ativa()) radio::ceder(60000);  // a música para e volta sozinha
     if (!m5remote::liberarMemoria()) {
         Serial.printf("[loja] sem RAM para o TLS (maior bloco %u)\n", (unsigned)memoria::ler().maiorBloco);
         return Erro::SemMemoria;

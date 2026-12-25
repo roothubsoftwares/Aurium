@@ -34,6 +34,7 @@
 #include "ui/tela_area.h"
 #include "ui/tela_azul.h"
 #include "core/bluetooth.h"
+#include "core/radio.h"
 #include "core/registro.h"
 #include "ui/tela_bloqueio.h"
 #include "ui/tela_boot.h"
@@ -186,6 +187,7 @@ void loop() {
             // salvo" vem com a suspensão de apps, seção 7). Vai para a escolha de conta.
             Serial.println("[sistema] trocar de conta");
             registro::evento("Saiu da conta");
+            radio::parar();
             bluetooth::entrouConta(nullptr);  // o celular e as mensagens são da conta
             campo::copiar("");  // o texto copiado é da conta
             registro::usuario("");

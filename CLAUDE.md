@@ -657,7 +657,7 @@ Um só desenho para todos os avisos do sistema e dos apps. O app (ou o sistema) 
     - A memória do app e o Bluetooth são soltos antes de desenhar. O shell da serial continua atendendo.
     - **Testar:** `travar memoria`, `travar sistema` ou `travar laco` no app Terminal (sempre) ou na serial (modo desenvolvedor).
   - **O código do app é lido do disco aos poucos** (2026-12-23, 0.0.9): o texto inteiro na memória não deixava um app de 34 KB abrir. Um app grande se divide em vários `.lua` e abre a parte em uso com `pacote.codigo()`. Com um app grande aberto, ou um pacote sendo baixado, a ligação parada do Aurium Remote não volta (`m5remote::Segurar`).
-  - **O lixo do Lua é limpo antes de faltar RAM ao aparelho** (0.0.10): com menos de 36 KB livres, o alocador recusa uma vez e o Lua limpa na hora; os últimos 14 KB nunca são do app. (0.0.11) Os objetos de até 128 bytes ficam juntos em páginas de 1 KB, porque cada `malloc` gasta uns 16 bytes a mais; e cada parte do app, depois de compilada, vai para a flash e volta compacta (`/lua<n>.part` no C:, só com o app aberto). Um app com `memoria_kb` de 100 ou mais usa uma faixa menor no `ui.quadro`. (0.0.12) A `resizebox` do `lib/lua/src/lauxlib.c` foi mudada para também limpar e pedir de novo: sem isso, juntar textos (`..`, `table.concat`) com pouca RAM dava tela azul. Manter a mudança ao atualizar o Lua. A cada novo mínimo de RAM livre, uma linha `[app:<id>] usa ...` sai na serial.
+  - **O lixo do Lua é limpo antes de faltar RAM ao aparelho** (0.0.10): com menos de 36 KB livres, o alocador recusa uma vez e o Lua limpa na hora; os últimos 14 KB nunca são do app. (0.0.11) Os objetos de até 128 bytes ficam juntos em páginas de 512 bytes (eram de 1 KB até a 0.0.14), porque cada `malloc` gasta uns 16 bytes a mais; e cada parte do app, depois de compilada, vai para a flash e volta compacta (`/lua<n>.part` no C:, só com o app aberto). Um app com `memoria_kb` de 100 ou mais usa uma faixa menor no `ui.quadro`. (0.0.12) A `resizebox` do `lib/lua/src/lauxlib.c` foi mudada para também limpar e pedir de novo: sem isso, juntar textos (`..`, `table.concat`) com pouca RAM dava tela azul. Manter a mudança ao atualizar o Lua. A cada novo mínimo de RAM livre, uma linha `[app:<id>] usa ...` sai na serial.
   - **App que não cabe junto com o acesso remoto** (2026-12-24) [falta testar no aparelho]: com alguém acessando o aparelho, uma Decisão pergunta se encerra o acesso e abre o app. O Sim solta a ligação (~45 KB) e o sistema mede de novo: se ainda faltar RAM, avisa e não abre.
   - O ocorrido é gravado em `/logs/`.
   - Vale igual no aparelho e no simulador (12.5).
@@ -1452,6 +1452,28 @@ Regras comuns:
 - **Ícone dos apps instalados:** a ferramenta da loja põe no pacote `icones/36.bin`, `20.bin` e `10.bin`; o sistema usa em todas as listas, na barra e na Visão de tarefas. App sem eles (feito antes disso) continua com o quadrado na cor dele.
 - **Conexões TLS usam sempre `ClienteTls` (`core/cliente_tls.h`)**, nunca o `WiFiClientSecure`: a biblioteca, ao fechar a conexão, podia fechar junto o primeiro arquivo aberto do sistema, de qualquer tarefa.
 
+### App Rádio Mundo (2026-12-25; navegação por país, estado, cidade e rádio pedida pelo mantenedor, sem globo) [1.0.0 publicado na Loja, catálogo série 10; testado no clássico pela serial; falta o mantenedor ouvir e aprovar]
+- App da Loja em Lua (`oficiais/radio_mundo` do AuriumStore), inspirado no Radio Garden, mas sem usar nada dele. As rádios vêm do **Radio Browser** e as cidades do **Natural Earth**, os dois de domínio público. `ferramentas/radios.py` baixa, testa uma a uma e gera as listas: 160 países, 1.427 cidades, 5.613 rádios. Pede o Aurium **0.0.14**.
+- **Quem toca é o sistema** (`core/radio.*`, API `radio` em `docs/api-apps.md`): só MP3 por `http://`, até 192 kbps, decodificado pelo minimp3 (CC0, `firmware/lib/minimp3`, mudado para gastar menos: os dois canais viram um antes da síntese, que trabalha dentro do próprio estado; conferido com outro decodificador: o erro fica de 34 a 95 dB abaixo do som). Confere `rede::publico` antes de ligar.
+- **RAM medida:** ~45 KB com o alto-falante (25 do decodificador, 5,5 da tarefa, 8 a 24 de som guardado). Com o app aberto sobram ~26 KB; minimizado, ~85 KB. Processador: 8%. **Limite:** a janela do TCP (5,7 KB) não dá conta de 192 kbps vindos de muito longe (Japão), e a música falha.
+- **Voltar ao app com a música de fundo** a para por 1 a 2 s: abrir o app gasta mais RAM por um instante. `texto::reservarPapel` guarda 7 KB para a barra e os textos enquanto um app de rádio está aberto.
+- **Wi-Fi** (`core/wifi.cpp`, vale para o sistema todo): cada pacote recebido é copiado para um bloco do tamanho dele (`__wrap_wlanif_input`), porque o da biblioteca tem 1,7 KB. São no máximo 10 desses. **Não baixar esse número sem a cópia:** com 6, o Wi-Fi travou.
+- **Áudio em segundo plano (seção 7):** minimizado, continua; fechado, para. Um app que não cabe junto pausa a rádio, e ela volta quando ele fecha; a Loja também, por 1 min. Para também ao trocar de conta e ao desligar. No Gerenciador de tarefas é o item **Rádio**, com Desligar.
+
+| Elemento | Geometria (na tela inteira) | Cor |
+|---|---|---|
+| Caminho ("Países", "Brasil", "Brasil/Bahia", "Brasil/Bahia/Salvador"; se não couber, "…/Salvador") | Medium 12, x = 4, topo em y = 15; linha em y = 30 | texto; linha |
+| Lista | 5 por tela, topos em y 35 + 16 × linha, x = 14; em foco, Medium 12 e a seta padrão | texto |
+| Cidades ou rádios de cada item | Roboto 12, termina em x = 226 | apagado |
+| Favorita e tocando | coração de 9×8 e 4 barras de som de 11×9, até x = 226 | destaque |
+| Faixa de baixo | y 117 a 134: barras de som e a música, um aviso ou a dica | faixa do tema; erro em vermelho |
+| Tela grande | nome (Roboto 18 ou, comprido, Medium 14) em x = 14, y = 16; cidade em y = 38; música em até 2 linhas em y 55 e 69; 24 barras de 6 px com o pé em y = 113; dica e volume em y = 117 | barras no destaque |
+
+- **Teclas:** ↑ / ↓ andam; Enter ou → entram; Esc, Del ou ← voltam. Nas listas de países e de cidades, digitar pula para o nome (junta as letras por 1,5 s). Nas rádios: Enter ouve, de novo (ou T) abre a tela grande; F guarda nas favoritas (até 60), que ficam no alto dos países. Espaço para e volta a tocar; `-` e `=` mudam o volume. O foco começa no país do idioma.
+- Esc nos países, com a rádio ligada, pergunta antes de fechar e lembra do Opt + ponto.
+- **Estados:** só nos países com 25 cidades ou mais (Alemanha, Argentina, Brasil, Canadá, Espanha, Estados Unidos e México); nos outros, do país vai direto às cidades. A lista inteira nunca fica na RAM: só a parte da tela.
+- "Outras rádios", no fim de um país, reúne as que não dizem a cidade.
+
 ## 12. Loja, pacotes e plataforma de desenvolvedores
 
 ### 12.1 Assinatura de código (code signing)
@@ -1607,7 +1629,7 @@ Vale por cima do que as outras seções dizem sobre papéis de parede, idiomas e
 
 Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvimento M5" (firmware), "Descrição do projeto" (especificação) e "M5Remote" (acesso remoto), do git e do código. **Atualizar esta seção a cada marco.**
 
-- **Versão:** 0.0.13 (`AURIUM_VERSAO` no `platformio.ini`), testada no Cardputer clássico (COM5). Cerca de 10.700 linhas de C++ em `firmware/src/` (`hal/`, `core/`, `ui/`, `app/`).
+- **Versão:** 0.0.14 (`AURIUM_VERSAO` no `platformio.ini`), testada no Cardputer clássico (COM5). Cerca de 10.700 linhas de C++ em `firmware/src/` (`hal/`, `core/`, `ui/`, `app/`).
 - **Repositório:** `roothubsoftwares/Aurium` no GitHub, público (2026-12-22; 12.7). O programa do PC e o servidor do Aurium Remote ficam no repositório à parte `roothubsoftwares/AuriumRemote` (também público desde 2026-12-22).
 - **Quem faz o quê:** a conversa "Descrição do projeto" define as regras neste arquivo, a "Desenvolvimento M5" implementa e testa no aparelho, e a "M5Remote" cuida do acesso remoto. As três editam este arquivo: reler antes de mudar.
 
@@ -1664,7 +1686,7 @@ Resumo do que já existe no firmware, montado a partir das conversas "Desenvolvi
 ### Ainda só no papel
 - **Gravador e Editor de texto**, que serão apps da Loja (13.1).
 - **Bluetooth com iPhone** e controle de música (as mensagens do Android funcionam desde 2026-12-23; a resposta está programada, falta testar com o celular).
-- **API de notificações para os apps**, **áudio em segundo plano** e **ícone de pause**.
+- **API de notificações para os apps** e **ícone de pause** (o áudio em segundo plano existe desde a 0.0.14, para as rádios).
 - **Developer ID** e a **CLI `aurium`** com o simulador (seção 12).
 - **Integridade dos apps no SD** (hashes por arquivo, 7.1), as permissões do manifesto e a permissão `net` dos apps.
 - **Criptografia da flash e Secure Boot** (6.1), que dependem de decisão do mantenedor.

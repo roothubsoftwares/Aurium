@@ -1,6 +1,10 @@
 #include "wifi.h"
 #include "rede.h"
 
+#include <esp_wifi.h>
+#include <esp_netif_net_stack.h>
+#include <lwip/netif.h>
+#include <lwip/pbuf.h>
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
@@ -100,6 +104,28 @@ void conectarNaMelhorSalva() {
 
 }  // namespace
 
+// Cada pacote recebido segurava um bloco de 1,7 KB até o programa ler, mesmo com 400 bytes dentro. Uma rádio
+// manda muitos pequenos de uma vez, e isso tomava 20 KB (2026-12-25). Aqui o pacote é copiado para um bloco do
+// tamanho dele, e o do Wi-Fi volta na hora. Sem RAM para a cópia, ele é descartado, e quem mandou manda de novo.
+extern "C" void __wrap_wlanif_input(void* h, void* dados, size_t n, void* bloco) {
+    netif* rede = (netif*)h;
+    esp_netif_t* dono = esp_netif_get_handle_from_netif_impl(rede);
+    pbuf* p = dados && netif_is_up(rede) ? pbuf_alloc(PBUF_RAW, n, PBUF_RAM) : nullptr;
+    if (p) memcpy(p->payload, dados, n);
+    if (bloco) esp_netif_free_rx_buffer(dono, bloco);
+    if (p && rede->input(p, rede) != ERR_OK) pbuf_free(p);
+}
+
+// Com a cópia, os blocos ficam pouco tempo ocupados: 10 bastam (a biblioteca deixa até 32). Sem ela, um teto
+// baixo travava o Wi-Fi: os pacotes à espera de um perdido ocupavam todos, e ele não tinha onde chegar.
+extern "C" esp_err_t __real_esp_wifi_init(const wifi_init_config_t* c);
+extern "C" esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* c) {
+    wifi_init_config_t x = *c;
+    x.dynamic_rx_buf_num = 10;
+    x.rx_ba_win = 6;
+    return __real_esp_wifi_init(&x);
+}
+
 // Liga o rádio em modo estação. A biblioteca guarda sozinha a última rede e já tenta
 // conectar ao ligar, e aí a busca falha (-2). As redes salvas são do Aurium (NVS, 9.2):
 // desliga esse armazenamento da biblioteca e apaga o que ela guardou.
@@ -110,9 +136,13 @@ void ligarRadio() {
     WiFi.disconnect(false, true);
 }
 
+// O tempo em cada canal. A biblioteca desiste da busca em 20 vezes isso: com os 300 dela, uma busca com o
+// Wi-Fi conectado e em uso não terminava a tempo e voltava vazia (2026-12-25).
+constexpr uint32_t CANAL_MS = 500;
+
 void iniciarBusca() {
     ligarRadio();
-    WiFi.scanNetworks(true, false);
+    WiFi.scanNetworks(true, false, false, CANAL_MS);
     g_buscando = true;
     g_nRedes = 0;
     Serial.println("[wifi] buscando redes...");
@@ -130,7 +160,7 @@ bool buscando() {
         g_tentativasBusca++;
         Serial.printf("[wifi] tentando a busca de novo (%d)\n", g_tentativasBusca);
         delay(300);
-        WiFi.scanNetworks(true, false);
+        WiFi.scanNetworks(true, false, false, CANAL_MS);
         g_buscando = true;
         return true;
     }

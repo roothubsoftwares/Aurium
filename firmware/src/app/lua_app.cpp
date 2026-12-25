@@ -31,6 +31,7 @@ extern "C" {
 #include "../core/ir.h"
 #include "../core/m5remote.h"
 #include "../core/memoria.h"
+#include "../core/radio.h"
 #include "../core/registro.h"
 #include "../core/relogio.h"
 #include "../core/sistema.h"
@@ -81,6 +82,8 @@ bool g_naBarra = false, g_focoFechar = false;  // o foco está no Minimizar ou n
 int g_faixaY = 0;                        // a primeira linha da faixa, na área do app
 bool g_python = false;      // o app aberto é em Python
 bool g_podeIr = false;      // o manifesto pede a permissão "ir"
+bool g_podeRadio = false;   // "net" e "audio"
+bool g_volumeMudou = false; // radio.volume(): grava ao sair do app
 bool g_digitando = false;  // ui.digitar(true): ; . , / escrevem em vez de serem setas
 
 bool escuro() { return config::conta().temaEscuro; }
@@ -116,7 +119,7 @@ uint16_t corSecundaria() { return cor::tema(escuro()).apagado; }
 // app fecha com a tela azul, em vez de o sistema inteiro cair.
 // Os objetos do Lua são quase todos pequenos, e cada malloc gasta uns 16 bytes a mais: 109 KB de app
 // ocupavam 148 KB do aparelho (medido em 2026-12-23). Os de até 128 bytes ficam juntos em páginas de
-// 1 KB, uma por tamanho (de 8 em 8). A página vazia volta para o sistema.
+// 512 bytes, uma por tamanho (de 8 em 8): com 1 KB, 12 KB ficavam vagos dentro delas (2026-12-25). A página vazia volta para o sistema.
 struct Pagina {
     Pagina *ant, *prox;  // a fila das que têm lugar
     void* vagos;         // os lugares livres, um apontando para o outro
@@ -124,8 +127,8 @@ struct Pagina {
     uint8_t classe;      // tamanho / 8 - 1
     uint32_t dados[];
 };
-constexpr size_t PAGINA = 1024 - 16, MAIOR_PEQUENO = 128;
-constexpr int MAX_PAGINAS = 160;
+constexpr size_t PAGINA = 512 - 16, MAIOR_PEQUENO = 128;
+constexpr int MAX_PAGINAS = 320;
 Pagina* g_paginas[MAX_PAGINAS];  // em ordem de endereço
 Pagina* g_comLugar[MAIOR_PEQUENO / 8];
 int g_nPaginas = 0;
@@ -208,7 +211,7 @@ void* mudar(void* p, size_t antigo, size_t n) {
     return q;
 }
 
-constexpr size_t RESERVA = 36 * 1024, PISO = 14 * 1024, LIXO = 8 * 1024;
+constexpr size_t RESERVA = 36 * 1024, PISO = 14 * 1024, LIXO = 8 * 1024, LIXO_RADIO = 3 * 1024;
 size_t g_vivo = 0;        // o uso logo depois da última limpeza
 bool g_limpando = false;  // recusou: o próximo pedido vem com o lixo já junto
 int g_limpezas = 0;
@@ -224,7 +227,7 @@ void* alocar(void*, void* ptr, size_t osize, size_t nsize) {
     if (nsize > antigo) {
         if (g_limpando || g_usado < g_vivo) { g_limpando = false; g_vivo = g_usado; }
         const size_t livre = ESP.getFreeHeap(), falta = nsize - antigo;
-        if (livre < falta + RESERVA && g_usado > g_vivo + LIXO) { g_limpando = true; g_limpezas++; return nullptr; }
+        if (livre < falta + RESERVA && g_usado > g_vivo + (g_podeRadio ? LIXO_RADIO : LIXO)) { g_limpando = true; g_limpezas++; return nullptr; }
         if (livre < falta + PISO) return nullptr;
     }
     void* p = mudar(ptr, antigo, nsize);
@@ -916,8 +919,8 @@ bool guardarPronto(lua_State* l, int i, const char* nome) {
         }
         return x.ok ? 0 : 1;
     };
-    // No modo desenvolvedor ficam os números das linhas, para as mensagens de erro.
-    bool ok = lua_dump(l, gravar, x.get(), !g_livreDeAssinatura) == 0;
+    // Só um app sem assinatura, no modo desenvolvedor, guarda os números das linhas para as mensagens de erro.
+    bool ok = lua_dump(l, gravar, x.get(), !g_livreDeAssinatura || apps::existe(g_id, "SIGNATURE")) == 0;
     x->descarregar();
     ok = ok && x->ok;
     x->f.close();
@@ -1188,6 +1191,61 @@ int ir_enviar(lua_State* l) {
 }
 
 // ==========================================================================================
+// API: radio (0.0.14). Quem toca é o sistema (core/radio.h): continua com o app minimizado.
+// ==========================================================================================
+
+void conferirRadio(lua_State* l) {
+    if (!g_podeRadio) luaL_error(l, "faltam as permissoes \"net\" e \"audio\" no manifest.json");
+}
+
+// radio.tocar(url, nome) -> true se começou a conectar.
+int radio_tocar(lua_State* l) {
+    conferirRadio(l);
+    if (!radio::ativa()) lua_gc(l, LUA_GCCOLLECT, 0);  // a RAM dela sai do que o app não usa mais
+    lua_pushboolean(l, radio::tocar(luaL_checkstring(l, 1), luaL_optstring(l, 2, ""), g_id));
+    return 1;
+}
+
+int radio_parar(lua_State* l) {
+    conferirRadio(l);
+    if (!strcmp(radio::app(), g_id)) radio::parar();
+    return 0;
+}
+
+// radio.estado() -> {estado, erro, nome, url, titulo, kbps, nivel}
+int radio_estado(lua_State* l) {
+    conferirRadio(l);
+    static const char* const ESTADOS[] = {"parada", "conectando", "tocando", "pausada", "erro"};
+    static const char* const FALHAS[] = {"", "wifi", "memoria", "servidor", "formato"};
+    const bool meu = !strcmp(radio::app(), g_id);
+    const radio::Info i = meu ? radio::info() : radio::Info{};
+    lua_createtable(l, 0, 7);
+    const auto texto = [l](const char* campo, const char* v) { lua_pushstring(l, v); lua_setfield(l, -2, campo); };
+    texto("estado", ESTADOS[(int)i.estado]);
+    texto("erro", FALHAS[(int)i.falha]);
+    texto("nome", meu ? radio::nome() : "");
+    texto("url", meu ? radio::url() : "");
+    texto("titulo", meu ? i.titulo : "");
+    lua_pushinteger(l, i.kbps); lua_setfield(l, -2, "kbps");
+    lua_pushinteger(l, i.nivel); lua_setfield(l, -2, "nivel");
+    return 1;
+}
+
+// radio.volume([0 a 100]) -> o volume do aparelho
+int radio_volume(lua_State* l) {
+    conferirRadio(l);
+    uint8_t& v = config::aparelho().volume;
+    if (!lua_isnoneornil(l, 1)) {
+        const lua_Integer novo = luaL_checkinteger(l, 1);
+        v = novo < 0 ? 0 : novo > 100 ? 100 : novo;
+        hal::volume(v);
+        g_volumeMudou = true;
+    }
+    lua_pushinteger(l, v);
+    return 1;
+}
+
+// ==========================================================================================
 // API: json
 // ==========================================================================================
 
@@ -1277,6 +1335,9 @@ void montarAmbiente() {
 
     static const luaL_Reg IR[] = {{"enviar", ir_enviar}, {nullptr, nullptr}};
     registrarModulo("ir", IR);
+
+    static const luaL_Reg RADIO[] = {{"tocar", radio_tocar}, {"parar", radio_parar}, {"estado", radio_estado}, {"volume", radio_volume}, {nullptr, nullptr}};
+    registrarModulo("radio", RADIO);
 
     static const luaL_Reg JSON[] = {{"codificar", json_codificar}, {"decodificar", json_decodificar}, {nullptr, nullptr}};
     registrarModulo("json", JSON);
@@ -1795,6 +1856,7 @@ void fecharSuspenso(const char* id, int conta) {
     snprintf(pasta, sizeof(pasta), "/usuarios/%s/tmp/%s", contas::conta(conta).id, id);
     if (drives::montado(pasta) && drives::existe(pasta)) arquivos::apagarRecursivo(pasta);
     tarefas::remover(contas::conta(conta).id, id);
+    if (!strcmp(radio::app(), id)) radio::parar();
     Serial.printf("[app:%s] fechado pela Visao de tarefas\n", id);
 }
 
@@ -1836,18 +1898,30 @@ Saida executar(const char* id, int conta) {
     g_pedirFechar = g_redesenhar = g_digitando = g_naBarra = g_focoFechar = g_noQuadro = false;
     g_ritmo = TICK_MS;
     g_podeIr = temPermissao(id, "ir");
+    g_podeRadio = temPermissao(id, "net") && temPermissao(id, "audio");
+    g_volumeMudou = false;
+    // O app da rádio conta também o que ela vai usar.
+    const int precisa = memoriaDoApp(id) + 60 + (g_podeRadio && !radio::ativa() ? radio::KB : 0);
     memoria::imprimir("antes do app");
     // Apertado para um jogo: a ligação parada do Aurium Remote (~45 KB) sai e volta depois.
     const memoria::Estado ram = memoria::ler();
     m5remote::Segurar semRemote(false);
-    if (ram.livre < (size_t)max(125, memoriaDoApp(id) + 60) * 1024 || ram.maiorBloco < 60 * 1024) {
+    if (ram.livre < (size_t)max(125, precisa) * 1024 || ram.maiorBloco < 60 * 1024) {
         semRemote.ligar();
         memoria::imprimir("sem o remote");
+    }
+    // Ainda não cabe junto com a rádio: ela para e volta quando este app fechar (seção 7). Se é o app dela, volta
+    // logo depois de ele abrir: abrir gasta uns 30 KB a mais por um instante, e dava tela azul (2026-12-25).
+    struct SemRadio { bool sim = false; void voltar() { if (sim) { sim = false; radio::pausar(false); } } ~SemRadio() { voltar(); } } semRadio;
+    if (radio::ativa() && (memoria::ler().livre < (size_t)precisa * 1024 || memoria::ler().maiorBloco < 50 * 1024)) {
+        semRadio.sim = true;
+        radio::pausar(true);
+        memoria::imprimir("sem a radio");
     }
     // Ainda não cabe: o Bluetooth sai enquanto o app está aberto e volta quando ele fechar.
     struct SemBluetooth { ~SemBluetooth() { bluetooth::pausar(false); } } semBluetooth;
     // Os 60 KB a mais são da tela dos jogos (ui.quadro) e das mensagens que chegarem.
-    if (bluetooth::ligado() && (memoria::ler().livre < (size_t)(memoriaDoApp(id) + 60) * 1024 || memoria::ler().maiorBloco < 50 * 1024)) {
+    if (bluetooth::ligado() && (memoria::ler().livre < (size_t)precisa * 1024 || memoria::ler().maiorBloco < 50 * 1024)) {
         bluetooth::pausar(true);
         memoria::imprimir("sem o bt");
     }
@@ -1891,7 +1965,7 @@ Saida executar(const char* id, int conta) {
         g_codigos = (aup::Codigo*)malloc(MAX_CODIGOS * sizeof(aup::Codigo));
         if (g_codigos && !dev) g_nCodigos = aup::codigosAssinados(apps::disco(id), id, g_codigos, MAX_CODIGOS);
     }
-    struct Soltar { ~Soltar() { apagarProntos(); free(g_codigos); g_codigos = nullptr; g_nCodigos = 0; } } soltar;
+    struct Soltar { ~Soltar() { texto::reservarPapel(false); apagarProntos(); free(g_codigos); g_codigos = nullptr; g_nCodigos = 0; } } soltar;
     size_t n = 0;
     char* codigo = python ? lerArquivo(id, principal, n) : nullptr;
     if (python ? !codigo : !apps::existe(id, principal)) {
@@ -1919,8 +1993,8 @@ Saida executar(const char* id, int conta) {
         return s;
     }
 
-    g_faixaMenor = memoriaDoApp(id) >= 100;
-    g_lugar = malloc(LARGURA * (g_faixaMenor ? FAIXA / 2 : FAIXA) * 2 + 32);
+        g_faixaMenor = memoriaDoApp(id) >= 100;
+    g_lugar = g_podeRadio ? nullptr : malloc(LARGURA * (g_faixaMenor ? FAIXA / 2 : FAIXA) * 2 + 32);
     L = lua_newstate(alocar, nullptr);
     if (!L) { soltarLugar(); strlcpy(g_erro, "sem memoria", sizeof(g_erro)); mostrarErro(); return Saida::Erro; }
     lua_sethook(L, gancho, LUA_MASKCOUNT, 1000);
@@ -1980,6 +2054,13 @@ Saida executar(const char* id, int conta) {
     }
 
     soltarLugar();
+    if (g_podeRadio) {
+        texto::reservarPapel(true);
+        if (semRadio.sim && !strcmp(radio::app(), id)) {
+            lua_gc(L, LUA_GCCOLLECT, 0);
+            semRadio.voltar();
+        }
+    }
     const uint32_t abriuEm = millis();
     Saida saida = Saida::Fechou;
     uint32_t ultimoTick = millis();
@@ -2058,6 +2139,9 @@ Saida executar(const char* id, int conta) {
 
     barra::definirFoco({});
     barra::definirJanela(false);
+    // Minimizado, a rádio continua; fechado ou com erro, para.
+    if ((r != Res::Ok || saida == Saida::Fechou) && radio::ativa() && !strcmp(radio::app(), g_id)) radio::parar();
+    if (g_volumeMudou) config::salvar();
     if (r == Res::Memoria) {
         registrar("sem memoria: pico %u KB de %u KB", (unsigned)(g_pico / 1024), (unsigned)LIMITE_KB);
         memoria::imprimir("sem memoria");

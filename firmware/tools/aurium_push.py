@@ -13,7 +13,7 @@ from pathlib import Path
 
 import serial
 
-PEDACO = 84  # bytes por linha: "arq-b64 " + 112 de base64 cabe na linha de 128 do shell
+PEDACO = 81  # bytes por linha: "arq-b64 @<posição> " + 108 de base64 cabe na linha de 128 do shell
 
 
 def abrir(porta: str) -> serial.Serial:
@@ -43,6 +43,22 @@ def comando(s: serial.Serial, linha: str, espera: float = 5.0) -> str:
     raise TimeoutError(f"sem resposta para: {linha.split(' ')[0]} (linhas: {vistos[-4:]!r}, resto: {buf[-120:]!r})")
 
 
+def pedaco(s: serial.Serial, pos: int, dados: bytes) -> str:
+    """Com a posição, o aparelho aceita o mesmo pedaço de novo: a USB às vezes perde uma linha."""
+    linha = f"arq-b64 @{pos} " + base64.b64encode(dados).decode("ascii")
+    for tentativa in range(5):
+        try:
+            r = comando(s, linha, 1.5)
+            if r.startswith("ok"):
+                return r
+        except TimeoutError as e:
+            r = str(e)
+        s.write(b"\n")  # termina a linha que chegou pela metade
+        time.sleep(0.2)
+        s.reset_input_buffer()
+    return r
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__)
@@ -69,7 +85,7 @@ def main() -> int:
             print(f"{rel}: {r}")
             return 2
         for i in range(0, len(dados), PEDACO):
-            r = comando(s, "arq-b64 " + base64.b64encode(dados[i:i + PEDACO]).decode("ascii"))
+            r = pedaco(s, i, dados[i:i + PEDACO])
             if not r.startswith("ok"):
                 print(f"{rel}: {r}")
                 return 2

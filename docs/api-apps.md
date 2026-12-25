@@ -145,6 +145,23 @@ Também da 0.0.8: `ui.imagem(x, y, arquivo)` desenha um arquivo do pacote de at�
 pixel, RGB565 com o byte alto antes e alfa); `negrito = true` no `ui.texto` (e `ui.largura_texto(s, tamanho, true)`)
 em 12 e 14; o tamanho 34, só algarismos; e `t.repetida` no `on_key`, quando a tecla está segurada.
 
+## `radio` (desde a 0.0.14)
+
+Rádios ao vivo pela internet. Quem toca é o sistema: a música **continua com o app minimizado** e para quando ele é
+fechado. Exige `"net"` e `"audio"` em `permissoes`.
+
+| Função | O que faz |
+|---|---|
+| `radio.tocar(url, [nome])` | liga (ou troca de rádio). Devolve `false` se o endereço não serve ou falta memória ou Wi-Fi |
+| `radio.parar()` | para |
+| `radio.estado()` | tabela com `estado` (`"parada"`, `"conectando"`, `"tocando"`, `"pausada"` ou `"erro"`), `erro` (`"wifi"`, `"memoria"`, `"servidor"`, `"formato"` ou `""`), `nome`, `url`, `titulo` (a música, quando a rádio informa), `kbps` e `nivel` (o volume do som agora, de 0 a 100, para desenhar) |
+| `radio.volume([0 a 100])` | muda o volume do aparelho, se você passar um valor, e devolve o atual |
+
+- Só **MP3** por **`http://`** (não `https://`), até 192 kbps, endereço de até 200 caracteres. Endereços da rede local são recusados.
+- Custa ~58 KB, que são do sistema e não contam no limite do app. Um app aberto por cima que não caiba junto **pausa** a
+  rádio (`"pausada"`), e ela volta sozinha quando ele fecha.
+- O app só vê e só para a rádio que ele mesmo ligou.
+
 ## `json`
 
 `json.codificar(tabela)` → texto · `json.decodificar(texto)` → tabela ou `nil`.

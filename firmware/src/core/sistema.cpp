@@ -19,6 +19,7 @@
 #include "memoria.h"
 #include "shell_serial.h"
 #include "wifi.h"
+#include "radio.h"
 #include "registro.h"
 #include "../ui/navegar.h"
 #include "../ui/ponteiro.h"
@@ -66,6 +67,7 @@ void tick() {
     central::verificar();        // o PC (modo central) instalando um app ou o sistema
     pedido_remoto::verificar();  // um PC pedindo pelo cabo: pop-up em qualquer tela
     aviso_bluetooth::verificar();  // o código de um celular pareando
+    radio::atualizar();
     bateria::atualizar();
     desempenho::atualizar();     // o último minuto, para o Gerenciador de tarefas
     inicio::atualizar();

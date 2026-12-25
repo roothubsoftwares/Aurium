@@ -184,8 +184,7 @@ void desenharBateria(LGFX_Sprite& s, int x, int y, int carga, bool porcentagem, 
 void desenharEstado(const Estado& e) {
     const int B = estilo::altInfo(e.nivel), meio = B / 2;
     LGFX_Sprite s(&hal::tela());
-    s.setColorDepth(16);
-    if (!s.createSprite(240, B)) {
+    if (!texto::papel(s, 240, B)) {
         Serial.println("[barra] sem RAM para o buffer");
         return;
     }

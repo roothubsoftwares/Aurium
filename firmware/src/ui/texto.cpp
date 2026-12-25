@@ -56,6 +56,21 @@ LGFX_Sprite& medidor() {
 
 const lgfx::IFont* fonte(Fonte f) { return obter(f); }
 
+constexpr size_t PAPEL = 240 * 15 * 2;
+static uint16_t* g_papel = nullptr;
+
+void reservarPapel(bool sim) {
+    if (sim && !g_papel) g_papel = (uint16_t*)malloc(PAPEL);
+    if (!sim) { free(g_papel); g_papel = nullptr; }
+}
+
+bool papel(LGFX_Sprite& s, int w, int h) {
+    s.setColorDepth(16);
+    if (!g_papel || (size_t)w * h * 2 > PAPEL) return s.createSprite(w, h);
+    s.setBuffer(g_papel, w, h, 16);
+    return true;
+}
+
 int largura(Fonte f, const char* utf8) {
     auto& s = medidor();
     s.setFont(obter(f));
@@ -82,9 +97,20 @@ Caixa desenhar(const Fundo& fundo, Fonte f, const char* utf8, int x, int y, uint
     if (x1 <= x0 || y1 <= y0) return c;
 
     LGFX_Sprite s(&hal::tela());
-    s.setColorDepth(16);
-    if (!s.createSprite(x1 - x0, y1 - y0)) {
-        Serial.printf("[texto] sem RAM para %dx%d\n", x1 - x0, y1 - y0);
+    if (!papel(s, x1 - x0, y1 - y0)) {
+        // Sem RAM para o texto inteiro: em faixas, no buffer reservado.
+        const int n = g_papel ? PAPEL / 2 / (x1 - x0) : 0;
+        if (!n) Serial.printf("[texto] sem RAM para %dx%d\n", x1 - x0, y1 - y0);
+        for (int y = y0; n && y < y1; y += n) {
+            const int k = y1 - y < n ? y1 - y : n;
+            papel(s, x1 - x0, k);
+            fundo::ler(fundo, x0, y, x1 - x0, k, g_papel);
+            s.setFont(obter(f));
+            s.setTextColor(cor);
+            s.setTextDatum(top_left);
+            s.drawString(utf8, c.x - x0, c.y - y);
+            s.pushSprite(x0, y);
+        }
         return c;
     }
     // O buffer de um sprite de 16 bits já está em RGB565 big-endian, igual ao fundo.
@@ -119,8 +145,7 @@ Caixa trocar(const Fundo& fundo, const Caixa& antiga, Fonte f, const char* utf8,
 void faixa(const Fundo& fundo, Fonte f, const char* utf8, int x, int y, int w, int h, uint16_t cor,
            Alinha alinha, int32_t sombra, int dy) {
     LGFX_Sprite s(&hal::tela());
-    s.setColorDepth(16);
-    if (!s.createSprite(w, h)) {  // sem RAM: o caminho de sempre
+    if (!papel(s, w, h)) {  // sem RAM: o caminho de sempre
         fundo::restaurar(fundo, x, y, w, h);
         desenhar(fundo, f, utf8, alinha == Alinha::Centro ? x + w / 2 : alinha == Alinha::Direita ? x + w : x, y + dy, cor, alinha);
         return;

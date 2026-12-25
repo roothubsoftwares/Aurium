@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include "fundo.h"
 
-namespace lgfx { inline namespace v1 { struct IFont; } }
+namespace lgfx { inline namespace v1 { struct IFont; class LGFX_Sprite; } }
 
 namespace texto {
 
@@ -38,6 +38,13 @@ Caixa desenhar(const Fundo& fundo, Fonte f, const char* utf8, int x, int y, uint
 // O mesmo, mas apagando antes a área antiga (quando o texto muda de tamanho).
 Caixa trocar(const Fundo& fundo, const Caixa& antiga, Fonte f, const char* utf8, int x, int y,
              uint16_t cor, Alinha alinha = Alinha::Esquerda);
+
+// O buffer de quem desenha: o reservado, se couber nele, ou um novo. Soltar com deleteSprite().
+bool papel(lgfx::LGFX_Sprite& s, int w, int h);
+
+// Guarda um buffer do tamanho da barra superior enquanto a RAM vai ficar curta e picada (ouvindo
+// rádio): sem ele, a barra e os textos sumiam da tela. Só a tarefa principal desenha.
+void reservarPapel(bool sim);
 
 // Uma faixa inteira de uma vez (fundo, texto e, se 'sombra' >= 0, a sombra de 1 px): não pisca.
 // Em Centro e Direita, o texto fica no centro ou no fim da faixa. 'dy' desce o texto nela.
